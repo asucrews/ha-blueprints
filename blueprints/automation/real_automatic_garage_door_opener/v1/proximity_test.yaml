@@ -114,16 +114,24 @@ variables:
       {{ states(proximity_entity) | float(-1) }}
     {% endif %}
 
+trigger_variables:
+  proximity_entity: !input proximity_entity
+  distance_threshold: !input distance_threshold
+
 trigger:
   - id: approaching
     platform: template
     value_template: >
-      {{ current_distance <= distance_threshold and current_distance >= 0 }}
+      {% set a = state_attr(proximity_entity, 'distance') -%}
+      {% set d = (a if a is not none else states(proximity_entity)) | float(-1) -%}
+      {{ 0 <= d <= (distance_threshold | float(0)) }}
 
   - id: departing
     platform: template
     value_template: >
-      {{ current_distance > distance_threshold }}
+      {% set a = state_attr(proximity_entity, 'distance') -%}
+      {% set d = (a if a is not none else states(proximity_entity)) | float(-1) -%}
+      {{ d > (distance_threshold | float(0)) }}
 
 condition:
   - condition: template
