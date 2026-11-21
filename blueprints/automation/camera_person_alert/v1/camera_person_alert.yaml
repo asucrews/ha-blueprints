@@ -19,7 +19,8 @@ blueprint:
       • Saves a rolling snapshot to /media/camera_alerts/<camera_object_id>.jpg
         (requires /media in allowlist_external_dirs). Uses continue_on_error: true
         so a snapshot failure never suppresses the text alert.
-      • Sends a high-priority Companion app notification to notify_device with
+      • Sends a high-priority Companion app notification to each configured
+        device in notify_device (with continue_on_error: true per device) with
         a cache-busted /media/local/camera_alerts/<camera_object_id>.jpg?ts=<ts>
         attachment, clickAction opening the live camera view, and a per-camera
         notification tag that replaces the previous alert for that camera.
@@ -29,7 +30,7 @@ blueprint:
         cooldown_minutes so repeated detections on the same camera are
         throttled without external helper entities.
 
-    1.1.0: person sensor picker limited to Reolink
+    1.1.0: person sensor picker limited to Reolink; Notify Devices accepts multiple phones
 
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
@@ -37,7 +38,7 @@ blueprint:
     required_entities:
       name: Required Entities
       icon: mdi:cctv
-      description: Camera, person detection sensor, and recipient mobile app device.
+      description: Camera, person detection sensor, and recipient mobile app devices.
       collapsed: false
       input:
         person_sensor:
@@ -64,13 +65,14 @@ blueprint:
                 - camera
               multiple: false
         notify_device:
-          name: Mobile App Device
+          name: Notify Devices
           description: >
-            Device running the Home Assistant Companion app to notify.
+            One or more devices running the Home Assistant Companion app to
+            notify.
           selector:
             device:
               integration: mobile_app
-              multiple: false
+              multiple: true
     gating_settings:
       name: Alert Gating
       icon: mdi:shield-home
@@ -144,7 +146,10 @@ blueprint:
 
 variables:
   camera_entity: !input camera
-  notify_device: !input notify_device
+  notify_device_raw: !input notify_device
+  notify_devices: >-
+    {{ ([notify_device_raw] if notify_device_raw is string else ((notify_device_raw or []) | list))
+       | select('string') | map('trim') | reject('eq', '') | list }}
   alarm_panel: !input alarm_panel
   armed_states: !input armed_states
   alert_at_night: !input alert_at_night
@@ -178,7 +183,6 @@ actions:
       snapshot_ts: "{{ now().timestamp() | int }}"
       snapshot_file: "/media/camera_alerts/{{ camera_object_id }}.jpg"
       snapshot_url: "/media/local/camera_alerts/{{ camera_object_id }}.jpg?ts={{ snapshot_ts }}"
-      notify_service: "notify.mobile_app_{{ device_attr(notify_device, 'name') | slugify }}"
 
   - action: camera.snapshot
     continue_on_error: true
@@ -187,24 +191,28 @@ actions:
     data:
       filename: "{{ snapshot_file }}"
 
-  - action: "{{ notify_service }}"
-    data:
-      title: "Person at {{ camera_name }}"
-      message: >-
-        {%- if alarm_state -%}
-          {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }} (alarm: {{ alarm_state }})
-        {%- else -%}
-          {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }}
-        {%- endif -%}
-      data:
-        image: "{{ snapshot_url }}"
-        clickAction: "entityId:{{ camera_entity }}"
-        tag: "person-{{ camera_object_id }}"
-        group: camera-person-alerts
-        channel: Camera person alerts
-        importance: high
-        ttl: 0
-        priority: high
+  - repeat:
+      for_each: "{{ notify_devices }}"
+      sequence:
+        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+          continue_on_error: true
+          data:
+            title: "Person at {{ camera_name }}"
+            message: >-
+              {%- if alarm_state -%}
+                {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }} (alarm: {{ alarm_state }})
+              {%- else -%}
+                {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }}
+              {%- endif -%}
+            data:
+              image: "{{ snapshot_url }}"
+              clickAction: "entityId:{{ camera_entity }}"
+              tag: "person-{{ camera_object_id }}"
+              group: camera-person-alerts
+              channel: Camera person alerts
+              importance: high
+              ttl: 0
+              priority: high
 
   - delay:
       minutes: !input cooldown_minutes
