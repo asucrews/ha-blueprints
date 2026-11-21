@@ -1,12 +1,12 @@
 blueprint:
-  name: Camera Person Alert (1.0.0)
+  name: Camera Person Alert (1.1.0)
   homeassistant:
     min_version: 2024.10.0
   description: |
-    Version: 1.0.0
+    Version: 1.1.0
 
     Sends a Home Assistant Companion app notification with a camera snapshot
-    when a person binary sensor transitions from off to on, gated by an
+    when a Reolink person binary sensor transitions from off to on, gated by an
     optional alarm control panel and/or nighttime (sun below horizon).
 
     GATING
@@ -29,6 +29,8 @@ blueprint:
         cooldown_minutes so repeated detections on the same camera are
         throttled without external helper entities.
 
+    1.1.0: person sensor picker limited to Reolink
+
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
   input:
@@ -41,13 +43,14 @@ blueprint:
         person_sensor:
           name: Person Binary Sensor
           description: >
-            The person detection binary_sensor for this camera
+            The Reolink person detection binary_sensor for this camera
             (for example, binary_sensor.front_door_person). Triggers only on
             off -> on transitions to ignore unavailable/unknown flaps.
           selector:
             entity:
-              domain:
-                - binary_sensor
+              filter:
+                - integration: reolink
+                  domain: binary_sensor
               multiple: false
         camera:
           name: Camera
