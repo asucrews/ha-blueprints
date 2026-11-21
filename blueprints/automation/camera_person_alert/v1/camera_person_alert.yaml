@@ -1,0 +1,210 @@
+blueprint:
+  name: Camera Person Alert (1.0.0)
+  homeassistant:
+    min_version: 2024.10.0
+  description: |
+    Version: 1.0.0
+
+    Sends a Home Assistant Companion app notification with a camera snapshot
+    when a person binary sensor transitions from off to on, gated by an
+    optional alarm control panel and/or nighttime (sun below horizon).
+
+    GATING
+      • Passes when EITHER:
+        - alarm_panel is configured and its current state is in armed_states
+          (unknown/unavailable states fail this branch), OR
+        - alert_at_night is enabled and sun.sun is below_horizon.
+
+    SNAPSHOT & NOTIFICATION
+      • Saves a rolling snapshot to /media/camera_alerts/<camera_object_id>.jpg
+        (requires /media in allowlist_external_dirs). Uses continue_on_error: true
+        so a snapshot failure never suppresses the text alert.
+      • Sends a high-priority Companion app notification to notify_device with
+        a cache-busted /media/local/camera_alerts/<camera_object_id>.jpg?ts=<ts>
+        attachment, clickAction opening the live camera view, and a per-camera
+        notification tag that replaces the previous alert for that camera.
+
+    COOLDOWN
+      • Runs in mode: single (max_exceeded: silent) with a trailing delay of
+        cooldown_minutes so repeated detections on the same camera are
+        throttled without external helper entities.
+
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
+  input:
+    required_entities:
+      name: Required Entities
+      icon: mdi:cctv
+      description: Camera, person detection sensor, and recipient mobile app device.
+      collapsed: false
+      input:
+        person_sensor:
+          name: Person Binary Sensor
+          description: >
+            The person detection binary_sensor for this camera
+            (for example, binary_sensor.front_door_person). Triggers only on
+            off -> on transitions to ignore unavailable/unknown flaps.
+          selector:
+            entity:
+              domain:
+                - binary_sensor
+              multiple: false
+        camera:
+          name: Camera
+          description: >
+            The camera entity used for capturing the snapshot and opening the
+            live stream when the notification is tapped
+            (for example, camera.front_door).
+          selector:
+            entity:
+              domain:
+                - camera
+              multiple: false
+        notify_device:
+          name: Mobile App Device
+          description: >
+            Device running the Home Assistant Companion app to notify.
+          selector:
+            device:
+              integration: mobile_app
+              multiple: false
+    gating_settings:
+      name: Alert Gating
+      icon: mdi:shield-home
+      description: >
+        Control when person detections trigger a notification. An alert fires
+        when the alarm condition OR the night condition is met.
+      collapsed: false
+      input:
+        alarm_panel:
+          name: Alarm Control Panel (optional)
+          description: >
+            Optional alarm_control_panel entity. When set, detections alert
+            whenever its state is in Armed Alarm States. Leave empty to gate
+            only by night.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - alarm_control_panel
+              multiple: false
+        armed_states:
+          name: Armed Alarm States
+          description: >
+            Alarm states in which person detections trigger an alert. Ignored
+            when no alarm control panel is configured.
+          default:
+            - armed_away
+            - armed_home
+          selector:
+            select:
+              multiple: true
+              options:
+                - label: Armed away
+                  value: armed_away
+                - label: Armed home
+                  value: armed_home
+                - label: Armed night
+                  value: armed_night
+                - label: Armed vacation
+                  value: armed_vacation
+                - label: Armed custom bypass
+                  value: armed_custom_bypass
+        alert_at_night:
+          name: Alert at Night
+          description: >
+            Also alert whenever sun.sun is below_horizon, regardless of alarm
+            state.
+          default: true
+          selector:
+            boolean: {}
+    cooldown_settings:
+      name: Cooldown
+      icon: mdi:timer-outline
+      description: Per-camera notification throttling.
+      collapsed: true
+      input:
+        cooldown_minutes:
+          name: Cooldown
+          description: >
+            Minimum time, in whole minutes, between alerts for this camera.
+            Additional detections during the cooldown are silently ignored.
+            Set to 0 to disable cooldown.
+          default: 2
+          selector:
+            number:
+              mode: box
+              min: 0
+              max: 30
+              step: 1
+              unit_of_measurement: minutes
+
+variables:
+  camera_entity: !input camera
+  notify_device: !input notify_device
+  alarm_panel: !input alarm_panel
+  armed_states: !input armed_states
+  alert_at_night: !input alert_at_night
+  cooldown_minutes: !input cooldown_minutes
+
+triggers:
+  - trigger: state
+    entity_id: !input person_sensor
+    from: "off"
+    to: "on"
+
+conditions:
+  - condition: template
+    value_template: >-
+      {%- set has_alarm = alarm_panel is string and (alarm_panel | trim | length > 0) -%}
+      {%- set alarm_state = states(alarm_panel) if has_alarm else '' -%}
+      {%- set alarm_ok = has_alarm
+            and alarm_state not in ['unknown', 'unavailable']
+            and alarm_state in (armed_states or []) -%}
+      {%- set night_ok = (alert_at_night == true) and is_state('sun.sun', 'below_horizon') -%}
+      {{ alarm_ok or night_ok }}
+
+actions:
+  - variables:
+      camera_object_id: "{{ camera_entity.split('.', 1)[-1] }}"
+      camera_name: "{{ state_attr(camera_entity, 'friendly_name') or camera_entity }}"
+      alarm_state: >-
+        {%- if alarm_panel is string and (alarm_panel | trim | length > 0) -%}
+          {{ states(alarm_panel) }}
+        {%- endif -%}
+      snapshot_ts: "{{ now().timestamp() | int }}"
+      snapshot_file: "/media/camera_alerts/{{ camera_object_id }}.jpg"
+      snapshot_url: "/media/local/camera_alerts/{{ camera_object_id }}.jpg?ts={{ snapshot_ts }}"
+      notify_service: "notify.mobile_app_{{ device_attr(notify_device, 'name') | slugify }}"
+
+  - action: camera.snapshot
+    continue_on_error: true
+    target:
+      entity_id: !input camera
+    data:
+      filename: "{{ snapshot_file }}"
+
+  - action: "{{ notify_service }}"
+    data:
+      title: "Person at {{ camera_name }}"
+      message: >-
+        {%- if alarm_state -%}
+          {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }} (alarm: {{ alarm_state }})
+        {%- else -%}
+          {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }}
+        {%- endif -%}
+      data:
+        image: "{{ snapshot_url }}"
+        clickAction: "entityId:{{ camera_entity }}"
+        tag: "person-{{ camera_object_id }}"
+        group: camera-person-alerts
+        channel: Camera person alerts
+        importance: high
+        ttl: 0
+        priority: high
+
+  - delay:
+      minutes: !input cooldown_minutes
+
+mode: single
+max_exceeded: silent
