@@ -18,14 +18,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
   - `door_entry_timeout_seconds` (number, 5–600 s, default `60`) — timeout for door-asserted
     occupancy when no motion or presence follows.
 - **Door-entry assertion block (5a)** after block 5: when `door_entry_enabled` and a transition
-  or seal door opens while the room is vacant (or pending is already `on`), turns the pending
+  or seal door transitions into open (`from_state` is present and not already open, so
+  attribute-only updates while open do not re-trigger, while `unknown`/`unavailable` to open
+  still counts) while the room is vacant (or pending is already `on`), turns the pending
   helper on, turns occupancy on, starts the failsafe timer (if enabled), and starts
   `exit_eval_timer` for `door_entry_duration` without stamping `last_motion`.
 - **Door-entry timeout clear block (5a2)** immediately before block 5b: on `exit_eval_done`,
   when `door_entry_enabled`, pending is `on`, occupancy is `on`, motion is `off`, no
   `force_occupied` or `manual_occupied` helper is `on`, and mmWave is clear, turns occupancy
   and the pending helper off, cancels the failsafe timer, and clears the latch (regardless of
-  seal state, since no occupant was ever detected inside).
+  seal state, since no occupant was ever detected inside). If those clear conditions do not
+  hold, a fallback option in the same `choose` clears the pending helper so the room is
+  promoted to normal occupancy and pending cannot remain stale to suppress block 5.
 - **Package template example**: added a commented-out `room_slug_door_entry_pending`
   `input_boolean` entry to `witb_plus_package_template.yaml`.
 
