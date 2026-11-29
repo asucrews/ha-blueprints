@@ -263,14 +263,12 @@ def _prescan_template_features() -> tuple[list[str], list[str]]:
     invalid CLI arguments normally.
     Returns empty lists if no template is resolved or if loading/parsing fails.
     """
-    pre_ap = argparse.ArgumentParser(add_help=False, exit_on_error=False)
-    pre_ap.add_argument("--template", type=Path)
-    pre_ap.add_argument("--config", type=Path)
-
     text: str | None = None
     try:
-        # Silence any stderr output on Python versions where parse_known_args
-        # may still write usage before raising SystemExit.
+        pre_ap = argparse.ArgumentParser(add_help=False)
+        pre_ap.add_argument("--template", type=Path)
+        pre_ap.add_argument("--config", type=Path)
+        # Silence pre-parser usage/error output before SystemExit is raised.
         with contextlib.redirect_stderr(io.StringIO()):
             pre_args, _ = pre_ap.parse_known_args(sys.argv[1:])
         path: Path | None = pre_args.template
