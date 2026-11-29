@@ -161,8 +161,10 @@ in the room's config entry, or globally for all rooms with `--<name>` on the
 CLI (e.g. `--door-entry`) or `emit_<name>: true` in the config root. Opt-in
 blocks do not produce `--no-<name>` flags. A CLI `--<name>` flag always
 overrides a per-room `<name>: false`. Dynamic `--<name>` and `--no-<name>`
-flags are discovered from `--template` or from `--config`'s `template:` path,
-and a block name cannot be marked both normal and `(opt-in)` in the same
+flags are discovered from `--template` or from `--config`'s `template:` path, the
+selected template's own markers decide whether each block is normal or opt-in (the static
+registries only supply flags for names absent from the template, e.g. `--help` with no
+template), and a block name cannot be marked both normal and `(opt-in)` in the same
 template (doing so exits with code 2 before writing files).
 
 ### Output

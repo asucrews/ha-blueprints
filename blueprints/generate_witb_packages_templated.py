@@ -29,9 +29,10 @@ from typing import Any
 # Static feature registry
 # ---------------------------------------------------------------------------
 # This list documents known features and supplies --no-X (default-on) and
-# --X (opt-in) flags even when invoked WITHOUT a --template (e.g. --help).
-# It is merged at runtime with features auto-discovered from the actual
-# template file, so new templates never require editing this list.
+# --X (opt-in) flags for names absent from the resolved template (for example,
+# when invoked WITHOUT a template, such as --help).
+# When a template is resolved, its own markers always decide each block's
+# class (normal vs opt-in), overriding these static defaults.
 #
 # witb_plus_package_template.yaml blocks:
 #   helpers       - occupancy (input_boolean) + last_motion, last_door
@@ -768,6 +769,43 @@ if __name__ == "__main__":
         print("  python assign_areas.py")
 
 
+def _merge_feature_lists(
+    discovered_normal: list[str],
+    discovered_opt_in: list[str],
+) -> tuple[list[str], list[str]]:
+    """
+    Combine static registries with features discovered from a resolved template.
+
+    The template's own markers always decide each block's class:
+    - A name marked normal in the template gets `--no-X` only, even if listed
+      in `_STATIC_OPT_IN_FEATURES`.
+    - A name marked `(opt-in)` in the template gets `--X` only, even if listed
+      in `_STATIC_FEATURES`.
+    - Static lists only contribute flags for names absent from the template
+      (e.g. `--help` with no template resolved).
+    """
+    normal_set = set(discovered_normal)
+    opt_in_set = set(discovered_opt_in)
+
+    all_features: list[str] = []
+    for f in _STATIC_FEATURES:
+        if f not in opt_in_set and f not in all_features:
+            all_features.append(f)
+    for f in discovered_normal:
+        if f not in all_features:
+            all_features.append(f)
+
+    all_opt_in: list[str] = []
+    for f in _STATIC_OPT_IN_FEATURES:
+        if f not in normal_set and f not in all_features and f not in all_opt_in:
+            all_opt_in.append(f)
+    for f in discovered_opt_in:
+        if f not in all_features and f not in all_opt_in:
+            all_opt_in.append(f)
+
+    return all_features, all_opt_in
+
+
 # ---------------------------------------------------------------------------
 # Main
 # ---------------------------------------------------------------------------
@@ -779,17 +817,11 @@ def main() -> int:
     # last edited.
     discovered_features, discovered_opt_in = _prescan_template_features()
 
-    # Merge: static list first (preserves order + supplies flags without
-    # --template), then append any newly discovered names not already listed.
-    all_features: list[str] = list(_STATIC_FEATURES)
-    for f in discovered_features:
-        if f not in all_features:
-            all_features.append(f)
-
-    all_opt_in_features: list[str] = list(_STATIC_OPT_IN_FEATURES)
-    for f in discovered_opt_in:
-        if f not in all_opt_in_features:
-            all_opt_in_features.append(f)
+    # Merge: template markers decide each block's class; static lists supply
+    # fallback flags only for names absent from the resolved template.
+    all_features, all_opt_in_features = _merge_feature_lists(
+        discovered_features, discovered_opt_in
+    )
 
     ap = argparse.ArgumentParser(
         description="Generate HA merge_named package files from a WITB template.",
@@ -940,32 +972,10 @@ Per-room tokens example (rooms.yaml for lux template):
     if not args.template.exists():
         ap.error(f"Template file not found: {args.template}")
 
-    # 1. Build global feature defaults from CLI flags
-    #    (normal blocks: ON unless --no-X; opt-in blocks: OFF unless --X)
-    global_defaults: dict[str, bool] = {}
-    for f in all_features:
-        global_defaults[f] = not getattr(args, f"no_{f}", False)
-    for f in all_opt_in_features:
-        global_defaults[f] = bool(getattr(args, f, False))
-
-    # 2. Parse rooms from config or CLI
+    # 1. Parse rooms from config or CLI
     rooms: list[Room] = []
 
     if args.config:
-        # Config-level emit_X overrides apply ONLY if the corresponding CLI
-        # flag (--no-X or --X) was NOT explicitly passed. CLI takes priority.
-        for f in all_features:
-            cli_flag_key = f"no_{f}"
-            cli_was_set = getattr(args, cli_flag_key, False)
-            config_key = f"emit_{f}"
-            if config_key in cfg and not cli_was_set:
-                global_defaults[f] = bool(cfg[config_key])
-        for f in all_opt_in_features:
-            cli_was_set = getattr(args, f, False)
-            config_key = f"emit_{f}"
-            if config_key in cfg and not cli_was_set:
-                global_defaults[f] = bool(cfg[config_key])
-
         for obj in cfg.get("rooms", []):
             rooms.append(build_room(obj, args.key_suffix))
 
@@ -991,7 +1001,7 @@ Per-room tokens example (rooms.yaml for lux template):
             + "\n".join(duplicates)
         )
 
-    # 3. Read and unwrap template once
+    # 2. Read and unwrap template once
     raw_template = args.template.read_text(encoding="utf-8")
     base_inner = extract_inner_if_single_package(raw_template)
 
@@ -1002,24 +1012,42 @@ Per-room tokens example (rooms.yaml for lux template):
     tpl_normal, tpl_opt_in = discover_features_from_text(base_inner)
     _check_mixed_feature_names(tpl_normal, tpl_opt_in)
 
+    # The selected template's markers decide each block's class (normal vs
+    # opt-in), overriding static lists. Preserve all_features / all_opt_in_features
+    # order where names match so output ordering stays stable.
     template_normal = [f for f in all_features if f in tpl_normal]
     for f in tpl_normal:
         if f not in template_normal:
             template_normal.append(f)
-            global_defaults[f] = bool(cfg[f"emit_{f}"]) if args.config and f"emit_{f}" in cfg else True
 
     template_opt_in = [f for f in all_opt_in_features if f in tpl_opt_in]
     for f in tpl_opt_in:
         if f not in template_opt_in:
             template_opt_in.append(f)
-            global_defaults[f] = bool(cfg[f"emit_{f}"]) if args.config and f"emit_{f}" in cfg else False
 
     template_features = template_normal + [
         f for f in template_opt_in if f not in template_normal
     ]
 
-    # Restrict global_defaults to only features present in this template
-    global_defaults = {f: global_defaults[f] for f in template_features}
+    # 3. Build global feature defaults strictly from the template's own markers
+    #    (normal blocks: ON unless --no-X or emit_X: false; opt-in blocks: OFF
+    #    unless --X or emit_X: true). CLI flags always override config emit_X.
+    global_defaults: dict[str, bool] = {}
+    for f in template_normal:
+        if getattr(args, f"no_{f}", False):
+            global_defaults[f] = False
+        elif args.config and f"emit_{f}" in cfg:
+            global_defaults[f] = bool(cfg[f"emit_{f}"])
+        else:
+            global_defaults[f] = True
+
+    for f in template_opt_in:
+        if getattr(args, f, False):
+            global_defaults[f] = True
+        elif args.config and f"emit_{f}" in cfg:
+            global_defaults[f] = bool(cfg[f"emit_{f}"])
+        else:
+            global_defaults[f] = False
 
     # Warn on stderr (never fail) for unrecognised per-room keys or `no_X` keys
     # targeting blocks that are not default-on in this template (e.g. typos or

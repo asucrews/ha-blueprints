@@ -18,7 +18,9 @@
   is not a default-on block in the template (noting opt-in blocks use `<name>: true`).
 - Registered `door_entry` (`--door-entry`) in the static registry and converted the
   `witb_plus_package_template.yaml` `door_entry_pending` helper into an opt-in
-  `door_entry` block.
+  `door_entry` block. The selected template's markers always decide each block's class;
+  static registries only supply fallback flags for names absent from the template (e.g.
+  `--help` with no template).
 
 ## v4.2 — Transit Room v2 template support
 
