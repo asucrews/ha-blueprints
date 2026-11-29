@@ -665,6 +665,27 @@ triggers:
     id: ha_start
 
 variables:
+  # Duplicated from trigger_variables because trigger_variables are not visible to actions.
+  lights_off_delay_raw: !input lights_off_delay
+  lights_off_delay_s: >-
+    {%- if lights_off_delay_raw is mapping -%}
+      {{ (lights_off_delay_raw.get('days', 0) | int(0) * 86400)
+         + (lights_off_delay_raw.get('hours', 0) | int(0) * 3600)
+         + (lights_off_delay_raw.get('minutes', 0) | int(0) * 60)
+         + (lights_off_delay_raw.get('seconds', 0) | int(0)) }}
+    {%- elif lights_off_delay_raw is string -%}
+      {%- set parts = lights_off_delay_raw.split(':') -%}
+      {%- if parts | length == 3 -%}
+        {{ (parts[0] | int(0) * 3600) + (parts[1] | int(0) * 60) + (parts[2] | int(0)) }}
+      {%- else -%}
+        {{ lights_off_delay_raw | int(0) }}
+      {%- endif -%}
+    {%- elif lights_off_delay_raw is number -%}
+      {{ lights_off_delay_raw | int(0) }}
+    {%- else -%}
+      0
+    {%- endif -%}
+
   occ: !input occupied_effective
 
   lights: !input lights
