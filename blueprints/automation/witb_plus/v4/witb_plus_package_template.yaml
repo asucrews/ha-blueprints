@@ -47,6 +47,12 @@ room_witb:
       icon: mdi:door-closed-lock
     # --- END latched ---
 
+    # Optional: door-entry occupancy pending helper (input_boolean.<slug>_door_entry_pending).
+    # Uncomment and wire to `door_entry_pending_helper` when `door_open_asserts_occupancy` is true.
+    # room_slug_door_entry_pending:
+    #   name: "Room Friendly Name door entry pending"
+    #   icon: mdi:door-open
+
   input_datetime:
     # input_datetime restores last value from recorder on restart.
 

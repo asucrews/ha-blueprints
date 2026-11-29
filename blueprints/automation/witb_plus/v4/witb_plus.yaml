@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus/v4/witb_plus.yaml
-  name: WITB+ (4.4.1)
+  name: WITB+ (4.5.0)
   description: |
-    Version: 4.4.1 — see CHANGELOG.md for full version history.
+    Version: 4.5.0 — see CHANGELOG.md for full version history.
 
     Occupancy inference for a single room using doors, PIR motion, and optional
     mmWave presence. Drives an input_boolean occupancy helper that downstream
@@ -45,6 +45,15 @@ blueprint:
       • Prevents walk-by false positives on open-door sightlines.
       • Motion only asserts if a door event occurred within entry_window_seconds,
         or the seal door is currently closed, or the room is already occupied.
+
+    DOOR-ENTRY OCCUPANCY (opt-in)
+      • Disabled by default. When enabled and door_entry_pending_helper is set,
+        opening a transition or seal door asserts occupancy immediately while
+        vacant (or pending) and starts exit_eval_timer for
+        door_entry_timeout_seconds.
+      • If PIR motion or mmWave presence follows, the pending helper clears and
+        occupancy behaves normally. If none arrives before the timer fires,
+        occupancy and the pending helper clear automatically.
 
     CONTROLS (priority order)
       1. Automation Override ON → automation does nothing (full manual handoff).
@@ -435,6 +444,48 @@ blueprint:
             entity:
               domain: input_number
 
+    door_entry:
+      name: Door-entry occupancy (optional)
+      icon: mdi:door-open
+      collapsed: true
+      description: >
+        Opt-in immediate occupancy when a door opens, before motion is detected.
+        Active only when enabled and a dedicated pending helper is configured.
+      input:
+        door_open_asserts_occupancy:
+          name: Door opening asserts occupancy
+          description: >
+            When enabled and Door-entry Pending Helper is set, opening a transition
+            or seal door asserts occupancy immediately while vacant (or pending)
+            and starts a short timeout if no motion follows.
+          default: false
+          selector:
+            boolean: {}
+
+        door_entry_pending_helper:
+          name: Door-entry Pending Helper (optional, input_boolean)
+          description: >
+            Dedicated input_boolean used to mark door-only occupancy until motion
+            or presence is detected (e.g. input_boolean.room_slug_door_entry_pending).
+            Leave empty to keep door-entry occupancy disabled.
+          default: ""
+          selector:
+            entity:
+              domain: input_boolean
+
+        door_entry_timeout_seconds:
+          name: Door-entry Timeout (seconds)
+          description: >
+            How long door-asserted occupancy stays active if no motion or presence
+            is detected after the door opens.
+          default: 60
+          selector:
+            number:
+              min: 5
+              max: 600
+              unit_of_measurement: seconds
+              mode: slider
+
 # FIX #2: mode: restart is correct here because ALL runs are now non-blocking.
 # The exit evaluation delay is handled by the exit_eval_timer — the automation
 # run that starts the timer completes in milliseconds. When the timer fires, a
@@ -604,6 +655,18 @@ variables:
   # v4.3.0: Activity rooms (garage, laundry) can idle out even when sealed.
   # Presence rooms (bedroom, bathroom, closet) leave this false to protect still occupants.
   idle_when_sealed: !input allow_idle_when_sealed
+
+  # v4.5.0: Door-entry occupancy (opt-in)
+  door_entry_flag: !input door_open_asserts_occupancy
+  door_entry_helper: !input door_entry_pending_helper
+  door_entry_s: !input door_entry_timeout_seconds
+  door_entry_enabled: "{{ (door_entry_flag is sameas true) and (door_entry_helper is string) and (door_entry_helper | trim | length > 0) }}"
+  door_entry_duration: >-
+    {% set total = door_entry_s | int(60) %}
+    {% set h = total // 3600 %}
+    {% set m = (total % 3600) // 60 %}
+    {% set s = total % 60 %}
+    {{ '%02d:%02d:%02d' | format(h, m, s) }}
 
 trigger:
   # ---- Presence signals ----
@@ -874,6 +937,15 @@ action:
                   - choose:
                       - conditions:
                           - condition: template
+                            value_template: "{{ door_entry_enabled and is_state(door_entry_helper, 'on') }}"
+                        sequence:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ door_entry_helper }}"
+                    default: []
+                  - choose:
+                      - conditions:
+                          - condition: template
                             value_template: "{{ latch_enabled and states(seal) in ['off', 'Closed'] }}"
                         sequence:
                           - action: input_boolean.turn_on
@@ -944,6 +1016,15 @@ action:
                   - choose:
                       - conditions:
                           - condition: template
+                            value_template: "{{ door_entry_enabled and is_state(door_entry_helper, 'on') }}"
+                        sequence:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ door_entry_helper }}"
+                    default: []
+                  - choose:
+                      - conditions:
+                          - condition: template
                             value_template: "{{ latch_enabled and states(seal) in ['off', 'Closed'] }}"
                         sequence:
                           - action: input_boolean.turn_on
@@ -996,12 +1077,130 @@ action:
           - condition: state
             entity_id: !input occupancy_helper
             state: "on"
+          - condition: template
+            value_template: "{{ not (door_entry_enabled and is_state(door_entry_helper, 'on')) }}"
         sequence:
           - action: timer.start
             target:
               entity_id: "{{ exit_eval_tmr }}"
             data:
               duration: "{{ exit_eval_duration }}"
+    default: []
+
+  # ---------------------------------------------------------------------------
+  # 5a) Door opens: assert door-entry occupancy (opt-in)
+  #     Placed after block 5 so block 5 still sees the room vacant on entry,
+  #     and skips while pending is already on.
+  # ---------------------------------------------------------------------------
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ door_entry_enabled }}"
+          - condition: template
+            value_template: >-
+              {{ trigger.id in ['transition_change','seal_change']
+                 and trigger.to_state.state in ['on', 'Open', 'Tilted'] }}
+          - condition: template
+            value_template: "{{ is_state(occ, 'off') or is_state(door_entry_helper, 'on') }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ door_entry_helper }}"
+          - action: input_boolean.turn_on
+            target:
+              entity_id: "{{ occ }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ enable_fs and (fs_timer is string) and (fs_timer|length > 0) }}"
+                sequence:
+                  - action: timer.start
+                    target:
+                      entity_id: "{{ fs_timer }}"
+                    data:
+                      duration: "{{ fs_duration_hms }}"
+            default: []
+          - action: timer.start
+            target:
+              entity_id: "{{ exit_eval_tmr }}"
+            data:
+              duration: "{{ door_entry_duration }}"
+    default: []
+
+  # ---------------------------------------------------------------------------
+  # 5a2) Door-entry evaluation timer FINISHED: clear if no motion arrived.
+  #      Uses choose conditions only so it never halts block 5b or later blocks.
+  # ---------------------------------------------------------------------------
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: exit_eval_done
+          - condition: template
+            value_template: "{{ door_entry_enabled }}"
+          - condition: template
+            value_template: "{{ is_state(door_entry_helper, 'on') }}"
+          - condition: state
+            entity_id: !input occupancy_helper
+            state: "on"
+          - condition: template
+            value_template: "{{ is_state(motion, 'off') }}"
+          - condition: template
+            value_template: >-
+              {% if force is string and force|length > 0 %}
+                {{ not is_state(force, 'on') }}
+              {% elif force is iterable and force|length > 0 %}
+                {% set ns = namespace(any_on=false) %}
+                {% for f in force %}
+                  {% if is_state(f, 'on') %}
+                    {% set ns.any_on = true %}
+                  {% endif %}
+                {% endfor %}
+                {{ not ns.any_on }}
+              {% else %}
+                true
+              {% endif %}
+          - condition: template
+            value_template: >-
+              {% if manual is string and manual|length > 0 %}
+                {{ not is_state(manual, 'on') }}
+              {% elif manual is iterable and manual|length > 0 %}
+                {% set ns = namespace(any_on=false) %}
+                {% for m in manual %}
+                  {% if is_state(m, 'on') %}
+                    {% set ns.any_on = true %}
+                  {% endif %}
+                {% endfor %}
+                {{ not ns.any_on }}
+              {% else %}
+                true
+              {% endif %}
+          - condition: template
+            value_template: "{{ (not mm_enabled) or (not mm_block) or is_state(mm, 'off') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ occ }}"
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ door_entry_helper }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ enable_fs and (fs_timer is string) and (fs_timer | length > 0) }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ fs_timer }}"
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ latch_enabled }}"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ latch }}"
+            default: []
     default: []
 
   # ---------------------------------------------------------------------------
@@ -1102,6 +1301,15 @@ action:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ occ }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ door_entry_enabled }}"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ door_entry_helper }}"
+            default: []
           # FIX #3: Cancel fs_timer immediately after clearing occupancy.
           # With mode:restart, any new trigger arriving between here and the old
           # position at the end of the sequence would kill this run before the
@@ -1166,6 +1374,15 @@ action:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ occ }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ door_entry_enabled }}"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ door_entry_helper }}"
+            default: []
           # FIX #3: Cancel fs_timer immediately after clearing occupancy.
           # With mode:restart, any new trigger arriving between here and the old
           # position at the end of the sequence would kill this run before the
@@ -1235,6 +1452,15 @@ action:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ occ }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ door_entry_enabled }}"
+                sequence:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ door_entry_helper }}"
+            default: []
           # FIX #3: Cancel fs_timer immediately after clearing occupancy.
           # With mode:restart, any new trigger arriving between here and the old
           # position at the end of the sequence would kill this run before the
@@ -1342,6 +1568,15 @@ action:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ occ }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ door_entry_enabled }}"
+                        sequence:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ door_entry_helper }}"
+                    default: []
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ latch }}"
@@ -1371,6 +1606,15 @@ action:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ occ }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ door_entry_enabled }}"
+                        sequence:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ door_entry_helper }}"
+                    default: []
                   - action: timer.cancel
                     target:
                       entity_id: "{{ exit_eval_tmr }}"

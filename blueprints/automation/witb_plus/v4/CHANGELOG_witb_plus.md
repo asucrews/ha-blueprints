@@ -5,6 +5,46 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.5.0] — 2026-11-29 — Optional door-entry occupancy
+
+### Added
+
+- **Opt-in `door_entry` input section** (collapsed by default, no change when disabled):
+  - `door_open_asserts_occupancy` (boolean, default `false`) — allows opening a transition
+    or seal door to assert occupancy immediately before motion is detected.
+  - `door_entry_pending_helper` (`input_boolean`, default `""`) — dedicated helper tracking
+    door-only occupancy until PIR motion or mmWave presence arrives; feature is active only
+    when `door_open_asserts_occupancy` is `true` and this helper is set to a non-empty entity ID.
+  - `door_entry_timeout_seconds` (number, 5–600 s, default `60`) — timeout for door-asserted
+    occupancy when no motion or presence follows.
+- **Door-entry assertion block (5a)** after block 5: when `door_entry_enabled` and a transition
+  or seal door opens while the room is vacant (or pending is already `on`), turns the pending
+  helper on, turns occupancy on, starts the failsafe timer (if enabled), and starts
+  `exit_eval_timer` for `door_entry_duration` without stamping `last_motion`.
+- **Door-entry timeout clear block (5a2)** immediately before block 5b: on `exit_eval_done`,
+  when `door_entry_enabled`, pending is `on`, occupancy is `on`, motion is `off`, no
+  `force_occupied` or `manual_occupied` helper is `on`, and mmWave is clear, turns occupancy
+  and the pending helper off, cancels the failsafe timer, and clears the latch (regardless of
+  seal state, since no occupant was ever detected inside).
+- **Package template example**: added a commented-out `room_slug_door_entry_pending`
+  `input_boolean` entry to `witb_plus_package_template.yaml`.
+
+### Changed
+
+- **Block 5 (door-open exit timer)** now skips starting the normal `exit_timeout_seconds`
+  evaluation timer while `door_entry_enabled` and the pending helper is `on`, so repeated
+  door openings during the pending window restart the short door-entry timer instead.
+- **Motion (`motion_on`, block 4) and mmWave (`mmwave_on`, block 4b)** clear the pending helper
+  via a guarded `choose` once occupancy is asserted or refreshed, promoting door-only
+  occupancy to normal occupancy while preserving `exit_eval_timer` cancellation.
+- **All occupancy-clear paths** (`exit_eval_done` block 5b, `motion_off_for` block 6,
+  `mmwave_off_for` block 6b, and failsafe safe-clear and deadlock-break in block 8) now also
+  clear the pending helper via a guarded `choose` when `door_entry_enabled`.
+- **Blueprint version and description** bumped to `4.5.0` with a summary of the opt-in
+  door-entry occupancy path; default behavior remains identical to `4.4.1`.
+
+---
+
 ## [4.4.1] — 2026-10-22 — Sliders are the fallback for helpers
 
 ### Fixed
