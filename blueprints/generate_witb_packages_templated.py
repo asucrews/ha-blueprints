@@ -18,6 +18,8 @@ See CHANGELOG_generate_witb_packages_templated.md for full change history.
 """
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import sys
@@ -252,50 +254,32 @@ def _resolve_config_path(config_path: Path, value: str | Path) -> Path:
     return config_path.parent / value
 
 
-def _extract_cli_template_and_config(argv: list[str]) -> tuple[Path | None, Path | None]:
-    """Scan *argv* for --template and --config values before argparse runs."""
-    cli_template: Path | None = None
-    cli_config: Path | None = None
-    i = 0
-    while i < len(argv):
-        arg = argv[i]
-        if arg == "--":
-            break
-        if arg == "--template" and i + 1 < len(argv):
-            cli_template = Path(argv[i + 1])
-            i += 2
-        elif arg.startswith("--template="):
-            cli_template = Path(arg.split("=", 1)[1])
-            i += 1
-        elif arg == "--config" and i + 1 < len(argv):
-            cli_config = Path(argv[i + 1])
-            i += 2
-        elif arg.startswith("--config="):
-            cli_config = Path(arg.split("=", 1)[1])
-            i += 1
-        else:
-            i += 1
-    return cli_template, cli_config
-
-
 def _prescan_template_features() -> tuple[list[str], list[str]]:
     """
     Pre-scan sys.argv for --template or --config's `template:` key and extract
     normal and opt-in feature names before argparse is fully configured.
-    Returns empty lists if no template is resolved or if loading/parsing fails,
-    so normal argparse/error handling takes over.
+    Uses a minimal argparse pre-parser so abbreviated and `=` option forms match
+    the main parser, while suppressing errors/usage so the main parser reports
+    invalid CLI arguments normally.
+    Returns empty lists if no template is resolved or if loading/parsing fails.
     """
-    cli_template, cli_config = _extract_cli_template_and_config(sys.argv[1:])
+    pre_ap = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    pre_ap.add_argument("--template", type=Path)
+    pre_ap.add_argument("--config", type=Path)
 
     text: str | None = None
     try:
-        path: Path | None = cli_template
-        if path is None and cli_config is not None:
-            cfg = load_config(cli_config)
+        # Silence any stderr output on Python versions where parse_known_args
+        # may still write usage before raising SystemExit.
+        with contextlib.redirect_stderr(io.StringIO()):
+            pre_args, _ = pre_ap.parse_known_args(sys.argv[1:])
+        path: Path | None = pre_args.template
+        if path is None and pre_args.config is not None:
+            cfg = load_config(pre_args.config)
             if isinstance(cfg, dict):
                 tpl_val = cfg.get("template")
                 if isinstance(tpl_val, (str, Path)) and str(tpl_val):
-                    path = _resolve_config_path(cli_config, tpl_val)
+                    path = _resolve_config_path(pre_args.config, tpl_val)
         if path is not None and path.is_file():
             text = path.read_text(encoding="utf-8")
     except (SystemExit, Exception):
