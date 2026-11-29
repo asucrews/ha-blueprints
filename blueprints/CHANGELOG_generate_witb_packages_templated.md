@@ -1,5 +1,18 @@
 # CHANGELOG — generate_witb_packages_templated.py
 
+## v4.3 — Opt-in feature blocks
+
+- Added support for opt-in feature blocks marked `# --- BEGIN <name> (opt-in) ---` /
+  `# --- END <name> ---`. Unlike normal blocks, opt-in blocks are excluded by default and
+  are only emitted when enabled per room (`<name>: true` in the room config), globally in
+  config (`emit_<name>: true`), or on the CLI via `--<name>`.
+- Auto-discovers opt-in blocks from templates alongside normal blocks without generating
+  `--no-<name>` flags; normal `# --- BEGIN <name> ---` blocks retain their existing
+  default-on / `no_<name>` / `--no-<name>` behaviour.
+- Registered `door_entry` (`--door-entry`) in the static registry and converted the
+  `witb_plus_package_template.yaml` `door_entry_pending` helper into an opt-in
+  `door_entry` block.
+
 ## v4.2 — Transit Room v2 template support
 
 - Documented the WITB Transit Room v2 template

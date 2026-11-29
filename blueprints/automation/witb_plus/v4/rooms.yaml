@@ -11,6 +11,7 @@ key_suffix: _witb
 rooms:
   - name: "Garage"
     area: "Garage"
+    door_entry: true
 
   - name: "Half Bathroom"
     area: "Half Bathroom"

@@ -98,6 +98,7 @@ usage: generate_witb_packages_templated.py
        [--no-failsafe] [--no-entry-gating]
        [--no-lights] [--no-fan] [--no-lux] [--no-humidity] [--no-night]
        [--no-tuning-helpers] [--no-sbm]
+       [--door-entry]
 ```
 
 | Flag | Description |
@@ -110,6 +111,7 @@ usage: generate_witb_packages_templated.py
 | `--file-suffix EXT` | File extension for output files (default: `.yaml`) |
 | `--dry-run` | Preview output without writing any files |
 | `--no-X` | Disable feature block `X` for all rooms in this run |
+| `--<name>` | Enable opt-in feature block `<name>` (e.g. `--door-entry`) for all rooms in this run |
 
 CLI flags always take priority over values in the config file.
 
@@ -142,6 +144,22 @@ room_slug_latched:
 Any block can be disabled with `--no-latched` on the CLI or `no_latched: true`
 in a room's config entry. The script auto-discovers block names from the
 template — no changes to the script are needed when you add new blocks.
+
+**Opt-in feature blocks** — sections that are **excluded by default** and only
+included for rooms that opt in:
+
+```yaml
+# --- BEGIN door_entry (opt-in) ---
+room_slug_door_entry_pending:
+  name: "Room Friendly Name door entry pending"
+  icon: mdi:door-open
+# --- END door_entry ---
+```
+
+Enable an opt-in block per room with `<name>: true` (e.g. `door_entry: true`)
+in the room's config entry, or globally for all rooms with `--<name>` on the
+CLI (e.g. `--door-entry`) or `emit_<name>: true` in the config root. Opt-in
+blocks do not produce `--no-<name>` flags.
 
 ### Output
 
@@ -229,7 +247,7 @@ CLI --no-X  >  per-room no_X: true  >  config emit_X: false  >  default (on)
 
 | Template file | Key suffix convention | Feature blocks |
 |---|---|---|
-| `witb_plus_package_template.yaml` | `_witb_plus` | helpers, controls, latched, exit_close, failsafe, entry_gating |
+| `witb_plus_package_template.yaml` | `_witb_plus` | helpers, controls, latched, exit_close, failsafe, entry_gating, door_entry (opt-in) |
 | `witb_plus_actions_lights_fan_package_template.yaml` | `_witb_actions` | lights, fan, lux, humidity, night |
 | `humidity_controled_fan_package_template.yaml` | `_humidity` | tuning_helpers |
 | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | `_witb` | helpers, controls, failsafe |
@@ -241,8 +259,11 @@ CLI --no-X  >  per-room no_X: true  >  config emit_X: false  >  default (on)
 ## Writing your own templates
 
 1. Use `room_slug` and `Room Friendly Name` as placeholders anywhere in the file.
-2. Wrap optional sections in `# --- BEGIN name ---` / `# --- END name ---` markers.
+2. Wrap optional sections in `# --- BEGIN name ---` / `# --- END name ---` markers
+   (or `# --- BEGIN name (opt-in) ---` / `# --- END name ---` for blocks that should be
+   excluded unless explicitly enabled).
 3. Optionally wrap the whole file in a single top-level key (e.g. `my_template:`) —
    the script detects and unwraps it automatically.
 4. Point a config file at it — new block names are discovered automatically
-   and get their own `--no-name` CLI flag with no script changes required.
+   and get their own `--no-name` CLI flag (or `--name` for opt-in blocks) with no script
+   changes required.

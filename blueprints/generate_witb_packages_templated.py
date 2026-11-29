@@ -13,7 +13,7 @@ Template-driven generator for Home Assistant merge_named packages for:
 
 Supports per-room configuration overrides via config file.
 
-Current version: v4.2
+Current version: v4.3
 See CHANGELOG_generate_witb_packages_templated.md for full change history.
 """
 
@@ -28,16 +28,17 @@ from typing import Any
 # ---------------------------------------------------------------------------
 # Static feature registry
 # ---------------------------------------------------------------------------
-# This list documents known features and supplies --no-X flags even when
-# invoked WITHOUT a --template (e.g. --help).  It is merged at runtime with
-# features auto-discovered from the actual template file, so new templates
-# never require editing this list.
+# This list documents known features and supplies --no-X (default-on) and
+# --X (opt-in) flags even when invoked WITHOUT a --template (e.g. --help).
+# It is merged at runtime with features auto-discovered from the actual
+# template file, so new templates never require editing this list.
 #
 # witb_plus_package_template.yaml blocks:
 #   helpers       - occupancy (input_boolean) + last_motion, last_door
 #                   (input_datetime) + exit_eval (timer)
 #   controls      - automation_override, force_occupied, manual_occupied (input_boolean)
 #   latched       - latched debug (input_boolean)
+#   door_entry    - (opt-in) door_entry_pending (input_boolean)
 #   exit_close    - last_exit_door (input_datetime)
 #   failsafe      - failsafe (timer) + failsafe_timeout (input_number)
 #   entry_gating  - entry_window_seconds (input_number)
@@ -83,6 +84,12 @@ _STATIC_FEATURES: list[str] = [
     "tuning_helpers",
     # witb_profile sbm helpers template
     "sbm",
+]
+
+# Opt-in feature blocks: excluded by default, enabled per-room via `<name>: true`
+# or globally via `--<name>` (never exposed as `--no-<name>`).
+_STATIC_OPT_IN_FEATURES: list[str] = [
+    "door_entry",
 ]
 
 # All HA platform section keys that may become empty after block stripping.
@@ -200,23 +207,47 @@ def load_config(path: Path) -> dict[str, Any]:
     return json.loads(txt)
 
 
-def discover_features_from_text(text: str) -> list[str]:
-    """Return all feature names found via # --- BEGIN X --- markers in *text*."""
-    return re.findall(r"# --- BEGIN (\S+) ---", text)
+_BEGIN_MARKER_RE = re.compile(
+    r"^[ \t]*# --- BEGIN (\S+?)(?: \((opt-in)\))? ---[ \t]*$",
+    re.MULTILINE,
+)
+
+_RESERVED_ROOM_KEYS: frozenset[str] = frozenset({
+    "name", "slug", "area", "area_id", "tokens",
+})
 
 
-def _prescan_template_features() -> list[str]:
+def discover_features_from_text(text: str) -> tuple[list[str], list[str]]:
     """
-    Pre-scan sys.argv for --template and extract feature names from that file
-    before argparse is fully configured.  Returns an empty list if --template
-    is absent, the file doesn't exist, or the file has no markers.
+    Return (normal_features, opt_in_features) found via
+    `# --- BEGIN X ---` and `# --- BEGIN X (opt-in) ---` markers in *text*.
+    """
+    normal: list[str] = []
+    opt_in: list[str] = []
+    for name, tag in _BEGIN_MARKER_RE.findall(text):
+        if tag == "opt-in":
+            if name not in opt_in:
+                opt_in.append(name)
+        elif name not in normal:
+            normal.append(name)
+    return normal, opt_in
+
+
+def _prescan_template_features() -> tuple[list[str], list[str]]:
+    """
+    Pre-scan sys.argv for --template and extract normal and opt-in feature names
+    from that file before argparse is fully configured.  Returns empty lists if
+    --template is absent, the file doesn't exist, or the file has no markers.
     """
     for i, arg in enumerate(sys.argv):
+        path: Path | None = None
         if arg == "--template" and i + 1 < len(sys.argv):
             path = Path(sys.argv[i + 1])
-            if path.exists():
-                return discover_features_from_text(path.read_text(encoding="utf-8"))
-    return []
+        elif arg.startswith("--template="):
+            path = Path(arg.split("=", 1)[1])
+        if path is not None and path.exists():
+            return discover_features_from_text(path.read_text(encoding="utf-8"))
+    return [], []
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +261,8 @@ class Room:
     package_key: str
     # Per-room feature flag overrides (True = include, False = strip)
     overrides: dict[str, bool] = field(default_factory=dict)
+    # Per-room opt-in feature overrides (`<name>: true` in room config)
+    opt_in_overrides: dict[str, bool] = field(default_factory=dict)
     # Area assignment fields (NEW #5)
     area: str = ""      # Friendly area name, e.g. "Master Bathroom"
     area_id: str = ""   # HA area slug, e.g. "master_bathroom" (auto-derived if absent)
@@ -243,6 +276,7 @@ def build_room(obj: str | dict[str, Any], key_suffix: str) -> Room:
     if isinstance(obj, str):
         name = obj
         overrides: dict[str, bool] = {}
+        opt_in_overrides: dict[str, bool] = {}
         slug = slugify(name)
         area = ""
         area_id = ""
@@ -255,13 +289,16 @@ def build_room(obj: str | dict[str, Any], key_suffix: str) -> Room:
         area = str(obj.get("area", ""))
         area_id = str(obj.get("area_id") or (slugify(area) if area else ""))
 
-        # Per-room overrides use `no_X: true` only.
-        # emit_X is reserved for config root-level global overrides.
+        # Per-room overrides use `no_X: true` for normal blocks, and `<name>: true`
+        # for opt-in blocks. `emit_X` is reserved for config root-level overrides.
         overrides = {}
+        opt_in_overrides = {}
         for k, v in obj.items():
             if k.startswith("no_"):
                 feature = k[3:]
                 overrides[feature] = not bool(v)
+            elif k not in _RESERVED_ROOM_KEYS:
+                opt_in_overrides[k] = bool(v)
 
         # NEW #8: parse arbitrary per-room token substitutions
         tokens = {str(k): str(v) for k, v in obj.get("tokens", {}).items()}
@@ -271,6 +308,7 @@ def build_room(obj: str | dict[str, Any], key_suffix: str) -> Room:
         slug=slug,
         package_key=f"{slug}{key_suffix}",
         overrides=overrides,
+        opt_in_overrides=opt_in_overrides,
         area=area,
         area_id=area_id,
         tokens=tokens,  # NEW #8
@@ -284,13 +322,13 @@ def build_room(obj: str | dict[str, Any], key_suffix: str) -> Room:
 def strip_marked_block(text: str, block: str) -> str:
     """
     Remove the block delimited by:
-      # --- BEGIN block ---
+      # --- BEGIN block --- (or # --- BEGIN block (opt-in) ---)
       ...
       # --- END block ---
     including the delimiter lines themselves.
     """
-    start = re.escape(f"# --- BEGIN {block} ---")
-    end = re.escape(f"# --- END {block} ---")
+    start = rf"# --- BEGIN {re.escape(block)}(?: \(opt-in\))? ---"
+    end = rf"# --- END {re.escape(block)} ---"
     pattern = rf"(?ms)^[ \t]*{start}.*?{end}[ \t]*\n?"
     return re.sub(pattern, "", text)
 
@@ -678,9 +716,10 @@ if __name__ == "__main__":
 
 def main() -> int:
     # Auto-discover feature block names from the template before configuring
-    # argparse so that --no-X flags exist for ALL blocks, including those in
-    # templates written after this script was last edited.
-    discovered_features = _prescan_template_features()
+    # argparse so that --no-X flags (normal) and --X flags (opt-in) exist for
+    # ALL blocks, including those in templates written after this script was
+    # last edited.
+    discovered_features, discovered_opt_in = _prescan_template_features()
 
     # Merge: static list first (preserves order + supplies flags without
     # --template), then append any newly discovered names not already listed.
@@ -688,6 +727,11 @@ def main() -> int:
     for f in discovered_features:
         if f not in all_features:
             all_features.append(f)
+
+    all_opt_in_features: list[str] = list(_STATIC_OPT_IN_FEATURES)
+    for f in discovered_opt_in:
+        if f not in all_opt_in_features:
+            all_opt_in_features.append(f)
 
     ap = argparse.ArgumentParser(
         description="Generate HA merge_named package files from a WITB template.",
@@ -795,6 +839,17 @@ Per-room tokens example (rooms.yaml for lux template):
             help=f"Disable the '{f}' block globally for all rooms",
         )
 
+    # Global opt-in feature enable flags — opt-in blocks are off by default
+    # and never get --no-X flags.
+    for f in all_opt_in_features:
+        flag = f"--{f.replace('_', '-')}"
+        ap.add_argument(
+            flag,
+            dest=f,
+            action="store_true",
+            help=f"Enable the opt-in '{f}' block globally for all rooms",
+        )
+
     args = ap.parse_args()
 
     # Load config early so template/out defined inside it are available
@@ -827,20 +882,28 @@ Per-room tokens example (rooms.yaml for lux template):
     if not args.template.exists():
         ap.error(f"Template file not found: {args.template}")
 
-    # 1. Build global feature defaults from CLI flags (all ON unless --no-X passed)
+    # 1. Build global feature defaults from CLI flags
+    #    (normal blocks: ON unless --no-X; opt-in blocks: OFF unless --X)
     global_defaults: dict[str, bool] = {}
     for f in all_features:
         global_defaults[f] = not getattr(args, f"no_{f}", False)
+    for f in all_opt_in_features:
+        global_defaults[f] = bool(getattr(args, f, False))
 
     # 2. Parse rooms from config or CLI
     rooms: list[Room] = []
 
     if args.config:
         # Config-level emit_X overrides apply ONLY if the corresponding CLI
-        # --no-X flag was NOT explicitly passed. CLI takes priority.
+        # flag (--no-X or --X) was NOT explicitly passed. CLI takes priority.
         for f in all_features:
             cli_flag_key = f"no_{f}"
             cli_was_set = getattr(args, cli_flag_key, False)
+            config_key = f"emit_{f}"
+            if config_key in cfg and not cli_was_set:
+                global_defaults[f] = bool(cfg[config_key])
+        for f in all_opt_in_features:
+            cli_was_set = getattr(args, f, False)
             config_key = f"emit_{f}"
             if config_key in cfg and not cli_was_set:
                 global_defaults[f] = bool(cfg[config_key])
@@ -874,12 +937,26 @@ Per-room tokens example (rooms.yaml for lux template):
     raw_template = args.template.read_text(encoding="utf-8")
     base_inner = extract_inner_if_single_package(raw_template)
 
-    # Detect which feature blocks are actually present in this template.
-    # Features with no matching # --- BEGIN X --- marker are silently ignored,
-    # so the same script works against any template without false warnings.
-    template_features = [
-        f for f in all_features
-        if re.search(rf"# --- BEGIN {re.escape(f)} ---", base_inner)
+    # Detect which feature blocks are actually present in this template,
+    # including opt-in blocks discovered from a config-referenced template.
+    # Features with no matching marker are silently ignored, so the same
+    # script works against any template without false warnings.
+    tpl_normal, tpl_opt_in = discover_features_from_text(base_inner)
+
+    template_normal = [f for f in all_features if f in tpl_normal]
+    for f in tpl_normal:
+        if f not in template_normal:
+            template_normal.append(f)
+            global_defaults[f] = bool(cfg[f"emit_{f}"]) if args.config and f"emit_{f}" in cfg else True
+
+    template_opt_in = [f for f in all_opt_in_features if f in tpl_opt_in]
+    for f in tpl_opt_in:
+        if f not in template_opt_in:
+            template_opt_in.append(f)
+            global_defaults[f] = bool(cfg[f"emit_{f}"]) if args.config and f"emit_{f}" in cfg else False
+
+    template_features = template_normal + [
+        f for f in template_opt_in if f not in template_normal
     ]
 
     # Restrict global_defaults to only features present in this template
@@ -898,8 +975,15 @@ Per-room tokens example (rooms.yaml for lux template):
         # Per-room overrides for blocks not in this template are silently ignored.
         effective_flags = global_defaults.copy()
         effective_flags.update({
-            k: v for k, v in room.overrides.items() if k in template_features
+            k: v for k, v in room.overrides.items() if k in template_normal
         })
+        effective_flags.update({
+            k: v for k, v in room.opt_in_overrides.items() if k in template_opt_in
+        })
+        # CLI --<opt_in> flag takes priority over per-room opt-in overrides.
+        for f in template_opt_in:
+            if getattr(args, f, False):
+                effective_flags[f] = True
 
         # Strip disabled blocks from a fresh copy of the template
         current_text = base_inner
