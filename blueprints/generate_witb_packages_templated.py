@@ -233,21 +233,79 @@ def discover_features_from_text(text: str) -> tuple[list[str], list[str]]:
     return normal, opt_in
 
 
+def _check_mixed_feature_names(normal: list[str], opt_in: list[str]) -> None:
+    """Exit with code 2 if any block name is marked both normal and (opt-in)."""
+    opt_in_set = set(opt_in)
+    mixed = [name for name in normal if name in opt_in_set]
+    if mixed:
+        for name in mixed:
+            print(
+                f"ERROR: template block '{name}' is marked both normal and (opt-in); use one",
+                file=sys.stderr,
+            )
+        sys.exit(2)
+
+
+def _resolve_config_path(config_path: Path, value: str | Path) -> Path:
+    """Resolve a path from a config file relative to the config file's directory."""
+    return config_path.parent / value
+
+
+def _extract_cli_template_and_config(argv: list[str]) -> tuple[Path | None, Path | None]:
+    """Scan *argv* for --template and --config values before argparse runs."""
+    cli_template: Path | None = None
+    cli_config: Path | None = None
+    i = 0
+    while i < len(argv):
+        arg = argv[i]
+        if arg == "--":
+            break
+        if arg == "--template" and i + 1 < len(argv):
+            cli_template = Path(argv[i + 1])
+            i += 2
+        elif arg.startswith("--template="):
+            cli_template = Path(arg.split("=", 1)[1])
+            i += 1
+        elif arg == "--config" and i + 1 < len(argv):
+            cli_config = Path(argv[i + 1])
+            i += 2
+        elif arg.startswith("--config="):
+            cli_config = Path(arg.split("=", 1)[1])
+            i += 1
+        else:
+            i += 1
+    return cli_template, cli_config
+
+
 def _prescan_template_features() -> tuple[list[str], list[str]]:
     """
-    Pre-scan sys.argv for --template and extract normal and opt-in feature names
-    from that file before argparse is fully configured.  Returns empty lists if
-    --template is absent, the file doesn't exist, or the file has no markers.
+    Pre-scan sys.argv for --template or --config's `template:` key and extract
+    normal and opt-in feature names before argparse is fully configured.
+    Returns empty lists if no template is resolved or if loading/parsing fails,
+    so normal argparse/error handling takes over.
     """
-    for i, arg in enumerate(sys.argv):
-        path: Path | None = None
-        if arg == "--template" and i + 1 < len(sys.argv):
-            path = Path(sys.argv[i + 1])
-        elif arg.startswith("--template="):
-            path = Path(arg.split("=", 1)[1])
-        if path is not None and path.exists():
-            return discover_features_from_text(path.read_text(encoding="utf-8"))
-    return [], []
+    cli_template, cli_config = _extract_cli_template_and_config(sys.argv[1:])
+
+    text: str | None = None
+    try:
+        path: Path | None = cli_template
+        if path is None and cli_config is not None:
+            cfg = load_config(cli_config)
+            if isinstance(cfg, dict):
+                tpl_val = cfg.get("template")
+                if isinstance(tpl_val, (str, Path)) and str(tpl_val):
+                    path = _resolve_config_path(cli_config, tpl_val)
+        if path is not None and path.is_file():
+            text = path.read_text(encoding="utf-8")
+    except (SystemExit, Exception):
+        return [], []
+
+    if text is None:
+        return [], []
+
+    normal, opt_in = discover_features_from_text(text)
+    _check_mixed_feature_names(normal, opt_in)
+    return normal, opt_in
 
 
 # ---------------------------------------------------------------------------
@@ -865,12 +923,12 @@ Per-room tokens example (rooms.yaml for lux template):
         # Pull template and out from config if not supplied on CLI.
         # Resolved relative to the config file so the project is portable.
         if args.template is None and "template" in cfg:
-            args.template = args.config.parent / cfg["template"]
+            args.template = _resolve_config_path(args.config, cfg["template"])
         if args.out is None and "out" in cfg:
-            args.out = args.config.parent / cfg["out"]
+            args.out = _resolve_config_path(args.config, cfg["out"])
         # NEW #7b: areas_script can be set in config; CLI --areas-script takes priority.
         if args.areas_script is None and "areas_script" in cfg:
-            args.areas_script = args.config.parent / cfg["areas_script"]
+            args.areas_script = _resolve_config_path(args.config, cfg["areas_script"])
 
     # Validate required args now that config has had a chance to fill them in.
     if args.template is None:
@@ -942,6 +1000,7 @@ Per-room tokens example (rooms.yaml for lux template):
     # Features with no matching marker are silently ignored, so the same
     # script works against any template without false warnings.
     tpl_normal, tpl_opt_in = discover_features_from_text(base_inner)
+    _check_mixed_feature_names(tpl_normal, tpl_opt_in)
 
     template_normal = [f for f in all_features if f in tpl_normal]
     for f in tpl_normal:

@@ -160,7 +160,10 @@ Enable an opt-in block per room with `<name>: true` (e.g. `door_entry: true`)
 in the room's config entry, or globally for all rooms with `--<name>` on the
 CLI (e.g. `--door-entry`) or `emit_<name>: true` in the config root. Opt-in
 blocks do not produce `--no-<name>` flags. A CLI `--<name>` flag always
-overrides a per-room `<name>: false`.
+overrides a per-room `<name>: false`. Dynamic `--<name>` and `--no-<name>`
+flags are discovered from `--template` or from `--config`'s `template:` path,
+and a block name cannot be marked both normal and `(opt-in)` in the same
+template (doing so exits with code 2 before writing files).
 
 ### Output
 

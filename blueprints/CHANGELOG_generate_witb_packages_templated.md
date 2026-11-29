@@ -8,8 +8,11 @@
   config (`emit_<name>: true`), or on the CLI via `--<name>` (CLI `--<name>` overrides a
   per-room `<name>: false`).
 - Auto-discovers opt-in blocks from templates alongside normal blocks without generating
-  `--no-<name>` flags; normal `# --- BEGIN <name> ---` blocks retain their existing
-  default-on / `no_<name>` / `--no-<name>` behaviour.
+  `--no-<name>` flags (resolving the template from `--template` or from `--config`'s
+  `template:` key during CLI pre-scan); normal `# --- BEGIN <name> ---` blocks retain
+  their existing default-on / `no_<name>` / `--no-<name>` behaviour.
+- Rejects templates that mark the same block name as both normal and `(opt-in)` with
+  exit code 2 before any files are written.
 - Added `stderr` warnings (without failing) for unknown per-room keys (not reserved, not
   `no_*`, and not an opt-in block in the template) and for `no_<name>` keys where `<name>`
   is not a default-on block in the template (noting opt-in blocks use `<name>: true`).
