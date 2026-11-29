@@ -58,7 +58,7 @@ Optional but recommended:
 The helper generator is a Python script run from this repo on your computer — not on HA itself.
 
 ```bash
-python3 --version   # should be 3.8+
+python3 --version   # should be 3.12+
 ```
 
 ---

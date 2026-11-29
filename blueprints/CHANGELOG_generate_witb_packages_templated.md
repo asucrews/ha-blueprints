@@ -21,6 +21,7 @@
   `door_entry` block. The selected template's markers always decide each block's class;
   static registries only supply fallback flags for names absent from the template (e.g.
   `--help` with no template).
+- Documented minimum Python raised to 3.12.
 
 ## v4.2 — Transit Room v2 template support
 

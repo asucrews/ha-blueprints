@@ -14,7 +14,7 @@ to any new template you create in the future without needing script edits.
 
 ## Requirements
 
-- Python 3.8 or later
+- Python 3.12 or later
 - [PyYAML](https://pypi.org/project/PyYAML/) (only needed for YAML config files)
 
 ```bash
