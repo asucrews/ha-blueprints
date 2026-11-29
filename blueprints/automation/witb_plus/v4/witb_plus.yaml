@@ -49,12 +49,25 @@ blueprint:
     DOOR-ENTRY OCCUPANCY (opt-in)
       • Disabled by default. When enabled and door_entry_pending_helper is set,
         a transition or seal door transitioning to open asserts occupancy
-        immediately while vacant (or pending) and starts exit_eval_timer for
-        door_entry_timeout_seconds (attribute-only updates do not re-trigger).
+        immediately while vacant (or pending), turning pending on, starting
+        exit_eval_timer for door_entry_timeout_seconds, turning occupancy on,
+        and starting failsafe if enabled (attribute-only updates do not
+        re-trigger).
       • If PIR motion or mmWave presence follows, the pending helper clears and
         occupancy behaves normally. When the timer fires, occupancy and the
         pending helper clear if motion is off and nothing is pinning or blocking;
-        otherwise the pending helper clears and normal occupancy rules apply.
+        otherwise (if the run reaches 5a2, e.g. motion on, manual_occupied on, or
+        mmWave blocking) the pending helper clears and normal occupancy rules
+        apply.
+      • A reconcile step (between block 3 and block 4) self-heals on every
+        trigger if a mode: restart kill or Home Assistant restart leaves pending
+        on with exit_eval_timer idle (restarting the short timer if occupied, or
+        clearing pending if vacant). A homeassistant start trigger is attached
+        only when door_open_asserts_occupancy is true.
+      • Block 2 (force_occupied on) cancels exit_eval_timer and stops, and
+        automation_override halts all runs; pending is reconciled on the next
+        trigger after they end. Force and manual helpers re-assert on the start
+        trigger as they do on any trigger.
 
     CONTROLS (priority order)
       1. Automation Override ON → automation does nothing (full manual handoff).
@@ -495,6 +508,9 @@ blueprint:
 mode: restart
 max_exceeded: silent
 
+trigger_variables:
+  door_entry_flag_t: !input door_open_asserts_occupancy
+
 variables:
   seal: !input seal_door
   doors: !input transition_doors
@@ -757,6 +773,12 @@ trigger:
     event_data:
       entity_id: !input failsafe_timer
 
+  # ---- Door-entry startup reconciliation (attached only when enabled) ----
+  - id: ha_start_door_entry
+    platform: homeassistant
+    event: start
+    enabled: "{{ door_entry_flag_t }}"
+
 # If override is ON, do nothing at all
 condition:
   - condition: template
@@ -906,6 +928,44 @@ action:
                     data:
                       duration: "{{ fs_duration_hms }}"
             default: []
+    default: []
+
+  # ---------------------------------------------------------------------------
+  # 3b) Reconcile door-entry pending (opt-in)
+  #     Self-heals after restart-mode kills and HA restarts. While pending is on,
+  #     block 5 is skipped, so an active timer is the door-entry timer. Block 2
+  #     stops the run while force is on, so reconciliation happens on the next
+  #     trigger after force ends.
+  # ---------------------------------------------------------------------------
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ door_entry_enabled }}"
+          - condition: template
+            value_template: "{{ is_state(door_entry_helper, 'on') }}"
+          - condition: template
+            value_template: "{{ is_state(occ, 'on') }}"
+          - condition: template
+            value_template: "{{ is_state(exit_eval_tmr, 'idle') }}"
+        sequence:
+          - action: timer.start
+            target:
+              entity_id: "{{ exit_eval_tmr }}"
+            data:
+              duration: "{{ door_entry_duration }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ door_entry_enabled }}"
+          - condition: template
+            value_template: "{{ is_state(door_entry_helper, 'on') }}"
+          - condition: template
+            value_template: "{{ is_state(occ, 'off') }}"
+          - condition: template
+            value_template: "{{ is_state(exit_eval_tmr, 'idle') }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ door_entry_helper }}"
     default: []
 
   # ---------------------------------------------------------------------------
@@ -1109,6 +1169,11 @@ action:
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ door_entry_helper }}"
+          - action: timer.start
+            target:
+              entity_id: "{{ exit_eval_tmr }}"
+            data:
+              duration: "{{ door_entry_duration }}"
           - action: input_boolean.turn_on
             target:
               entity_id: "{{ occ }}"
@@ -1123,11 +1188,6 @@ action:
                     data:
                       duration: "{{ fs_duration_hms }}"
             default: []
-          - action: timer.start
-            target:
-              entity_id: "{{ exit_eval_tmr }}"
-            data:
-              duration: "{{ door_entry_duration }}"
     default: []
 
   # ---------------------------------------------------------------------------

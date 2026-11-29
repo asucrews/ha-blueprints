@@ -17,19 +17,37 @@ Format: `[version] — date — summary`, followed by itemized changes.
     when `door_open_asserts_occupancy` is `true` and this helper is set to a non-empty entity ID.
   - `door_entry_timeout_seconds` (number, 5–600 s, default `60`) — timeout for door-asserted
     occupancy when no motion or presence follows.
+- **Top-level `trigger_variables` and startup trigger (`ha_start_door_entry`)**: added
+  `door_entry_flag_t: !input door_open_asserts_occupancy` in `trigger_variables` and a
+  `homeassistant` `start` trigger (`id: ha_start_door_entry`) with
+  `enabled: "{{ door_entry_flag_t }}"`, so the start trigger is attached only when
+  `door_open_asserts_occupancy` is `true` (default behavior when disabled is untouched).
+  `force_occupied` (block 2) and `manual_occupied` (block 3) re-assert on `ha_start_door_entry`
+  just as they do on any other trigger.
+- **Reconcile door-entry pending block (3b)** placed immediately after block 3 (`manual_occupied`)
+  and before block 4 (`motion_on`): gated on `door_entry_enabled`, inspects live state on every
+  trigger (including `ha_start_door_entry`) to self-heal after `mode: restart` kills and Home
+  Assistant restarts. If pending is `on` and `exit_eval_timer` is `idle`, it restarts
+  `exit_eval_timer` with `door_entry_duration` when occupancy is `on`, or turns pending `off`
+  when occupancy is `off`. Block 2 (`force_occupied` `on`) cancels `exit_eval_timer` and stops
+  before reconcile, and `automation_override` halts all runs; pending is reconciled on the next
+  trigger after they end.
 - **Door-entry assertion block (5a)** after block 5: when `door_entry_enabled` and a transition
   or seal door transitions into open (`from_state` is present and not already open, so
   attribute-only updates while open do not re-trigger, while `unknown`/`unavailable` to open
-  still counts) while the room is vacant (or pending is already `on`), turns the pending
-  helper on, turns occupancy on, starts the failsafe timer (if enabled), and starts
-  `exit_eval_timer` for `door_entry_duration` without stamping `last_motion`.
+  still counts) while the room is vacant (or pending is already `on`), executes in order:
+  turns the pending helper on, starts `exit_eval_timer` for `door_entry_duration`, turns
+  occupancy on, and starts the failsafe timer (if enabled) without stamping `last_motion`.
 - **Door-entry timeout clear block (5a2)** immediately before block 5b: on `exit_eval_done`,
   when `door_entry_enabled`, pending is `on`, occupancy is `on`, motion is `off`, no
   `force_occupied` or `manual_occupied` helper is `on`, and mmWave is clear, turns occupancy
   and the pending helper off, cancels the failsafe timer, and clears the latch (regardless of
-  seal state, since no occupant was ever detected inside). If those clear conditions do not
-  hold, a fallback option in the same `choose` clears the pending helper so the room is
-  promoted to normal occupancy and pending cannot remain stale to suppress block 5.
+  seal state, since no occupant was ever detected inside). If a run reaches 5a2 and those clear
+  conditions do not hold (for example, motion is `on`, `manual_occupied` is `on`, or mmWave is
+  blocking), a fallback option in the same `choose` clears the pending helper so the room is
+  promoted to normal occupancy and pending cannot remain stale to suppress block 5. (Block 2
+  cancels the timer and stops while `force_occupied` is `on`, and `automation_override` halts
+  all runs; pending is reconciled on the next trigger after they end.)
 - **Package template example**: added a commented-out `room_slug_door_entry_pending`
   `input_boolean` entry to `witb_plus_package_template.yaml`.
 
