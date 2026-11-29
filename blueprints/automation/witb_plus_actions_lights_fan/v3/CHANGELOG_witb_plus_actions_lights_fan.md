@@ -35,9 +35,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `trigger.id == 'lights_off'` and `lights_off_delay_s | float(0) <= 0`) that
   runs the `vacancy_began` fan on-delay cancellation and fan run-on timer start
   before the main `choose` executes `lights_off`.
-- Computed `lights_off_delay_raw` and `lights_off_delay_s` in both
-  `trigger_variables` (for `enabled:`) and `variables` (for actions), because
-  trigger variables are not available to actions.
+- Computed `lights_off_delay_raw` and `lights_off_delay_s` in
+  `trigger_variables` (for `enabled:`) and again in `variables` so the action
+  guard doesn't depend on trigger variables being merged into run variables.
 - Rooms with `lights_off_delay` above 0 behave identically to 3.0.7.
 - Updated the blueprint description and v3 README to clarify that under
   `mode: restart` any service call is a potential cancellation point (and that

@@ -697,7 +697,7 @@ triggers:
     id: ha_start
 
 variables:
-  # Duplicated from trigger_variables because trigger_variables are not visible to actions.
+  # Also computed here so actions don't depend on trigger_variables being merged into run variables (HA does merge them; the duplicate is harmless).
   lights_off_delay_raw: !input lights_off_delay
   lights_off_delay_s: >-
     {%- if lights_off_delay_raw is mapping -%}
