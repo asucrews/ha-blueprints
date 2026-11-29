@@ -962,6 +962,37 @@ Per-room tokens example (rooms.yaml for lux template):
     # Restrict global_defaults to only features present in this template
     global_defaults = {f: global_defaults[f] for f in template_features}
 
+    # Warn on stderr (never fail) for unrecognised per-room keys or `no_X` keys
+    # targeting blocks that are not default-on in this template (e.g. typos or
+    # opt-in blocks misused as `no_X`).
+    for room in rooms:
+        for key in room.opt_in_overrides:
+            if key not in template_opt_in:
+                print(
+                    f"WARNING: room '{room.name}': unknown key '{key}' "
+                    f"(not an opt-in block in this template); ignored",
+                    file=sys.stderr,
+                )
+        for feature in room.overrides:
+            if feature not in template_normal:
+                if feature in template_opt_in:
+                    detail = (
+                        f"'{feature}' is an opt-in block in this template — "
+                        f"opt-in blocks are enabled with '{feature}: true' "
+                        f"rather than disabled with 'no_{feature}'"
+                    )
+                else:
+                    detail = (
+                        f"not a default-on block in this template; opt-in "
+                        f"blocks are enabled with '{feature}: true' rather "
+                        f"than disabled with 'no_{feature}'"
+                    )
+                print(
+                    f"WARNING: room '{room.name}': unknown key 'no_{feature}' "
+                    f"({detail}); ignored",
+                    file=sys.stderr,
+                )
+
     # Create output directory (unless dry run)
     if not args.dry_run and not args.out.exists():
         args.out.mkdir(parents=True, exist_ok=True)
@@ -972,7 +1003,7 @@ Per-room tokens example (rooms.yaml for lux template):
 
     for room in rooms:
         # Effective flags scoped to this template's blocks only.
-        # Per-room overrides for blocks not in this template are silently ignored.
+        # Unknown per-room overrides are ignored (warned on stderr above).
         effective_flags = global_defaults.copy()
         effective_flags.update({
             k: v for k, v in room.overrides.items() if k in template_normal

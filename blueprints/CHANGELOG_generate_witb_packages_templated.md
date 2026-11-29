@@ -5,10 +5,14 @@
 - Added support for opt-in feature blocks marked `# --- BEGIN <name> (opt-in) ---` /
   `# --- END <name> ---`. Unlike normal blocks, opt-in blocks are excluded by default and
   are only emitted when enabled per room (`<name>: true` in the room config), globally in
-  config (`emit_<name>: true`), or on the CLI via `--<name>`.
+  config (`emit_<name>: true`), or on the CLI via `--<name>` (CLI `--<name>` overrides a
+  per-room `<name>: false`).
 - Auto-discovers opt-in blocks from templates alongside normal blocks without generating
   `--no-<name>` flags; normal `# --- BEGIN <name> ---` blocks retain their existing
   default-on / `no_<name>` / `--no-<name>` behaviour.
+- Added `stderr` warnings (without failing) for unknown per-room keys (not reserved, not
+  `no_*`, and not an opt-in block in the template) and for `no_<name>` keys where `<name>`
+  is not a default-on block in the template (noting opt-in blocks use `<name>: true`).
 - Registered `door_entry` (`--door-entry`) in the static registry and converted the
   `witb_plus_package_template.yaml` `door_entry_pending` helper into an opt-in
   `door_entry` block.

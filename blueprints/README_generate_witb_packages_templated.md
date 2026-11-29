@@ -159,7 +159,8 @@ room_slug_door_entry_pending:
 Enable an opt-in block per room with `<name>: true` (e.g. `door_entry: true`)
 in the room's config entry, or globally for all rooms with `--<name>` on the
 CLI (e.g. `--door-entry`) or `emit_<name>: true` in the config root. Opt-in
-blocks do not produce `--no-<name>` flags.
+blocks do not produce `--no-<name>` flags. A CLI `--<name>` flag always
+overrides a per-room `<name>: false`.
 
 ### Output
 
@@ -218,6 +219,11 @@ rooms:
   - name: "Office"            # all defaults — no overrides
 ```
 
+Any unrecognised room key (not reserved, not `no_*`, and not an opt-in block in
+the template) or `no_X` key whose block `X` is not a default-on block in the
+template prints a `WARNING:` on `stderr` and is ignored without failing the run
+(opt-in blocks are enabled with `X: true` rather than disabled with `no_X`).
+
 ---
 
 ## Global feature overrides
@@ -238,8 +244,12 @@ python generate_witb_packages_templated.py --config rooms.yaml --no-latched
 Priority order (highest → lowest):
 
 ```
-CLI --no-X  >  per-room no_X: true  >  config emit_X: false  >  default (on)
+Normal blocks:  CLI --no-X   >  per-room no_X: true        >  config emit_X: false  >  default (on)
+Opt-in blocks:  CLI --<name> >  per-room <name>: true/false >  config emit_<name>: true > default (off)
 ```
+
+For opt-in blocks, passing `--<name>` on the CLI overrides a per-room
+`<name>: false` in `rooms.yaml`.
 
 ---
 
