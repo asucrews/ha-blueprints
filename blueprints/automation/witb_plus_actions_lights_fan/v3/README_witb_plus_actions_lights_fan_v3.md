@@ -10,14 +10,17 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.0.4)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.0.8)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
 
 - **Fully event-driven (v3.0.0)** — all blocking `delay:` steps replaced with
-  dedicated timers. Every automation run completes in milliseconds. `mode:restart`
-  is safe across all paths — no run can be killed mid-sequence while waiting.
+  dedicated timers. Runs complete in milliseconds, though under `mode: restart`
+  any service call is a point where a run can be cancelled. Since v3.0.8, when
+  `lights_off_delay` is 0 the `vacancy_began` trigger is disabled and `lights_off`
+  runs the vacancy fan steps itself so the lights-off run cannot be cancelled by
+  its twin trigger.
 - **Lights ON/OFF** with day/night brightness profiles and configurable transition speeds.
 - **Soft-off warning** — dims to 10% and starts `soft_off_timer` before full lights-off.
 - **Lights verify** — starts `lights_verify_timer` after turn-off and retries up to N
@@ -136,10 +139,13 @@ one concern.
 
 **Why fully event-driven in v3?**
 v2 used blocking `delay:` steps for soft-off, verify, and fan on-delay. With
-`mode:restart`, any mid-sequence kill lost the cleanup work. v3 replaces all
+`mode: restart`, any mid-sequence kill lost the cleanup work. v3 replaces all
 blocking delays with dedicated timers — each timer expiry fires a new automation
-run that completes in milliseconds. The result: `mode:restart` is safe across all
-paths and the cleanup blueprint is demoted from primary safety net to belt-and-suspenders.
+run that completes in milliseconds. Under `mode: restart`, any service call is
+still a point where a run can be cancelled; since v3.0.8, a zero `lights_off_delay`
+disables `vacancy_began` and folds its fan steps into `lights_off` so the two
+vacancy triggers cannot collide, and the cleanup blueprint remains recommended as
+belt-and-suspenders.
 
 **Why external gating?**
 Lux evaluation and humidity hold logic are handled in dedicated automations that

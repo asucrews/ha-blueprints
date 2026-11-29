@@ -3,20 +3,21 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.0.7)
+  name: V3 WITB+ Actions - Lights + Fan (3.0.8)
   description: |
-    Version: 3.0.7 — see CHANGELOG.md for full version history.
+    Version: 3.0.8 — see CHANGELOG.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
 
     FULLY EVENT-DRIVEN (v3.0.0)
       All blocking delay: steps have been replaced with dedicated timers.
-      Every automation run completes in milliseconds. mode:restart is safe
-      across all paths — no run can be killed mid-sequence while waiting.
-      The companion tag-cleanup blueprint (witb_plus_actions_cleanup) is
-      still recommended as belt-and-suspenders but is no longer the primary
-      safety net.
+      Runs complete in milliseconds, but under mode: restart any service call
+      is a point where a run can be cancelled. Since 3.0.8, when
+      lights_off_delay is 0 the vacancy_began trigger is disabled and lights_off
+      runs the vacancy fan steps itself, so the lights-off run cannot be
+      cancelled by its twin trigger. The companion tag-cleanup blueprint
+      (witb_plus_actions_cleanup) is still recommended as belt-and-suspenders.
 
     LIGHTS
       • Turns lights ON when the room becomes occupied (gated by light_gating_entity).
@@ -590,6 +591,27 @@ blueprint:
 mode: restart
 max_exceeded: silent
 
+trigger_variables:
+  lights_off_delay_raw: !input lights_off_delay
+  lights_off_delay_s: >-
+    {%- if lights_off_delay_raw is mapping -%}
+      {{ (lights_off_delay_raw.get('days', 0) | int(0) * 86400)
+         + (lights_off_delay_raw.get('hours', 0) | int(0) * 3600)
+         + (lights_off_delay_raw.get('minutes', 0) | int(0) * 60)
+         + (lights_off_delay_raw.get('seconds', 0) | int(0)) }}
+    {%- elif lights_off_delay_raw is string -%}
+      {%- set parts = lights_off_delay_raw.split(':') -%}
+      {%- if parts | length == 3 -%}
+        {{ (parts[0] | int(0) * 3600) + (parts[1] | int(0) * 60) + (parts[2] | int(0)) }}
+      {%- else -%}
+        {{ lights_off_delay_raw | int(0) }}
+      {%- endif -%}
+    {%- elif lights_off_delay_raw is number -%}
+      {{ lights_off_delay_raw | int(0) }}
+    {%- else -%}
+      0
+    {%- endif -%}
+
 triggers:
   - trigger: state
     entity_id: !input occupied_effective
@@ -607,6 +629,7 @@ triggers:
     entity_id: !input occupied_effective
     to: "off"
     id: vacancy_began
+    enabled: "{{ lights_off_delay_s > 0 }}"
 
   - trigger: event
     event_type: timer.finished
@@ -825,6 +848,36 @@ variables:
     {{ auto_tag_fan == '' or is_state(auto_tag_fan, 'on') }}
 
 actions:
+  # When lights_off_delay is 0, vacancy_began is disabled, so lights_off runs its
+  # vacancy fan steps in the same run to avoid a restart cancelling lights_off.
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id == 'lights_off' and lights_off_delay_s | int(0) == 0 }}"
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ fan_on_delay_t != '' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: "{{ fan_on_delay_t }}"
+        default: []
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ override_ok and fan_turn_off_on_vacant
+                     and fan_runon_t != '' and not fan_runon_after_lights
+                     and tag_fan_ok_to_off and fan_currently_on
+                     and fan_ok_to_turn_off }}
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: "{{ fan_runon_t }}"
+                data:
+                  duration: "{{ fan_runon_actual_seconds }}"
+        default: []
   - choose:
       # ==========================================================================
       # OCCUPIED -> ON

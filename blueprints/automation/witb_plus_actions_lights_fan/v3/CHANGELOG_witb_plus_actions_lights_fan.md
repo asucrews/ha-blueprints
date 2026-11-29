@@ -9,6 +9,36 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## [3.0.8] — 2026-11-28 — Fix lights-off run cancelled when lights_off_delay is 0
+
+### Fixed
+
+- **FIX — lights-off run cancelled when `lights_off_delay` is 0.** When
+  `lights_off_delay` is 0, both the `lights_off` trigger and the `vacancy_began`
+  trigger fire on the same occupancy transition to `off`. Under `mode: restart`,
+  the second trigger can cancel the `lights_off` run at a service-call step after
+  turning lights off but before clearing `auto_tag_lights` (or starting
+  `lights_verify_timer`), leaving the light off with the auto-tag still `on` so
+  subsequent `occupied_on` runs are blocked by `manual_off_hold`.
+  *(Workaround on 3.0.7: set `lights_off_delay` to 1 second or more so the two
+  triggers do not fire together.)*
+
+### Changed
+
+- Added top-level `trigger_variables` (`lights_off_delay_raw` and
+  `lights_off_delay_s`) converting `lights_off_delay` to integer seconds across
+  duration mappings, `HH:MM:SS` / `H:MM:SS` strings, and plain numeric values.
+- Added `enabled: "{{ lights_off_delay_s > 0 }}"` to the `vacancy_began` trigger
+  so it is not attached when `lights_off_delay` is 0.
+- Added an initial `if` step at the top of `actions:` (when
+  `trigger.id == 'lights_off'` and `lights_off_delay_s | int(0) == 0`) that runs
+  the `vacancy_began` fan on-delay cancellation and fan run-on timer start before
+  the main `choose` executes `lights_off`.
+- Rooms with `lights_off_delay` above 0 behave identically to 3.0.7.
+- Updated the blueprint description and v3 README to clarify that under
+  `mode: restart` any service call is a potential cancellation point (and that
+  3.0.8 prevents the zero-delay vacancy trigger collision).
+
 ## [3.0.7] — 2026-10-22 — Restore fan on-delay branch
 
 ### Fixed
