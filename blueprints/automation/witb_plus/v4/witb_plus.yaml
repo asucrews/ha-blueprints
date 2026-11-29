@@ -61,9 +61,10 @@ blueprint:
         apply.
       • A reconcile step (between block 3 and block 4) self-heals on every
         trigger if a mode: restart kill or Home Assistant restart leaves pending
-        on with exit_eval_timer idle (restarting the short timer if occupied, or
-        clearing pending if vacant). A homeassistant start trigger is attached
-        only when door_open_asserts_occupancy is true.
+        on with exit_eval_timer idle (restarting the short timer if occupied
+        (except the timer's own finish), or clearing pending if vacant). A
+        homeassistant start trigger is attached only when
+        door_open_asserts_occupancy is true.
       • Block 2 (force_occupied on) cancels exit_eval_timer and stops, and
         automation_override halts all runs; pending is reconciled on the next
         trigger after they end. Force and manual helpers re-assert on the start
@@ -941,6 +942,8 @@ action:
       - conditions:
           - condition: template
             value_template: "{{ door_entry_enabled }}"
+          - condition: template
+            value_template: "{{ trigger.id != 'exit_eval_done' }}"
           - condition: template
             value_template: "{{ is_state(door_entry_helper, 'on') }}"
           - condition: template

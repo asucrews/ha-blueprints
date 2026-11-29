@@ -28,10 +28,10 @@ Format: `[version] — date — summary`, followed by itemized changes.
   and before block 4 (`motion_on`): gated on `door_entry_enabled`, inspects live state on every
   trigger (including `ha_start_door_entry`) to self-heal after `mode: restart` kills and Home
   Assistant restarts. If pending is `on` and `exit_eval_timer` is `idle`, it restarts
-  `exit_eval_timer` with `door_entry_duration` when occupancy is `on`, or turns pending `off`
-  when occupancy is `off`. Block 2 (`force_occupied` `on`) cancels `exit_eval_timer` and stops
-  before reconcile, and `automation_override` halts all runs; pending is reconciled on the next
-  trigger after they end.
+  `exit_eval_timer` with `door_entry_duration` when occupancy is `on` (except the timer's own
+  finish), or turns pending `off` when occupancy is `off`. Block 2 (`force_occupied` `on`) cancels
+  `exit_eval_timer` and stops before reconcile, and `automation_override` halts all runs; pending
+  is reconciled on the next trigger after they end.
 - **Door-entry assertion block (5a)** after block 5: when `door_entry_enabled` and a transition
   or seal door transitions into open (`from_state` is present and not already open, so
   attribute-only updates while open do not re-trigger, while `unknown`/`unavailable` to open
