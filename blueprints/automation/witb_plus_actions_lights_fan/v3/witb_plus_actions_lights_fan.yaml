@@ -595,21 +595,53 @@ trigger_variables:
   lights_off_delay_raw: !input lights_off_delay
   lights_off_delay_s: >-
     {%- if lights_off_delay_raw is mapping -%}
-      {{ (lights_off_delay_raw.get('days', 0) | int(0) * 86400)
-         + (lights_off_delay_raw.get('hours', 0) | int(0) * 3600)
-         + (lights_off_delay_raw.get('minutes', 0) | int(0) * 60)
-         + (lights_off_delay_raw.get('seconds', 0) | int(0)) }}
+      {%- set total = (lights_off_delay_raw.get('days', 0) | float(0) * 86400)
+         + (lights_off_delay_raw.get('hours', 0) | float(0) * 3600)
+         + (lights_off_delay_raw.get('minutes', 0) | float(0) * 60)
+         + (lights_off_delay_raw.get('seconds', 0) | float(0))
+         + (lights_off_delay_raw.get('milliseconds', 0) | float(0) / 1000) -%}
+      {{ total if total > 0 else 0.0 }}
     {%- elif lights_off_delay_raw is string -%}
-      {%- set parts = lights_off_delay_raw.split(':') -%}
-      {%- if parts | length == 3 -%}
-        {{ (parts[0] | int(0) * 3600) + (parts[1] | int(0) * 60) + (parts[2] | int(0)) }}
+      {%- set s = lights_off_delay_raw | trim -%}
+      {%- set neg = s.startswith('-') -%}
+      {%- set body = s[1:] if neg else s -%}
+      {%- set parts = body.split(':') -%}
+      {%- if neg or ('inf' in body | lower) or ('nan' in body | lower) -%}
+        0.0
+      {%- elif parts | length == 3 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- set sec = parts[2] | float(none) -%}
+        {%- if h is not none and m is not none and sec is not none and h >= 0 and m >= 0 and sec >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) + sec -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 2 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- if h is not none and m is not none and h >= 0 and m >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 1 -%}
+        {%- set sec = parts[0] | float(none) -%}
+        {%- if sec is not none and sec > 0 -%}
+          {{ sec }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
       {%- else -%}
-        {{ lights_off_delay_raw | int(0) }}
+        0.0
       {%- endif -%}
-    {%- elif lights_off_delay_raw is number -%}
-      {{ lights_off_delay_raw | int(0) }}
+    {%- elif lights_off_delay_raw is number and lights_off_delay_raw is not boolean -%}
+      {%- set total = lights_off_delay_raw | float(0) -%}
+      {{ total if total > 0 else 0.0 }}
     {%- else -%}
-      0
+      0.0
     {%- endif -%}
 
 triggers:
@@ -629,7 +661,7 @@ triggers:
     entity_id: !input occupied_effective
     to: "off"
     id: vacancy_began
-    enabled: "{{ lights_off_delay_s > 0 }}"
+    enabled: "{{ lights_off_delay_s | float(0) > 0 }}"
 
   - trigger: event
     event_type: timer.finished
@@ -669,21 +701,53 @@ variables:
   lights_off_delay_raw: !input lights_off_delay
   lights_off_delay_s: >-
     {%- if lights_off_delay_raw is mapping -%}
-      {{ (lights_off_delay_raw.get('days', 0) | int(0) * 86400)
-         + (lights_off_delay_raw.get('hours', 0) | int(0) * 3600)
-         + (lights_off_delay_raw.get('minutes', 0) | int(0) * 60)
-         + (lights_off_delay_raw.get('seconds', 0) | int(0)) }}
+      {%- set total = (lights_off_delay_raw.get('days', 0) | float(0) * 86400)
+         + (lights_off_delay_raw.get('hours', 0) | float(0) * 3600)
+         + (lights_off_delay_raw.get('minutes', 0) | float(0) * 60)
+         + (lights_off_delay_raw.get('seconds', 0) | float(0))
+         + (lights_off_delay_raw.get('milliseconds', 0) | float(0) / 1000) -%}
+      {{ total if total > 0 else 0.0 }}
     {%- elif lights_off_delay_raw is string -%}
-      {%- set parts = lights_off_delay_raw.split(':') -%}
-      {%- if parts | length == 3 -%}
-        {{ (parts[0] | int(0) * 3600) + (parts[1] | int(0) * 60) + (parts[2] | int(0)) }}
+      {%- set s = lights_off_delay_raw | trim -%}
+      {%- set neg = s.startswith('-') -%}
+      {%- set body = s[1:] if neg else s -%}
+      {%- set parts = body.split(':') -%}
+      {%- if neg or ('inf' in body | lower) or ('nan' in body | lower) -%}
+        0.0
+      {%- elif parts | length == 3 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- set sec = parts[2] | float(none) -%}
+        {%- if h is not none and m is not none and sec is not none and h >= 0 and m >= 0 and sec >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) + sec -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 2 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- if h is not none and m is not none and h >= 0 and m >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 1 -%}
+        {%- set sec = parts[0] | float(none) -%}
+        {%- if sec is not none and sec > 0 -%}
+          {{ sec }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
       {%- else -%}
-        {{ lights_off_delay_raw | int(0) }}
+        0.0
       {%- endif -%}
-    {%- elif lights_off_delay_raw is number -%}
-      {{ lights_off_delay_raw | int(0) }}
+    {%- elif lights_off_delay_raw is number and lights_off_delay_raw is not boolean -%}
+      {%- set total = lights_off_delay_raw | float(0) -%}
+      {{ total if total > 0 else 0.0 }}
     {%- else -%}
-      0
+      0.0
     {%- endif -%}
 
   occ: !input occupied_effective
@@ -873,7 +937,7 @@ actions:
   # vacancy fan steps in the same run to avoid a restart cancelling lights_off.
   - if:
       - condition: template
-        value_template: "{{ trigger.id == 'lights_off' and lights_off_delay_s | int(0) == 0 }}"
+        value_template: "{{ trigger.id == 'lights_off' and lights_off_delay_s | float(0) <= 0 }}"
     then:
       - choose:
           - conditions:

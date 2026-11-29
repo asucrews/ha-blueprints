@@ -26,14 +26,15 @@ Format: `[version] — date — summary`, followed by itemized changes.
 ### Changed
 
 - Added top-level `trigger_variables` (`lights_off_delay_raw` and
-  `lights_off_delay_s`) converting `lights_off_delay` to integer seconds across
-  duration mappings, `HH:MM:SS` / `H:MM:SS` strings, and plain numeric values.
-- Added `enabled: "{{ lights_off_delay_s > 0 }}"` to the `vacancy_began` trigger
-  so it is not attached when `lights_off_delay` is 0.
+  `lights_off_delay_s`) converting `lights_off_delay` to float seconds
+  (including fractional values and milliseconds) across duration mappings,
+  `HH:MM:SS(.f)` / `HH:MM` / seconds strings, and plain numeric values.
+- Added `enabled: "{{ lights_off_delay_s | float(0) > 0 }}"` to the
+  `vacancy_began` trigger so it is not attached when `lights_off_delay` is 0.
 - Added an initial `if` step at the top of `actions:` (when
-  `trigger.id == 'lights_off'` and `lights_off_delay_s | int(0) == 0`) that runs
-  the `vacancy_began` fan on-delay cancellation and fan run-on timer start before
-  the main `choose` executes `lights_off`.
+  `trigger.id == 'lights_off'` and `lights_off_delay_s | float(0) <= 0`) that
+  runs the `vacancy_began` fan on-delay cancellation and fan run-on timer start
+  before the main `choose` executes `lights_off`.
 - Computed `lights_off_delay_raw` and `lights_off_delay_s` in both
   `trigger_variables` (for `enabled:`) and `variables` (for actions), because
   trigger variables are not available to actions.
