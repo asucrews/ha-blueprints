@@ -1,19 +1,24 @@
 blueprint:
-  name: Camera Person Alert (1.1.0)
+  name: Camera Person Alert (1.2.0)
   homeassistant:
     min_version: 2024.10.0
   description: |
-    Version: 1.1.0
+    Version: 1.2.0
 
     Sends a Home Assistant Companion app notification with a camera snapshot
-    when a Reolink person binary sensor transitions from off to on, gated by an
-    optional alarm control panel and/or nighttime (sun below horizon).
+    when a Reolink person binary sensor transitions from off to on, gated by
+    always-on mode, an optional alarm control panel, nighttime (sun below
+    horizon), and/or a daily time window.
 
     GATING
-      • Passes when EITHER:
+      • Passes when ANY of the four branches is true (OR):
+        - alert_always is enabled (every detection alerts, ignoring other gates), OR
         - alarm_panel is configured and its current state is in armed_states
           (unknown/unavailable states fail this branch), OR
-        - alert_at_night is enabled and sun.sun is below_horizon.
+        - alert_at_night is enabled and sun.sun is below_horizon, OR
+        - alert_time_start and alert_time_end are both set and differ, and the
+          current local time is within [start, end) (wraps past midnight when
+          start > end).
 
     SNAPSHOT & NOTIFICATION
       • Saves a rolling snapshot to /media/camera_alerts/<camera_object_id>.jpg
@@ -31,6 +36,7 @@ blueprint:
         throttled without external helper entities.
 
     1.1.0: person sensor picker limited to Reolink; Notify Devices accepts multiple phones
+    1.2.0: add alert_always and daily alert_time_start/alert_time_end gating options
 
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
@@ -78,9 +84,18 @@ blueprint:
       icon: mdi:shield-home
       description: >
         Control when person detections trigger a notification. An alert fires
-        when the alarm condition OR the night condition is met.
+        when Alert Always is enabled, OR the alarm condition, OR the night
+        condition, OR the daily time window is met.
       collapsed: false
       input:
+        alert_always:
+          name: Alert Always
+          description: >
+            When enabled, every person detection sends a notification regardless
+            of alarm state, sun position, or time window.
+          default: false
+          selector:
+            boolean: {}
         alarm_panel:
           name: Alarm Control Panel (optional)
           description: >
@@ -123,6 +138,26 @@ blueprint:
           default: true
           selector:
             boolean: {}
+        alert_time_start:
+          name: Time Window Start (optional)
+          description: >
+            Optional start of daily alert window in Home Assistant local time
+            (inclusive). The window is active only when both start and end are
+            set and different. When start is later than end, the window wraps
+            past midnight.
+          default: ""
+          selector:
+            time: {}
+        alert_time_end:
+          name: Time Window End (optional)
+          description: >
+            Optional end of daily alert window in Home Assistant local time
+            (exclusive). The window is active only when both start and end are
+            set and different. When start is later than end, the window wraps
+            past midnight.
+          default: ""
+          selector:
+            time: {}
     cooldown_settings:
       name: Cooldown
       icon: mdi:timer-outline
@@ -150,9 +185,12 @@ variables:
   notify_devices: >-
     {{ ([notify_device_raw] if notify_device_raw is string else ((notify_device_raw or []) | list))
        | select('string') | map('trim') | reject('eq', '') | list }}
+  alert_always: !input alert_always
   alarm_panel: !input alarm_panel
   armed_states: !input armed_states
   alert_at_night: !input alert_at_night
+  alert_time_start: !input alert_time_start
+  alert_time_end: !input alert_time_end
   cooldown_minutes: !input cooldown_minutes
 
 triggers:
@@ -164,13 +202,27 @@ triggers:
 conditions:
   - condition: template
     value_template: >-
+      {%- set always_ok = (alert_always == true) -%}
       {%- set has_alarm = alarm_panel is string and (alarm_panel | trim | length > 0) -%}
       {%- set alarm_state = states(alarm_panel) if has_alarm else '' -%}
       {%- set alarm_ok = has_alarm
             and alarm_state not in ['unknown', 'unavailable']
             and alarm_state in (armed_states or []) -%}
       {%- set night_ok = (alert_at_night == true) and is_state('sun.sun', 'below_horizon') -%}
-      {{ alarm_ok or night_ok }}
+      {%- set start_raw = (alert_time_start | trim) if alert_time_start is string else '' -%}
+      {%- set end_raw = (alert_time_end | trim) if alert_time_end is string else '' -%}
+      {%- set has_window = (start_raw | length > 0) and (end_raw | length > 0) -%}
+      {%- set start_t = (start_raw ~ ':00') if (start_raw.split(':') | length == 2) else start_raw -%}
+      {%- set end_t = (end_raw ~ ':00') if (end_raw.split(':') | length == 2) else end_raw -%}
+      {%- set now_t = now().strftime('%H:%M:%S') -%}
+      {%- if not has_window or start_t == end_t -%}
+        {%- set time_ok = false -%}
+      {%- elif start_t < end_t -%}
+        {%- set time_ok = (start_t <= now_t and now_t < end_t) -%}
+      {%- else -%}
+        {%- set time_ok = (now_t >= start_t or now_t < end_t) -%}
+      {%- endif -%}
+      {{ always_ok or alarm_ok or night_ok or time_ok }}
 
 actions:
   - variables:
