@@ -12,6 +12,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.0` | `2026.3.0` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
+| `smart_night_light.yaml` | automation | `v1.0.0` | `2024.11.0` | `smart_night_light.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -45,6 +46,10 @@ This folder contains implementation-focused documentation for the active bluepri
 
 6. [WITB+ Bed → Force Occupied](./witb_plus_bed_force_occupied.md)
    - Source: `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml`
+
+7. [Smart Night Light](./smart_night_light.md)
+   - Source: `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`
+   - Example: `examples/smart_night_light/hallway_automation.yaml`
 
 ## Script Blueprints
 

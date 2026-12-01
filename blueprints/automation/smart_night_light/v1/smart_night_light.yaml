@@ -1,0 +1,264 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.11.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
+  name: Smart Night Light (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_smart_night_light.md for full version history.
+
+    Motion-activated night light automation with illuminance gating, motion
+    extension, manual-override detection via context ID, and a post-off cooldown
+    — designed for a night light with built-in motion and illuminance sensors,
+    e.g. Third Reality 3RSNL02043Z.
+
+    HOW IT WORKS
+      • Triggers when the motion sensor turns ON.
+      • Runs only if the light is OFF, illuminance is at or below the lux
+        threshold (unknown/unavailable counts as dark), the optional enable
+        helper is ON (if configured), and any extra conditions pass.
+      • Turns the light on to the configured brightness and colour temperature
+        with a 1 s transition, then waits for whichever happens first:
+          1. Motion stays OFF for the full on-time (new motion extends the timer).
+          2. The light changes with a different context ID (manual control).
+          3. The safety timeout expires.
+      • On motion clear or safety timeout, turns the light off (1 s transition)
+        only if its context ID still matches this run, then waits the cooldown.
+      • On an external light change, stops immediately without touching the light.
+
+    DEVICE SETUP NOTE
+      • Turn off the device's built-in local routine before using this blueprint.
+        Per the manual, any hub command pauses the built-in local routine for
+        12 hours, so Home Assistant should own the full cycle.
+
+    KNOWN LIMIT (v1.0.0)
+      • An external light command during an active cycle (for example, an alert
+        flash and restore) changes the light's context ID, causing the wait to
+        exit and leave the light on until turned off manually.
+  input:
+    entities:
+      name: Devices & Sensors
+      icon: mdi:lightbulb-night
+      description: Required light, motion sensor, and illuminance sensor.
+      collapsed: false
+      input:
+        light_entity:
+          name: Night light
+          description: Light entity to control.
+          selector:
+            entity:
+              domain: light
+              multiple: false
+
+        motion_sensor:
+          name: Motion sensor
+          description: Binary motion sensor that triggers and extends the night light.
+          selector:
+            entity:
+              domain: binary_sensor
+              device_class: motion
+              multiple: false
+
+        illuminance_sensor:
+          name: Illuminance sensor
+          description: >
+            Illuminance sensor checked before turning the light on. Because a
+            built-in sensor reads higher from self-glow while the light is on,
+            lux is evaluated only before switch-on. Unknown or unavailable
+            states are treated as dark.
+          selector:
+            entity:
+              domain: sensor
+              device_class: illuminance
+              multiple: false
+
+    lighting:
+      name: Brightness, Colour & Darkness Gate
+      icon: mdi:brightness-6
+      description: Darkness threshold and light level settings.
+      collapsed: false
+      input:
+        lux_threshold:
+          name: Lux threshold
+          description: >
+            Turn on only when illuminance is at or below this value. Unknown or
+            unavailable illuminance states count as dark.
+          default: 3
+          selector:
+            number:
+              min: 0
+              max: 1000
+              step: 1
+              mode: box
+              unit_of_measurement: lx
+
+        brightness_pct:
+          name: Brightness (%)
+          description: Brightness percentage applied when turning the light on.
+          default: 30
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+        color_temp_kelvin:
+          name: Colour temperature (K)
+          description: Warm-to-cool colour temperature in Kelvin.
+          default: 2200
+          selector:
+            color_temp:
+              unit: kelvin
+              min: 2000
+              max: 6500
+
+    timing:
+      name: Timing
+      icon: mdi:timer-outline
+      description: On-time, post-off cooldown, and safety timeout.
+      collapsed: false
+      input:
+        on_time:
+          name: On-time
+          description: >
+            How long motion must stay clear before turning the light off.
+            New motion while the light is on resets this wait.
+          default:
+            hours: 0
+            minutes: 2
+            seconds: 0
+          selector:
+            duration: {}
+
+        cooldown:
+          name: Cooldown
+          description: >
+            Delay after turning the light off before another motion trigger
+            can start a new run (single mode drops triggers during cooldown).
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 5
+          selector:
+            duration: {}
+
+        safety_timeout:
+          name: Safety timeout
+          description: >
+            Maximum time to wait before turning the light off if the motion
+            sensor never reports clear.
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+    gating:
+      name: Optional Gating
+      icon: mdi:toggle-switch-outline
+      description: Optional enable switch and extra conditions.
+      collapsed: true
+      input:
+        enable_entity:
+          name: Enable helper (optional)
+          description: >
+            Optional input_boolean that must be ON for the automation to turn
+            the light on. Leave empty to always allow.
+          default: ""
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass before turning the
+            light on.
+          default: []
+          selector:
+            condition: {}
+
+mode: single
+max_exceeded: silent
+
+variables:
+  light_entity: !input light_entity
+  illuminance_sensor: !input illuminance_sensor
+  lux_threshold: !input lux_threshold
+  enable_entity: !input enable_entity
+
+triggers:
+  - trigger: state
+    entity_id: !input motion_sensor
+    to: "on"
+
+conditions:
+  - condition: state
+    entity_id: !input light_entity
+    state: "off"
+  - condition: template
+    alias: Dark enough (or illuminance unknown/unavailable)
+    value_template: >-
+      {%- set raw = states(illuminance_sensor) -%}
+      {{ not has_value(illuminance_sensor)
+         or not is_number(raw)
+         or (raw | float) <= (lux_threshold | float(3)) }}
+  - condition: template
+    alias: Enabled (if optional enable helper is configured)
+    value_template: >-
+      {%- set en = enable_entity | default('', true) -%}
+      {{ not (en is string and (en | trim | length > 0))
+         or is_state(en | trim, 'on') }}
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
+  # Capture the run's context ID before acting so external changes can be detected.
+  - variables:
+      run_context_id: "{{ context.id }}"
+
+  - action: light.turn_on
+    target:
+      entity_id: !input light_entity
+    data:
+      brightness_pct: !input brightness_pct
+      color_temp_kelvin: !input color_temp_kelvin
+      transition: 1
+
+  - wait_for_trigger:
+      - trigger: state
+        entity_id: !input motion_sensor
+        to: "off"
+        for: !input on_time
+        id: motion_cleared
+      - trigger: template
+        value_template: >-
+          {{ (states[light_entity].context.id if states[light_entity] is not none else '') != run_context_id }}
+        id: external_change
+    timeout: !input safety_timeout
+    continue_on_timeout: true
+
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ wait.trigger is not none and wait.trigger.id == 'external_change' }}"
+        sequence:
+          - stop: Light changed externally; preserving manual control.
+    default:
+      - if:
+          - condition: template
+            value_template: >-
+              {{ (states[light_entity].context.id if states[light_entity] is not none else '') == run_context_id }}
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: !input light_entity
+            data:
+              transition: 1
+
+  - delay: !input cooldown

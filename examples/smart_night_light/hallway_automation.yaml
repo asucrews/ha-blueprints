@@ -1,0 +1,27 @@
+- id: smart_night_light_hallway
+  alias: Smart Night Light - Hallway
+  description: >
+    Example motion-activated night light automation for a night light with
+    built-in motion and illuminance sensors (e.g. Third Reality 3RSNL02043Z).
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/smart_night_light.yaml
+    input:
+      light_entity: light.hallway_night_light
+      motion_sensor: binary_sensor.hallway_night_light_motion
+      illuminance_sensor: sensor.hallway_night_light_illuminance
+      lux_threshold: 3
+      brightness_pct: 30
+      color_temp_kelvin: 2200
+      on_time:
+        hours: 0
+        minutes: 2
+        seconds: 0
+      cooldown:
+        hours: 0
+        minutes: 0
+        seconds: 5
+      safety_timeout:
+        hours: 0
+        minutes: 30
+        seconds: 0
