@@ -42,18 +42,18 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 - **Trigger:** `motion_sensor` transitions to `on`.
 - **Conditions:**
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
-  2. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` (treated as dark). Evaluated only before switching on so self-glow from the lit night light does not interfere.
+  2. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` (`unknown`/`unavailable` counts as dark). Evaluated only before switching on so self-glow from the lit night light does not interfere.
   3. `enable_entity` is `on` (skipped if unset).
   4. `extra_conditions` pass (if configured).
 - **Actions:**
-  1. Capture the run's `context.id` (`run_context_id`).
-  2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`.
-  3. Wait with `wait_for_trigger` (`timeout: safety_timeout`, `continue_on_timeout: true`) for whichever occurs first:
-     - `motion_sensor` stays `off` for `on_time` (new motion resets the `for` timer).
-     - `light_entity` changes externally: `context.id != run_context_id` and either `state == 'off'` (e.g. a physical switch press) or `user_id` / `parent_id` is not `none` (a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
-     - `safety_timeout` expires.
+  1. Capture the run's `context.id` (`run_context_id`) and trigger timestamp (`run_start`), and convert `on_time` and `safety_timeout` durations to seconds.
+  2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, and record `cycle_start` so `safety_timeout` caps the entire cycle from switch-on.
+  3. Repeat until motion has been clear for `on_time` (counting from the last motion-off, including a short pulse that cleared during `light.turn_on`) or `safety_timeout` expires:
+     - If `motion_sensor` is `on`, wait with `wait_for_trigger` (bounded by remaining `safety_timeout`) for `motion_sensor` to turn `off` or an external `light_entity` change.
+     - Wait with `wait_for_trigger` (timeout = remaining `on_time` from last motion-off, capped by remaining `safety_timeout`) for `motion_sensor` to turn `on` (which loops and re-arms the wait) or an external `light_entity` change.
+     - External `light_entity` change rule: `context.id != run_context_id` and either `state == 'off'` (e.g. a physical switch press) or `user_id` / `parent_id` is not `none` (a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
   4. On external change, `stop` immediately without modifying the light.
-  5. On motion clear or safety timeout, verify `light_entity` is still `on` and its current context is not foreign by the same rule, call `light.turn_off` with `transition: 1`, and wait `cooldown`.
+  5. Once motion has been clear for `on_time` or `safety_timeout` expires, verify `light_entity` is still `on` and its current context is not foreign by the same rule, call `light.turn_off` with `transition: 1`, and wait `cooldown`.
 
 ## Device Setup Note
 

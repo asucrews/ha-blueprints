@@ -12,17 +12,17 @@ Motion-activated night light automation with pre-turn-on illuminance gating, mot
 - **Trigger:** Fires when `motion_sensor` transitions to `on`. Runs in `mode: single` with `max_exceeded: silent`.
 - **Conditions (before switching on):**
   - `light_entity` is `off` (if already `on`, manual control wins and nothing runs).
-  - `illuminance_sensor` is at or below `lux_threshold` (if `unknown` or `unavailable`, treated as dark). Checked only before switch-on so self-glow while lit never interferes.
+  - `illuminance_sensor` is at or below `lux_threshold`; `unknown` or `unavailable` illuminance states count as dark. Checked only before switch-on so self-glow while lit never interferes.
   - `enable_entity` is `on` (when configured).
   - `extra_conditions` pass (when configured).
 - **Actions:**
-  1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`.
-  2. Waits via `wait_for_trigger` for whichever happens first:
-     - `motion_sensor` stays `off` for `on_time` (new motion restarts the `for` timer, extending the light while moving).
-     - `light_entity` changes externally — either becoming `off` with `context.id != run_context_id` (e.g. a physical switch press) or changing with a foreign context (`context.id != run_context_id` and `user_id` or `parent_id` set, i.e. a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
-     - `safety_timeout` expires.
+  1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, anchoring `safety_timeout` at switch-on.
+  2. Loops until `motion_sensor` has been clear for `on_time` (counting from the last motion-off, including a short pulse that already cleared during switch-on) or `safety_timeout` expires:
+     - If `motion_sensor` is `on`, waits for it to turn `off` or for an external change on `light_entity`, bounded by the remaining `safety_timeout`.
+     - Waits up to the remaining `on_time` (capped by the remaining `safety_timeout`) for `motion_sensor` to turn `on` again (which re-arms the wait) or for an external change on `light_entity`.
+     - An external change on `light_entity` is either becoming `off` with `context.id != run_context_id` (e.g. a physical switch press) or changing with a foreign context (`context.id != run_context_id` and `user_id` or `parent_id` set, i.e. a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
   3. On external change, stops immediately without touching the light.
-  4. On motion clear or safety timeout, verifies `light_entity` is still `on` and its current context is not foreign by the same rule, turns it off with `transition: 1`, and waits `cooldown` before allowing another trigger.
+  4. Once motion has stayed clear for `on_time` or `safety_timeout` expires, verifies `light_entity` is still `on` and its current context is not foreign by the same rule, turns it off with `transition: 1`, and waits `cooldown` before allowing another trigger.
 
 ## Device Setup Note
 
@@ -38,8 +38,8 @@ An external command from a script, automation, or person during an active cycle 
 |---|---|---|---|
 | `light_entity` | `light` | — | Night light entity to control |
 | `motion_sensor` | `binary_sensor` (`motion`) | — | Motion sensor that triggers and extends the light |
-| `illuminance_sensor` | `sensor` (`illuminance`) | — | Illuminance sensor checked before turn-on |
-| `lux_threshold` | `number` (`lx`) | `3` | Maximum illuminance allowed to turn on |
+| `illuminance_sensor` | `sensor` (`illuminance`) | — | Illuminance sensor checked before turn-on (`unknown`/`unavailable` counts as dark) |
+| `lux_threshold` | `number` (`lx`) | `3` | Maximum illuminance allowed to turn on (`unknown`/`unavailable` counts as dark) |
 | `brightness_pct` | `number` (`%`) | `30` | Brightness percentage on turn-on |
 | `color_temp_kelvin` | `color_temp` (`kelvin`) | `2200` | Colour temperature in Kelvin on turn-on |
 | `on_time` | `duration` | `00:02:00` | Motion-clear delay before turning off |
