@@ -35,7 +35,9 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
   - `brightness_pct` (`number` 0–100, integer percent): skips `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
 
-> **WITB+ Actions note:** Although the hook uses its own configured `lights` when the payload `lights` is empty (`[]`, `none`, or `''`), WITB decides whether lights are on from its own `lights` input (`any_light_on`). Vacancy shutoff and `lights_off_script` run only when one of those lights is `on`, so users **must** list the room's lights in WITB's `lights` input even when hooks are used; otherwise vacancy shutoff is skipped.
+> **Hook fallback note:** When the payload `lights` is empty (`[]`, `none`, or `''`), the hook uses its own configured `lights`; a non-empty list wins.
+
+> **WITB+ Actions note:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 
 ## Shared Inputs
 
