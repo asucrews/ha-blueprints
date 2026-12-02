@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.1.2'
+  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.2.0'
   description: |
-    Version: 2.1.2 — see CHANGELOG.md for full version history.
+    Version: 2.2.0 — see CHANGELOG.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -18,11 +18,9 @@ blueprint:
     - Recheck loop: polls unavailable bulbs on a configurable interval for up to recheck_attempts cycles and turns them on as they come back. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
     - Notifications: reports unavailable bulbs, Z-Wave issues, SBM cooldown skips, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
-    Runtime variables passed by WITB (lights is required, all others optional):
-    - lights (list): entity IDs of bulbs to control.
-    - transition (float, seconds): overrides blueprint transition when provided.
-    - is_night (bool): passed through for notification context.
-    - lux_value, lux_threshold (float): passed through for notification context.
+    Optional script fields (override the corresponding blueprint inputs when passed):
+    - lights (list): entity IDs of bulbs to control (replaces configured lights).
+    - transition (float, seconds): replaces configured transition input.
     - reason (string): passed through for notification context.
 
     See CHANGELOG.md for full version history.
@@ -406,6 +404,31 @@ blueprint:
           selector:
             text: {}
 mode: restart
+fields:
+  lights:
+    name: Lights
+    description: Optional light entity IDs to control. Replaces the configured lights input when passed.
+    required: false
+    selector:
+      entity:
+        domain: light
+        multiple: true
+  transition:
+    name: Transition (seconds)
+    description: Optional transition time in seconds. Replaces the configured transition input when passed.
+    required: false
+    selector:
+      number:
+        min: 0
+        max: 60
+        mode: slider
+        step: 0.5
+  reason:
+    name: Reason
+    description: Optional caller reason string for notification context.
+    required: false
+    selector:
+      text: {}
 sequence:
   - variables:
       vzw31_entity: !input vzw31_entity
@@ -448,7 +471,12 @@ sequence:
       local_protection_select: !input local_protection_select
       local_protection_option: !input local_protection_option
   - variables:
-      _transition: '{{ transition | default(cfg_transition, true) | float(0) }}'
+      _transition: >-
+        {% if transition is defined and transition is not none and transition != '' %}
+          {{ transition | float(0) }}
+        {% else %}
+          {{ cfg_transition | default(0, true) | float(0) }}
+        {% endif %}
       _power_on_delay_ms: '{{ power_on_delay_ms | default(250) | int(250) }}'
       _availability_timeout_s: '{{ availability_timeout_s | default(10) | int(10) }}'
       _settle_after_rejoin_ms: '{{ settle_after_rejoin_ms | default(750) | int(750) }}'
@@ -485,7 +513,12 @@ sequence:
         {% endif %}
       _sbm_reset_event_type: '{{ sbm_reset_event_type | default(''witb_switch_light_profile_sbm_reset'') }}'
       _last_reset_entity: '{{ sbm_last_reset_helper | default('''') }}'
-      _lights: '{{ lights | default(cfg_lights, true) | default([], true) }}'
+      _lights: >-
+        {% if lights is defined and lights is not none and lights != '' and (lights | length > 0) %}
+          {{ [lights] if lights is string else lights }}
+        {% else %}
+          {{ [cfg_lights] if cfg_lights is string else (cfg_lights | default([], true)) }}
+        {% endif %}
       _lights_bad_initial: >-
         {% set ns = namespace(bad=[]) %}
         {% for e in _lights | default([]) %}
@@ -540,7 +573,7 @@ sequence:
               _n_title: '{{ _notify_prefix }}: Lights OFF (VZW31-SN)'
               _n_msg: >-
                 POWER_EVENT: Bulbs unavailable/unknown at OFF request. Missing: {{ _lights_bad_initial | join(', ') }}
-                reason={{ reason | default('') }}
+                reason={{ reason | default('', true) }}
           - choose:
               - conditions:
                   - condition: template

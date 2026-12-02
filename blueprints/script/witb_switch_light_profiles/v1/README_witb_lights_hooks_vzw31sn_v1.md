@@ -19,14 +19,27 @@ These scripts are designed to improve reliability when smart bulbs may be unavai
 
 ## Usage Model
 
-Create script instances from these script blueprints, then call those scripts from your automation hooks with payload fields like:
+Create script instances from these script blueprints (v2.2.0+), configuring the room's VZW31-SN
+device and fallback `lights` / `transition` / `brightness_*` inputs so the scripts also work
+stand-alone (for example from a wall dimmer automation).
 
-- `lights`
-- `brightness_pct` (ON script)
-- `transition`
-- optional context: `is_night`, `lux_value`, `lux_threshold`, `reason`
+Automations such as WITB+ Actions v3.1.0+ can override those inputs per call using the script's
+optional `fields:`:
 
-Detailed field documentation is in:
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`)**:
+  - `lights` (optional, list of `light` entities): replaces configured `lights` input when passed.
+  - `brightness_pct` (optional, number 0–100): used as-is and skips the `fixed` / `day_night` computation.
+  - `transition` (optional, number seconds): replaces configured `transition` input.
+  - `is_night` (optional, boolean): overrides the night time-window check (used by `day_night` mode when `brightness_pct` is omitted, and in notifications).
+  - `reason` (optional, text): caller branch label included in power-event notifications.
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
+  - `lights` (optional, list of `light` entities): replaces configured `lights` input when passed.
+  - `transition` (optional, number seconds): replaces configured `transition` input.
+  - `reason` (optional, text): caller branch label included in power-event notifications.
+
+When any field is omitted, the script falls back to its configured blueprint inputs unchanged.
+
+Detailed field and input documentation is in:
 - `docs/blueprints/witb_lights_on_hook_vzw31_sn.md`
 - `docs/blueprints/witb_lights_off_hook_vzw31_sn.md`
 - `docs/blueprints/witb_lights_hooks.md` (combined overview)

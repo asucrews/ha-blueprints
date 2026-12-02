@@ -10,7 +10,33 @@ Covers both hook scripts:
 
 - source_url fixed (metadata only; no behaviour or version change).
 
-## v2.1.1 *(current)*
+## v2.2.0 — 2026-12-01 — Optional caller payload fields
+
+### Added
+
+- Top-level `fields:` declarations on both script blueprints (all fields optional, no defaults):
+  - **ON hook**: `lights` (entity selector, `light`, multiple), `brightness_pct` (number 0–100),
+    `transition` (number, seconds), `is_night` (boolean), `reason` (text).
+  - **OFF hook**: `lights` (entity selector, `light`, multiple), `transition` (number, seconds),
+    `reason` (text).
+
+### Changed
+
+- Updated effective-value resolution (`_lights`, `_transition`, `_is_night_effective`,
+  `_brightness_pct`) to check `is defined` / `is not none` / `!= ''` rather than Jinja's truthy
+  `default(..., true)` filter:
+  - Passed `transition: 0` and `brightness_pct: 0` now win over blueprint inputs instead of being
+    treated as falsy.
+  - Passed `brightness_pct` is used as-is and skips the `fixed` / `day_night` computation.
+  - Passed `is_night` feeds `_is_night_effective` (and day/night brightness when `brightness_pct`
+    is omitted) and notification context.
+  - Passed `lights` (non-empty) replaces the configured `lights` input.
+  - When a field is omitted, existing input and schedule behavior is unchanged.
+- Updated version README and docs pages to accurately describe the `fields:` contract.
+
+---
+
+## v2.1.1
 
 ### Lights ON Hook
 

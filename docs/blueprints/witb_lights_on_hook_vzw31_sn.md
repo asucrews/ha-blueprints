@@ -4,29 +4,39 @@
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml`
 - Previous filename: `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_on_vzw31sn_no_value_source_cleaned_final.yaml`
-- Blueprint name: `WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.1 (inputs)`
+- Blueprint name: `WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.2.0`
 - Domain: `script`
-- Home Assistant minimum: `2024.6.0`
+- Home Assistant minimum: `2024.8.0`
 
 This script blueprint is an ON hook profile for WITB actions in setups where smart bulbs are behind an Inovelli VZW31-SN dimmer.
 
 ## Primary Behavior
 
-- Accepts `lights` list and optional `brightness_pct` / `transition`.
+- Accepts optional call `fields:` (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`); each passed field overrides the corresponding blueprint input, and omitted fields use the configured inputs unchanged.
+- When `brightness_pct` is passed, it is used as-is and skips the `fixed` / `day_night` brightness computation.
 - If bulbs are unavailable/unknown, can recover power path by toggling Smart Bulb Mode (`0 -> 1`).
 - Can run Z-Wave ping attempts before config writes when node reachability is questionable.
 - Waits for availability and runs recheck loops for late-recovering bulbs.
 - Enforces brightness on each ON run (useful for day/night recovery after outages).
 - Can emit persistent and/or notify-service diagnostics.
 
+## Script Fields (v2.2.0+)
+
+All fields are optional (`required: false`). Passed values override the configured blueprint inputs; omitted fields leave configured input behavior unchanged:
+
+- `lights` (`entity` selector, domain `light`, `multiple: true`): replaces the configured `lights` input when non-empty.
+- `brightness_pct` (`number` 0–100): used as-is; skips the `fixed` / `day_night` computation.
+- `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
+- `is_night` (`boolean`): overrides the night time-window check (`_is_night_calc`) and feeds notification context.
+- `reason` (`text`): caller context string included in unavailable-bulb power notifications.
+
 ## Inputs
 
-### Hook Payload
+### Core / Fallback Payload Inputs
 
-- `lights` (required)
-- `brightness_pct` (optional)
-- `transition` (optional)
-- optional context: `is_night`, `lux_value`, `lux_threshold`, `reason`
+- `lights` (optional, default `[]`): fallback light entity IDs used when `lights` field is not passed.
+- `brightness_mode` (`fixed` / `day_night`), `brightness_pct` (default `100`), `brightness_day_pct`, `brightness_night_pct`, and optional brightness/night-window helpers: used when `brightness_pct` field is not passed.
+- `transition` (optional, default `0`): fallback transition seconds used when `transition` field is not passed.
 
 ### Device/Recovery
 
@@ -54,5 +64,5 @@ This script blueprint is an ON hook profile for WITB actions in setups where sma
 ## Integration Notes
 
 1. Create a script instance from this blueprint for each room profile.
-2. Set room-specific VZW31 entity and recovery settings.
-3. Call the script from your action hook with `lights`, and optionally `brightness_pct`, `transition`, and context.
+2. Set room-specific VZW31 entity, recovery settings, and fallback `lights` / brightness / `transition` inputs (so the script also works stand-alone).
+3. Call the script from your action hook with optional override fields (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`), or with no fields to use the configured inputs.

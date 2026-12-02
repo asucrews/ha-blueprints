@@ -4,10 +4,10 @@
 
 Script blueprints:
 
-- `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_on_vzw31sn_no_value_source_cleaned_final.yaml`
-- `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_off_vzw31sn_no_value_source_cleaned_final.yaml`
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.2.0)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.2.0)
 
-Both are `domain: script` with minimum Home Assistant `2024.6.0`.
+Both are `domain: script` with minimum Home Assistant `2024.8.0`.
 
 ## Purpose
 
@@ -21,13 +21,26 @@ They add resiliency around bulb availability by:
 - running recheck loops to enforce ON/OFF after reconnect
 - optionally sending diagnostic notifications
 
+## Script Fields (v2.2.0+, optional overrides)
+
+Both hooks expose top-level `fields:` so callers (such as WITB+ Actions v3.1.0+) can pass
+per-call values that override the configured blueprint inputs. All fields are optional; when
+omitted, the configured blueprint inputs and schedules are used unchanged.
+
+- Shared fields (ON + OFF):
+  - `lights` (`entity` selector, `light`, `multiple: true`): replaces configured `lights` input when non-empty.
+  - `transition` (`number`, seconds): replaces configured `transition` input (including `0`).
+  - `reason` (`text`): caller branch label included in power-event notifications.
+- ON hook only:
+  - `brightness_pct` (`number` 0–100): used as-is and skips `fixed` / `day_night` computation.
+  - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
+
 ## Shared Inputs
 
-### Hook Payload (typically passed in by automation)
+### Fallback Target / Transition Inputs
 
-- `lights` (required)
-- `transition` (optional)
-- optional context: `is_night`, `lux_value`, `lux_threshold`, `reason`
+- `lights` (default: `[]`): fallback light targets when `lights` field is omitted.
+- `transition` (default: `0`): fallback transition seconds when `transition` field is omitted.
 
 ### VZW31-SN Device
 
@@ -68,9 +81,10 @@ They add resiliency around bulb availability by:
 
 ## ON Script Specific
 
-Additional field:
+Additional inputs (`fixed` or `day_night` schedule, used when `brightness_pct` field is omitted) and optional fields:
 
-- `brightness_pct` (optional, default behavior uses 100)
+- `brightness_pct` field (optional 0–100; skips `fixed` / `day_night` computation when passed)
+- `is_night` field (optional boolean; overrides night time-window calculation when passed)
 
 Behavior highlights:
 
@@ -79,7 +93,7 @@ Behavior highlights:
 
 ## OFF Script Specific
 
-Additional field:
+Additional input:
 
 - `recheck_only_if_any_missing` (default: `true`)
 
@@ -91,6 +105,6 @@ Behavior highlights:
 ## Integration Notes
 
 1. Create script entities from each script blueprint.
-2. Configure per-room VZW31 and recovery options on each script instance.
-3. Call these scripts from your automation hook points with `lights` and optional context fields.
+2. Configure per-room VZW31, recovery options, and fallback `lights` / brightness / `transition` inputs on each script instance.
+3. Call these scripts from your automation hook points with optional override fields (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`), or omit fields when triggering stand-alone to use the configured inputs.
 4. Start with default recovery settings, then tune recheck and notification behavior to match device reliability.

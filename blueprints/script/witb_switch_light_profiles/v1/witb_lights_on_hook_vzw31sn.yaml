@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.1.2'
+  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.2.0'
   description: |
-    Version: 2.1.2 — see CHANGELOG.md for full version history.
+    Version: 2.2.0 — see CHANGELOG.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -19,12 +19,11 @@ blueprint:
     - Recheck loop: polls unavailable bulbs on a configurable interval for up to recheck_attempts cycles and turns them on as they come back. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
     - Notifications: reports unavailable bulbs, Z-Wave issues, SBM cooldown skips, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
-    Runtime variables passed by WITB (lights is required, all others optional):
-    - lights (list): entity IDs of bulbs to control.
-    - brightness_pct (int 0-100): overrides blueprint brightness when provided.
-    - transition (float, seconds): overrides blueprint transition when provided.
+    Optional script fields (override the corresponding blueprint inputs when passed):
+    - lights (list): entity IDs of bulbs to control (replaces configured lights).
+    - brightness_pct (int 0-100): used as-is and skips fixed/day_night computation.
+    - transition (float, seconds): replaces configured transition input.
     - is_night (bool): overrides day/night time calculation when provided.
-    - lux_value, lux_threshold (float): passed through for notification context.
     - reason (string): passed through for notification context.
 
     See CHANGELOG.md for full version history.
@@ -500,6 +499,47 @@ blueprint:
           selector:
             text: {}
 mode: restart
+fields:
+  lights:
+    name: Lights
+    description: Optional light entity IDs to control. Replaces the configured lights input when passed.
+    required: false
+    selector:
+      entity:
+        domain: light
+        multiple: true
+  brightness_pct:
+    name: Brightness (%)
+    description: Optional brightness percentage (0-100). Used as-is and skips fixed/day_night computation when passed.
+    required: false
+    selector:
+      number:
+        min: 0
+        max: 100
+        mode: slider
+        step: 1
+  transition:
+    name: Transition (seconds)
+    description: Optional transition time in seconds. Replaces the configured transition input when passed.
+    required: false
+    selector:
+      number:
+        min: 0
+        max: 60
+        mode: slider
+        step: 0.5
+  is_night:
+    name: Is night
+    description: Optional night flag. Overrides the configured night window calculation when passed.
+    required: false
+    selector:
+      boolean: {}
+  reason:
+    name: Reason
+    description: Optional caller reason string for notification context.
+    required: false
+    selector:
+      text: {}
 sequence:
   - variables:
       vzw31_entity: !input vzw31_entity
@@ -552,7 +592,12 @@ sequence:
       local_protection_select: !input local_protection_select
       local_protection_option: !input local_protection_option
   - variables:
-      _transition: '{{ transition | default(cfg_transition, true) | float(0) }}'
+      _transition: >-
+        {% if transition is defined and transition is not none and transition != '' %}
+          {{ transition | float(0) }}
+        {% else %}
+          {{ cfg_transition | default(0, true) | float(0) }}
+        {% endif %}
       _power_on_delay_ms: '{{ power_on_delay_ms | default(250) | int(250) }}'
       _availability_timeout_s: '{{ availability_timeout_s | default(10) | int(10) }}'
       _settle_after_rejoin_ms: '{{ settle_after_rejoin_ms | default(750) | int(750) }}'
@@ -589,7 +634,12 @@ sequence:
         {% endif %}
       _sbm_reset_event_type: '{{ sbm_reset_event_type | default(''witb_switch_light_profile_sbm_reset'') }}'
       _last_reset_entity: '{{ sbm_last_reset_helper | default('''') }}'
-      _lights: '{{ lights | default(cfg_lights, true) | default([], true) }}'
+      _lights: >-
+        {% if lights is defined and lights is not none and lights != '' and (lights | length > 0) %}
+          {{ [lights] if lights is string else lights }}
+        {% else %}
+          {{ [cfg_lights] if cfg_lights is string else (cfg_lights | default([], true)) }}
+        {% endif %}
       _lights_bad_initial: >-
         {% set ns = namespace(bad=[]) %}
         {% for e in _lights | default([]) %}
@@ -650,26 +700,31 @@ sequence:
         {% else %}
           {{ (n >= s) and (n < e) }}
         {% endif %}
-      _is_night_effective: '{{ is_night | default(_is_night_calc) }}'
-      _b_day: >-
-        {% set b = brightness_day_pct | float(100) %}
-        {% if brightness_day_helper | length > 0 and states(brightness_day_helper) not in ['unknown','unavailable',''] %}
-          {% set b = states(brightness_day_helper) | float(b) %}
-        {% endif %}
-        {{ b }}
-      _b_night: >-
-        {% set b = brightness_night_pct | float(10) %}
-        {% if brightness_night_helper | length > 0 and states(brightness_night_helper) not in ['unknown','unavailable',''] %}
-          {% set b = states(brightness_night_helper) | float(b) %}
-        {% endif %}
-        {{ b }}
-      _brightness_calc: >-
-        {% if brightness_mode == 'fixed' %}
-          {{ cfg_brightness_fixed_pct | float(100) }}
+      _is_night_effective: >-
+        {% if is_night is defined and is_night is not none and is_night != '' %}
+          {{ is_night | bool }}
         {% else %}
-          {% if _is_night_effective %}{{ _b_night }}{% else %}{{ _b_day }}{% endif %}
+          {{ _is_night_calc }}
         {% endif %}
-      _brightness_pct: '{{ brightness_pct | default(_brightness_calc | int(100), true) }}'
+      _brightness_pct: >-
+        {% if brightness_pct is defined and brightness_pct is not none and brightness_pct != '' %}
+          {{ brightness_pct | int(100) }}
+        {% elif brightness_mode == 'fixed' %}
+          {{ cfg_brightness_fixed_pct | float(100) | int(100) }}
+        {% else %}
+          {% if _is_night_effective %}
+            {% set b = brightness_night_pct | float(10) %}
+            {% if brightness_night_helper | length > 0 and states(brightness_night_helper) not in ['unknown','unavailable',''] %}
+              {% set b = states(brightness_night_helper) | float(b) %}
+            {% endif %}
+          {% else %}
+            {% set b = brightness_day_pct | float(100) %}
+            {% if brightness_day_helper | length > 0 and states(brightness_day_helper) not in ['unknown','unavailable',''] %}
+              {% set b = states(brightness_day_helper) | float(b) %}
+            {% endif %}
+          {% endif %}
+          {{ b | int(100) }}
+        {% endif %}
       is_night: '{{ _is_night_effective }}'
   - condition: template
     value_template: '{{ _lights is defined and (_lights | length > 0) }}'
@@ -697,7 +752,7 @@ sequence:
               _n_title: '{{ _notify_prefix }}: Lights ON (VZW31-SN)'
               _n_msg: >-
                 POWER_EVENT: Bulbs unavailable/unknown at ON request. Missing: {{ _lights_bad_initial | join(', ') }}
-                reason={{ reason | default('') }} is_night={{ is_night | default('') }}
+                reason={{ reason | default('', true) }} is_night={{ is_night | default('') }}
           - choose:
               - conditions:
                   - condition: template
