@@ -22,7 +22,7 @@ blueprint:
     - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
     - transition (float, seconds): replaces configured transition input.
     - reason (string): passed through for notification context.
-    - occupancy_entity (entity, binary_sensor or input_boolean): when set, bulb light.turn_off commands (first turn_off on available bulbs, verify retries, post-wait/reset turn_off, and recheck loop) and delayed forced switch turn_on commands are skipped and the script stops if this entity's state is 'on'.
+    - occupancy_entity (entity, binary_sensor or input_boolean): when set, every bulb light.turn_off command and forced switch turn_on command is skipped and the script stops if this entity's state is 'on' (an in-progress Smart Bulb Mode parameter toggle still finishes both parameter writes and records its reset bookkeeping first).
 
     See CHANGELOG.md for full version history.
   domain: script
@@ -432,7 +432,7 @@ fields:
       text: {}
   occupancy_entity:
     name: Occupancy entity
-    description: Optional occupancy entity (binary_sensor or input_boolean). When set, bulb light.turn_off commands (first turn_off on available bulbs, verify retries, post-wait/reset turn_off, and recheck loop) and delayed forced switch turn_on commands are skipped and the script stops if this entity is 'on'.
+    description: Optional occupancy entity (binary_sensor or input_boolean). When set, every bulb light.turn_off command and forced switch turn_on command is skipped and the script stops if this entity is 'on' (an in-progress Smart Bulb Mode parameter toggle still finishes both parameter writes and records its reset bookkeeping first).
     required: false
     selector:
       entity:
@@ -564,7 +564,6 @@ sequence:
         {% else %}
           {{ '' }}
         {% endif %}
-      _had_wait: false
   - condition: template
     value_template: '{{ _lights is defined and (_lights | length > 0) }}'
   - choose:
@@ -681,7 +680,6 @@ sequence:
                             seconds: '{{ _ping_retry_delay_s }}'
                   default: []
           - variables:
-              _had_wait: true
               _vzw31_entity_ok: '{{ states(vzw31_entity) not in [''unavailable'',''unknown'',''''] }}'
               _node_dead: >-
                 {% if _node_status_entity | length > 0 %}
@@ -856,8 +854,6 @@ sequence:
                       sequence:
                         - delay:
                             milliseconds: '{{ _verify_delay_ms }}'
-                        - variables:
-                            _had_wait: true
                   default: []
     default: []
   - choose:
@@ -892,7 +888,7 @@ sequence:
                           - choose:
                               - conditions:
                                   - condition: template
-                                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                                    value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
                                 sequence:
                                   - stop: Occupancy entity is on
                             default: []
@@ -920,8 +916,6 @@ sequence:
                       parameter: '{{ _param }}'
                       value: '{{ _sbm_on }}'
                     continue_on_error: true
-                  - variables:
-                      _had_wait: '{{ _had_wait or (_sbm_toggle_delay_ms > 0) }}'
                   - choose:
                       - conditions:
                           - condition: template
@@ -956,7 +950,7 @@ sequence:
                           - choose:
                               - conditions:
                                   - condition: template
-                                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                                    value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
                                 sequence:
                                   - stop: Occupancy entity is on
                             default: []
@@ -996,8 +990,6 @@ sequence:
                               milliseconds: '{{ _settle_after_rejoin_ms }}'
                     default: []
                   - variables:
-                      _had_wait: '{{ _had_wait or (_power_on_delay_ms > 0) or (_availability_timeout_s > 0) or (_settle_after_rejoin_ms > 0) }}'
-                  - variables:
                       _recovered_after_reset: >-
                         {% set ns = namespace(ok=[]) %}
                         {% for e in _lights | default([]) %}
@@ -1014,7 +1006,7 @@ sequence:
                           - choose:
                               - conditions:
                                   - condition: template
-                                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                                    value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
                                 sequence:
                                   - stop: Occupancy entity is on
                             default: []
@@ -1096,8 +1088,6 @@ sequence:
               sequence:
                 - delay:
                     seconds: '{{ _recheck_interval_s }}'
-                - variables:
-                    _had_wait: true
                 - choose:
                     - conditions:
                         - condition: template

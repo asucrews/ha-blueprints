@@ -4,9 +4,9 @@
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml`
 - Previous filename: `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_on_vzw31sn_no_value_source_cleaned_final.yaml`
-- Blueprint name: `WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0`
+- Blueprint name: `WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.3.1`
 - Domain: `script`
-- Home Assistant minimum: `2025.4.0` (v2.3.0+ relies on 2025.4 variable scoping for `_had_wait`, where a `variables:` action inside a nested block updates the outer variable; users on older Home Assistant versions should stay on `v2.2.0`)
+- Home Assistant minimum: `2025.4.0` (`v2.3.1` removed `_had_wait`, eliminating the nested-variable scoping dependency; `min_version` remains `2025.4.0`)
 
 This script blueprint is an ON hook profile for WITB actions in setups where smart bulbs are behind an Inovelli VZW31-SN dimmer.
 
@@ -17,11 +17,11 @@ This script blueprint is an ON hook profile for WITB actions in setups where sma
 - If bulbs are unavailable/unknown, can recover power path by toggling Smart Bulb Mode (`0 -> 1`).
 - Can run Z-Wave ping attempts before config writes when node reachability is questionable.
 - Waits for availability and runs recheck loops for late-recovering bulbs.
-- When `occupancy_entity` is passed, checks that its state is still `'on'` before any light command that runs after a wait, delay, availability wait, or recheck loop (while letting any in-progress Smart Bulb Mode parameter writes finish first so Smart Bulb Mode stays enabled), skipping the command and stopping the script if the room is no longer occupied.
+- When `occupancy_entity` is passed, checks unconditionally that its state is `'on'` before every light command (all bulb `light.turn_on` calls including the first `turn_on`, verify retries, and recheck loop, plus pre-/post-toggle forced switch `turn_on` calls; while letting any in-progress Smart Bulb Mode parameter writes finish and recording reset bookkeeping ahead of the post-reset guards), skipping the command and stopping the script if the room is no longer occupied.
 - Enforces brightness on each ON run (useful for day/night recovery after outages).
 - Can emit persistent and/or notify-service diagnostics.
 
-## Script Fields (v2.2.0+, `occupancy_entity` in v2.3.0+)
+## Script Fields (v2.2.0+, `occupancy_entity` in v2.3.0+, unconditional in v2.3.1)
 
 All fields are optional (`required: false`). Passed values override the configured blueprint inputs; omitted fields leave configured input behavior unchanged:
 
@@ -30,7 +30,7 @@ All fields are optional (`required: false`). Passed values override the configur
 - `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
 - `is_night` (`boolean`): overrides the night time-window check (`_is_night_calc`) and feeds notification context.
 - `reason` (`text`): caller context string included in unavailable-bulb power notifications.
-- `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+): when set, any delayed light command (`light.turn_on` on bulbs or forced switch `turn_on`) after a wait, delay, availability wait, or recheck loop is skipped and the script stops if this entity's state is not `'on'`. The immediate first `turn_on` on the normal reachable path is unguarded, and an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes before guarding subsequent light commands.
+- `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+): when set, every light command (`light.turn_on` on bulbs including the first `turn_on`, verify retries, and recheck loop, plus forced switch `turn_on` commands) is guarded unconditionally — skipped and the script stops if this entity's state is not `'on'`. An in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes and reset bookkeeping ahead of the post-reset guards before guarding subsequent light commands; omitting `occupancy_entity` leaves behavior unchanged.
 
 ## Inputs
 
@@ -67,4 +67,4 @@ All fields are optional (`required: false`). Passed values override the configur
 
 1. Create a script instance from this blueprint for each room profile.
 2. Set room-specific VZW31 entity, recovery settings, and fallback `lights` / brightness / `transition` inputs (so the script also works stand-alone).
-3. Call the script from your action hook with optional override fields (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`), or with no fields to use the configured inputs.
+3. Call the script from your action hook with optional override fields (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`, `occupancy_entity`), or with no fields to use the configured inputs.

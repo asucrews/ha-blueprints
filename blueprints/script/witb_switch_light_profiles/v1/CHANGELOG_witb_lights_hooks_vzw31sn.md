@@ -13,23 +13,31 @@ Covers both hook scripts:
   filter to the `witb_switch_light_profile_sbm_reset` event trigger so one room's SBM reset does not update other rooms'
   cooldown/last-reset sensors on the shared Home Assistant event bus.
 
+## v2.3.1 (ON hook) — 2026-12-01 — ON hook: unconditional occupancy guards, drop `_had_wait`
+
+### Changed
+
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`)**:
+  - Made every occupancy guard unconditional whenever `occupancy_entity` is set (`states(_occupancy_entity) != 'on'` → skip and stop), including the guard before the first `light.turn_on` and the pre-/post-toggle forced switch `turn_on` commands (verify retries and the recheck loop were already unconditional).
+  - Removed `_had_wait` and all of its updates; the HA `2025.4.0+` nested-variable scoping dependency is gone (`homeassistant.min_version` stays `2025.4.0`).
+  - Kept the Smart Bulb Mode parameter writes (`0 -> 1`) and reset bookkeeping (`sbm_last_reset_helper` / `sbm_reset_event_type`) ahead of the post-reset guards so an in-progress SBM reset still completes and records cooldown tracking.
+  - When `occupancy_entity` is omitted or empty, behavior is unchanged from `v2.2.0`/`v2.3.0`.
+- Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_on_hook_vzw31_sn.md`,
+  `witb_lights_hooks.md`, `docs/blueprints/README.md`).
+
 ## v2.3.0 (OFF hook) — 2026-12-01 — OFF hook: vacancy OFF yields to re-entry (`occupancy_entity`)
 
 ### Added
 
 - **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
   - New optional `occupancy_entity` field (`entity` selector for `binary_sensor` or `input_boolean`).
-  - Occupancy recheck guard before bulb `light.turn_off` commands (the first `light.turn_off` on
-    available bulbs, verify retries, and recheck-loop `light.turn_off` unconditionally; post-reset
-    `light.turn_off` after a wait/delay) and delayed forced switch `turn_on` commands (after a
-    Z-Wave ping wait, verify retry, Smart Bulb Mode toggle/availability/settle waits, or recheck
-    interval delay): when `occupancy_entity` is set and its state is `'on'`, skips the light
-    command and stops the script.
-  - Guarding the first `light.turn_off` unconditionally prevents a stale OFF from acting after
-    re-entry while the default SBM path waits on `zwave_js.set_config_parameter`.
-  - An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes its parameter writes
-    and records its reset bookkeeping so the switch is left with Smart Bulb Mode enabled before
-    guarding any subsequent light command.
+  - Unconditional occupancy recheck guard before every bulb `light.turn_off` command (first `light.turn_off` on
+    available bulbs, verify retries, post-reset `light.turn_off`, and recheck loop) and every forced switch
+    `turn_on` command (pre-toggle and post-toggle during SBM reset): when `occupancy_entity` is set and its
+    state is `'on'`, skips the light command and stops the script.
+  - An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) finishes both parameter writes and records its
+    reset bookkeeping ahead of the post-reset guards so the switch is left with Smart Bulb Mode enabled and
+    cooldown tracking is recorded before guarding any subsequent light command.
   - When `occupancy_entity` is omitted or empty (such as standalone or dimmer calls), behavior is
     unchanged from `v2.2.0`.
 - Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_off_hook_vzw31_sn.md`,
@@ -38,13 +46,12 @@ Covers both hook scripts:
 ### Changed
 
 - **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
-  - Raised `homeassistant.min_version` to `2025.4.0`: `_had_wait` relies on HA 2025.4+ variable scoping,
-    where a `variables:` action inside a nested block updates the outer variable. Users on older Home
-    Assistant versions should stay on `v2.2.0`.
+  - Kept `homeassistant.min_version` at `2025.4.0` without `_had_wait` (the nested-variable scoping dependency
+    is gone).
   - Moved SBM reset bookkeeping (`sbm_last_reset_helper` timestamp update and `sbm_reset_event_type`
-    event) to run immediately after the SBM-on `set_config_parameter` call and `_had_wait` update,
-    before the occupancy guard and forced switch `turn_on`, so a run stopped by the occupancy guard
-    still records the reset for cooldown tracking.
+    event) to run immediately after the SBM-on `set_config_parameter` call, before the post-reset occupancy
+    guards and forced switch `turn_on`, so a run stopped by a post-reset guard still records the reset for
+    cooldown tracking.
 
 ## v2.3.0 (ON hook) — 2026-12-01 — ON hook: occupancy recheck before delayed light commands
 
