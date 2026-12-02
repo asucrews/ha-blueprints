@@ -19,10 +19,10 @@ Motion-activated night light automation with pre-turn-on illuminance gating, mot
   1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`.
   2. Waits via `wait_for_trigger` for whichever happens first:
      - `motion_sensor` stays `off` for `on_time` (new motion restarts the `for` timer, extending the light while moving).
-     - `light_entity` changes with a context ID different from the current run's `context.id` (manual toggle, scene, script, or other automation).
+     - `light_entity` changes externally — either becoming `off` with `context.id != run_context_id` (e.g. a physical switch press) or changing with a foreign context (`context.id != run_context_id` and `user_id` or `parent_id` set, i.e. a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
      - `safety_timeout` expires.
   3. On external change, stops immediately without touching the light.
-  4. On motion clear or safety timeout, verifies the light's `context.id` still matches this run, turns it off with `transition: 1`, and waits `cooldown` before allowing another trigger.
+  4. On motion clear or safety timeout, verifies `light_entity` is still `on` and its current context is not foreign by the same rule, turns it off with `transition: 1`, and waits `cooldown` before allowing another trigger.
 
 ## Device Setup Note
 
@@ -30,7 +30,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limit (v1.0.0)
 
-If another automation or script changes the light while a cycle is active (for example, an alert flash and restore), the light's `context.id` changes to that external context. The active motion run treats this as a manual override, stops via the external-change branch, and leaves the light on.
+An external command from a script, automation, or person during an active cycle — for example, an alert flash and restore — creates a foreign context (`user_id` or `parent_id` set). The active motion run treats this as a manual override, exits via the external-change branch, and leaves the light on.
 
 ## Key Inputs
 

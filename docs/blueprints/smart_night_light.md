@@ -50,10 +50,10 @@ Replaces the built-in local motion/darkness routine on a night light with built-
   2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`.
   3. Wait with `wait_for_trigger` (`timeout: safety_timeout`, `continue_on_timeout: true`) for whichever occurs first:
      - `motion_sensor` stays `off` for `on_time` (new motion resets the `for` timer).
-     - `states[light_entity].context.id != run_context_id` (an external change such as a manual toggle, colour change, or script).
+     - `light_entity` changes externally: `context.id != run_context_id` and either `state == 'off'` (e.g. a physical switch press) or `user_id` / `parent_id` is not `none` (a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
      - `safety_timeout` expires.
   4. On external change, `stop` immediately without modifying the light.
-  5. On motion clear or safety timeout, verify `states[light_entity].context.id == run_context_id`, call `light.turn_off` with `transition: 1`, and wait `cooldown`.
+  5. On motion clear or safety timeout, verify `light_entity` is still `on` and its current context is not foreign by the same rule, call `light.turn_off` with `transition: 1`, and wait `cooldown`.
 
 ## Device Setup Note
 
@@ -61,7 +61,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limit (v1.0.0)
 
-If another automation or script modifies the light while a motion cycle is active (for example, an alert flash and restore), the light's `context.id` changes to that external context. The active motion run sees the foreign `context.id`, exits via the external-change branch, and leaves the light on until turned off manually.
+An external command from a script, automation, or person during an active motion cycle — for example, an alert flash and restore — creates a foreign context (`user_id` or `parent_id` not `none`). The active motion run treats this as a manual override, exits via the external-change branch, and leaves the light on until turned off manually.
 
 ## Setup Order
 

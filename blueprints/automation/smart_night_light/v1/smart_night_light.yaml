@@ -20,10 +20,16 @@ blueprint:
       • Turns the light on to the configured brightness and colour temperature
         with a 1 s transition, then waits for whichever happens first:
           1. Motion stays OFF for the full on-time (new motion extends the timer).
-          2. The light changes with a different context ID (manual control).
+          2. The light changes externally — either turning OFF with a different
+             context ID (e.g. a physical switch press) or changing with a foreign
+             context (`context.id != run_context_id` with a `user_id` or
+             `parent_id`, i.e. a person, script, or other automation).
+             Device-originated attribute reports (`user_id` and `parent_id` both
+             empty) are ignored.
           3. The safety timeout expires.
       • On motion clear or safety timeout, turns the light off (1 s transition)
-        only if its context ID still matches this run, then waits the cooldown.
+        only if the light is still ON and its current context is not foreign,
+        then waits the cooldown.
       • On an external light change, stops immediately without touching the light.
 
     DEVICE SETUP NOTE
@@ -32,9 +38,10 @@ blueprint:
         12 hours, so Home Assistant should own the full cycle.
 
     KNOWN LIMIT (v1.0.0)
-      • An external light command during an active cycle (for example, an alert
-        flash and restore) changes the light's context ID, causing the wait to
-        exit and leave the light on until turned off manually.
+      • An external command from a script, automation, or person during an
+        active cycle — for example, an alert flash and restore — creates a
+        foreign context, causing the wait to exit and leave the light on until
+        turned off manually.
   input:
     entities:
       name: Devices & Sensors
@@ -238,7 +245,12 @@ actions:
         id: motion_cleared
       - trigger: template
         value_template: >-
-          {{ (states[light_entity].context.id if states[light_entity] is not none else '') != run_context_id }}
+          {%- set s = states[light_entity] -%}
+          {{ s is not none
+             and s.context.id != run_context_id
+             and (s.state == 'off'
+                  or s.context.user_id is not none
+                  or s.context.parent_id is not none) }}
         id: external_change
     timeout: !input safety_timeout
     continue_on_timeout: true
@@ -253,7 +265,12 @@ actions:
       - if:
           - condition: template
             value_template: >-
-              {{ (states[light_entity].context.id if states[light_entity] is not none else '') == run_context_id }}
+              {%- set s = states[light_entity] -%}
+              {{ s is not none
+                 and s.state == 'on'
+                 and not (s.context.id != run_context_id
+                          and (s.context.user_id is not none
+                               or s.context.parent_id is not none)) }}
         then:
           - action: light.turn_off
             target:
