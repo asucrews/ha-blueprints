@@ -31,10 +31,11 @@ blueprint:
         (candidates currently 'on' whose color_mode is not 'color_temp') and
         turns them off with transition 0 (if non-empty); and waits flash_gap
         before the next flash (skipped after the last flash).
-      • Recomputes clear_set once more after the loop and turns off any
-        remaining alert-lit lights. Because flash_set only turns on 'off'
-        lights and clear_set skips 'color_temp' lights, a motion cycle that
-        starts during a gap drops out automatically.
+      • Waits 1 s after the loop, then recomputes clear_set once more and turns
+        off any remaining alert-lit lights (catching lights whose 'on' state
+        was reported late). Because flash_set only turns on 'off' lights and
+        clear_set skips 'color_temp' lights, a motion cycle that starts during
+        a gap drops out automatically.
 
     COMPATIBILITY & REQUIREMENTS
       • Colour mode: rgb_color requires colour-capable lights (for example RGB,
@@ -52,6 +53,13 @@ blueprint:
       • An off light that is flashed may remember the alert colour for a later
         plain turn_on, so pass brightness and colour when turning it on
         elsewhere.
+      • Motion detected by smart_night_light while a flashed light is lit is
+        ignored, because that blueprint only starts when the light is off. A
+        motion sensor that stays on will not retrigger it.
+      • If an integration reports state late (more than about 0.5 s plus the
+        1 s final check), a flashed light can stay on in the alert colour until
+        it is turned off. That also blocks smart_night_light, which needs the
+        light off to start.
   input:
     entities:
       name: Triggers, Lights & Alarm Panel
@@ -258,6 +266,8 @@ actions:
           then:
             - delay: !input flash_gap
 
+  # Catch lights whose 'on' state was reported late, so they aren't left in the alert colour.
+  - delay: {seconds: 1}
   - variables:
       clear_set: >-
         {{ candidates

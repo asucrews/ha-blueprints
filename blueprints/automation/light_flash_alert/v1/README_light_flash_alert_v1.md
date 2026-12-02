@@ -19,7 +19,7 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
      - Delays `flash_on_time` (default `0.5 s`).
      - Recomputes `clear_set` (`candidates` whose live state is `on` and whose `color_mode` is not `color_temp`) and, if non-empty, calls `light.turn_off` with `transition: 0`. Because a motion cycle that starts during a gap turns the light on in `color_temp`, it drops out of both `flash_set` and `clear_set` automatically.
      - Delays `flash_gap` (default `0.5 s`), skipped on `repeat.last` so there is no trailing gap after the final flash.
-  5. Recomputes `clear_set` once more after the loop and calls `light.turn_off` (`transition: 0`) if non-empty.
+  5. Waits `1 s` after the loop, then recomputes `clear_set` once more and calls `light.turn_off` (`transition: 0`) if non-empty to catch lights whose `on` state was reported late.
 
 ## Notes, Compatibility & Residual Limits
 
@@ -29,6 +29,8 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
   - A candidate light (off when the alert starts) that someone switches into a colour mode (`xy`, `hs`, or `rgb`) during the ~3 s alert is turned off by `clear_set`.
   - There is a millisecond window if another automation turns a light on at the same instant a flash `light.turn_on` command fires.
   - An off light that is flashed may remember the alert colour (and brightness) for a later plain `light.turn_on`, so pass explicit brightness/colour when turning it on elsewhere.
+  - Motion detected by `smart_night_light` while a flashed light is lit is ignored, because that blueprint only starts when the light is off. A motion sensor that stays on will not retrigger it.
+  - If an integration reports state late (more than about `0.5 s` plus the `1 s` final check), a flashed light can stay on in the alert colour until it is turned off. That also blocks `smart_night_light`, which needs the light off to start.
 - **Minimum HA version:** `2024.10.0`.
 
 ## Key Inputs
