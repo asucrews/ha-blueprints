@@ -1,0 +1,17 @@
+- id: example_garage_door_announcement
+  alias: Example Garage Door Announcement
+  description: >
+    Example state announcement automation that speaks when an example garage
+    door binary sensor opens or closes.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/state_announcement.yaml
+    input:
+      entity: binary_sensor.garage_door_example
+      state_a: "on"
+      message_a: Garage door is opened.
+      state_b: "off"
+      message_b: Garage door is closed.
+      tts_entity: tts.piper
+      media_player: media_player.example_speakers
+      cache: true

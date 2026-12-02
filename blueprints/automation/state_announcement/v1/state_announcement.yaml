@@ -1,0 +1,188 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.10.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/state_announcement/v1/state_announcement.yaml
+  name: State Announcement (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_state_announcement.md for full version history.
+
+    Speaks a text-to-speech announcement via `tts.speak` when a monitored entity
+    (any domain) enters State A or an optional State B.
+
+    HOW IT WORKS
+      • Triggers when `entity` transitions `to:` `state_a` (trigger id `a`) or
+        optional `state_b` (trigger id `b`), ignoring transitions from
+        `unavailable` or `unknown` (and initial state creation where
+        `from_state` is empty) so Home Assistant restarts or device reloads do
+        not trigger false spoken announcements.
+      • Evaluates optional `extra_conditions` (for example quiet-hours or
+        presence checks) before speaking.
+      • Calls `tts.speak` targeting `tts_entity` with `media_player_entity_id`,
+        `cache`, and the matching message (`message_a` or `message_b`) when
+        non-empty.
+      • Runs in `mode: single` to match the single-run behavior of the original
+        door/lock announcement automations; overlapping transitions while a
+        `tts.speak` call is actively running are dropped rather than queued.
+
+    DELIBERATE DIFFERENCE FROM LEGACY LOCK/DOOR AUTOMATIONS
+      • Original lock automations used `from: null` (any prior state), which
+        could speak when an entity recovered from `unavailable` or `unknown`
+        after a restart. This blueprint uses `to:` without `from:` and explicitly
+        ignores transitions from `unavailable`, `unknown`, or empty `from_state`.
+  input:
+    target_entity:
+      name: Monitored Entity & States
+      icon: mdi:state-machine
+      description: Entity to watch and the state(s) with spoken messages.
+      collapsed: false
+      input:
+        entity:
+          name: Entity
+          description: Entity of any domain whose state changes trigger announcements.
+          selector:
+            entity:
+              multiple: false
+
+        state_a:
+          name: State A
+          description: "State value that triggers Message A (for example: unlocked, on)."
+          selector:
+            text: {}
+
+        message_a:
+          name: Message A
+          description: Spoken message when the entity enters State A.
+          selector:
+            text:
+              multiline: true
+
+        state_b:
+          name: State B (optional)
+          description: >
+            Optional second state value that triggers Message B (for example:
+            locked, off). Leave empty to announce only State A.
+          default: ""
+          selector:
+            text: {}
+
+        message_b:
+          name: Message B (optional)
+          description: Spoken message when the entity enters State B.
+          default: ""
+          selector:
+            text:
+              multiline: true
+
+    tts_output:
+      name: Text-to-Speech Output
+      icon: mdi:bullhorn-outline
+      description: TTS engine, target media player(s), and caching option.
+      collapsed: false
+      input:
+        tts_entity:
+          name: TTS entity
+          description: "Text-to-speech entity used to speak (for example: tts.piper)."
+          selector:
+            entity:
+              domain: tts
+              multiple: false
+
+        media_player:
+          name: Media player(s)
+          description: Media player entity or speaker group to play the announcement on.
+          selector:
+            entity:
+              domain: media_player
+              multiple: true
+
+        cache:
+          name: Cache TTS audio
+          description: Whether Home Assistant should cache generated TTS audio.
+          default: true
+          selector:
+            boolean: {}
+
+    gating:
+      name: Optional Conditions
+      icon: mdi:filter-outline
+      description: Optional conditions that must pass before speaking.
+      collapsed: true
+      input:
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions checked before speaking (for example
+            quiet hours or presence checks).
+          default: []
+          selector:
+            condition: {}
+
+mode: single
+
+trigger_variables:
+  state_b: !input state_b
+
+variables:
+  message_a_val: !input message_a
+  message_b_val: !input message_b
+
+triggers:
+  - trigger: state
+    id: a
+    entity_id: !input entity
+    to: !input state_a
+    not_from:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: b
+    entity_id: !input entity
+    to: !input state_b
+    not_from:
+      - unavailable
+      - unknown
+    enabled: "{{ state_b | default('', true) | string | trim | length > 0 }}"
+
+conditions:
+  - condition: template
+    alias: Ignore initial state or transitions from unavailable/unknown
+    value_template: >-
+      {{ trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown'] }}
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: a
+          - condition: template
+            value_template: >-
+              {{ message_a_val | default('', true) | string | trim | length > 0 }}
+        sequence:
+          - action: tts.speak
+            target:
+              entity_id: !input tts_entity
+            data:
+              cache: !input cache
+              media_player_entity_id: !input media_player
+              message: !input message_a
+
+      - conditions:
+          - condition: trigger
+            id: b
+          - condition: template
+            value_template: >-
+              {{ message_b_val | default('', true) | string | trim | length > 0 }}
+        sequence:
+          - action: tts.speak
+            target:
+              entity_id: !input tts_entity
+            data:
+              cache: !input cache
+              media_player_entity_id: !input media_player
+              message: !input message_b

@@ -15,6 +15,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `smart_night_light.yaml` | automation | `v1.0.0` | `2024.11.0` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `light_flash_alert.md` |
 | `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
+| `state_announcement.yaml` | automation | `v1.0.0` | `2024.10.0` | `state_announcement.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -60,6 +61,10 @@ This folder contains implementation-focused documentation for the active bluepri
 9. [Device Offline Alert](./device_offline_alert.md)
    - Source: `blueprints/automation/device_offline_alert/v1/device_offline_alert.yaml`
    - Examples: `examples/device_offline_alert/water_monitor_automation.yaml`, `examples/device_offline_alert/energy_monitor_automation.yaml`
+
+10. [State Announcement](./state_announcement.md)
+    - Source: `blueprints/automation/state_announcement/v1/state_announcement.yaml`
+    - Examples: `examples/state_announcement/front_door_lock_automation.yaml`, `examples/state_announcement/garage_door_automation.yaml`
 
 ## Script Blueprints
 

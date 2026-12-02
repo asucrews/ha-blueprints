@@ -1,0 +1,17 @@
+- id: example_front_door_lock_announcement
+  alias: Example Front Door Lock Announcement
+  description: >
+    Example state announcement automation that speaks when an example front door
+    lock is unlocked or locked.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/state_announcement.yaml
+    input:
+      entity: lock.front_door_example
+      state_a: unlocked
+      message_a: Front door is unlocked and opening soon.
+      state_b: locked
+      message_b: Front door is locked and closed.
+      tts_entity: tts.piper
+      media_player: media_player.example_speakers
+      cache: true
