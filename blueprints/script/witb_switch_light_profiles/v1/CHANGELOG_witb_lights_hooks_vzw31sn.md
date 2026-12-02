@@ -10,6 +10,25 @@ Covers both hook scripts:
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## v2.3.0 — 2026-12-01 — ON hook: occupancy recheck before delayed light commands
+
+*(OFF hook remains at `v2.2.0`; no changes to `witb_lights_off_hook_vzw31sn.yaml`.)*
+
+### Added
+
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`)**:
+  - New optional `occupancy_entity` field (`entity` selector for `binary_sensor` or `input_boolean`).
+  - Occupancy recheck guard before delayed `light.turn_on` commands (after a Z-Wave ping wait,
+    Smart Bulb Mode toggle/availability/settle waits, verify/retry loop, or recheck interval delay):
+    when `occupancy_entity` is set and its state is not `'on'`, skips the light command and stops
+    the script.
+  - The immediate first `light.turn_on` on the normal reachable path is unguarded, and an
+    in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes its parameter writes so
+    the switch is left with Smart Bulb Mode enabled before guarding any subsequent light command.
+  - When `occupancy_entity` is omitted or empty, behavior is unchanged from `v2.2.0`.
+- Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_on_hook_vzw31_sn.md`,
+  `witb_lights_hooks.md`, `docs/blueprints/README.md`).
+
 ## v2.2.0 — 2026-12-01 — Optional caller payload fields
 
 ### Added

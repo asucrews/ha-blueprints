@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.2.0'
+  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0'
   description: |
-    Version: 2.2.0 — see CHANGELOG.md for full version history.
+    Version: 2.3.0 — see CHANGELOG.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -25,6 +25,7 @@ blueprint:
     - transition (float, seconds): replaces configured transition input.
     - is_night (bool): overrides day/night time calculation when provided.
     - reason (string): passed through for notification context.
+    - occupancy_entity (entity, binary_sensor or input_boolean): when set, any light command after a wait, delay, availability wait, or recheck loop is skipped and the script stops if this entity's state is not 'on'.
 
     See CHANGELOG.md for full version history.
   domain: script
@@ -540,6 +541,16 @@ fields:
     required: false
     selector:
       text: {}
+  occupancy_entity:
+    name: Occupancy entity
+    description: Optional occupancy entity (binary_sensor or input_boolean). When set, delayed light commands (after a wait, delay, availability wait, or recheck loop) are skipped and the script stops if this entity is no longer 'on'.
+    required: false
+    selector:
+      entity:
+        domain:
+          - binary_sensor
+          - input_boolean
+        multiple: false
 sequence:
   - variables:
       vzw31_entity: !input vzw31_entity
@@ -726,6 +737,13 @@ sequence:
           {{ b | int(100) }}
         {% endif %}
       is_night: '{{ _is_night_effective }}'
+      _occupancy_entity: >-
+        {% if occupancy_entity is defined and occupancy_entity is string and (occupancy_entity | trim) != '' and (occupancy_entity | trim | lower) != 'none' %}
+          {{ occupancy_entity | trim }}
+        {% else %}
+          {{ '' }}
+        {% endif %}
+      _had_wait: false
   - condition: template
     value_template: '{{ _lights is defined and (_lights | length > 0) }}'
   - choose:
@@ -842,6 +860,7 @@ sequence:
                             seconds: '{{ _ping_retry_delay_s }}'
                   default: []
           - variables:
+              _had_wait: true
               _vzw31_entity_ok: '{{ states(vzw31_entity) not in [''unavailable'',''unknown'',''''] }}'
               _node_dead: >-
                 {% if _node_status_entity | length > 0 %}
@@ -949,6 +968,13 @@ sequence:
                           - condition: template
                             value_template: '{{ sbm_force_output_on_during_toggle | default(true) }}'
                         sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) != ''on'') }}'
+                                sequence:
+                                  - stop: Occupancy entity is no longer on
+                            default: []
                           - action: light.turn_on
                             target:
                               entity_id: '{{ vzw31_entity }}'
@@ -973,11 +999,20 @@ sequence:
                       parameter: '{{ _param }}'
                       value: '{{ _sbm_on }}'
                     continue_on_error: true
+                  - variables:
+                      _had_wait: '{{ _had_wait or (_sbm_toggle_delay_ms > 0) }}'
                   - choose:
                       - conditions:
                           - condition: template
                             value_template: '{{ sbm_force_output_on_during_toggle | default(true) }}'
                         sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) != ''on'') }}'
+                                sequence:
+                                  - stop: Occupancy entity is no longer on
+                            default: []
                           - action: light.turn_on
                             target:
                               entity_id: '{{ vzw31_entity }}'
@@ -1039,6 +1074,8 @@ sequence:
                           - delay:
                               milliseconds: '{{ _settle_after_rejoin_ms }}'
                     default: []
+                  - variables:
+                      _had_wait: '{{ _had_wait or (_power_on_delay_ms > 0) or (_availability_timeout_s > 0) or (_settle_after_rejoin_ms > 0) }}'
             default: []
       - conditions:
           - condition: template
@@ -1114,6 +1151,13 @@ sequence:
           - condition: template
             value_template: '{{ _lights_available_now | length > 0 }}'
         sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) != ''on'') }}'
+                sequence:
+                  - stop: Occupancy entity is no longer on
+            default: []
           - action: light.turn_on
             target:
               entity_id: '{{ _lights_available_now }}'
@@ -1147,6 +1191,13 @@ sequence:
                         {% endif %}
                       {% endfor %}
                       {{ ns.bad }}
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) != ''on'') }}'
+                      sequence:
+                        - stop: Occupancy entity is no longer on
+                  default: []
                 - action: light.turn_on
                   target:
                     entity_id: '{{ _still_off }}'
@@ -1183,6 +1234,13 @@ sequence:
               sequence:
                 - delay:
                     seconds: '{{ _recheck_interval_s }}'
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) != ''on'') }}'
+                      sequence:
+                        - stop: Occupancy entity is no longer on
+                  default: []
                 - variables:
                     _recovered_but_off: >-
                       {% set ns = namespace(ok=[]) %}

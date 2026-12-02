@@ -4,7 +4,7 @@
 
 Script blueprints:
 
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.2.0)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.3.0)
 - `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.2.0)
 
 Both are `domain: script` with minimum Home Assistant `2024.8.0`.
@@ -34,6 +34,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - ON hook only:
   - `brightness_pct` (`number` 0–100, integer percent): skips `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
+  - `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+, passed by WITB+ Actions v3.2.0+): when set, any light command (`light.turn_on` on bulbs or forced switch `turn_on`) after a wait, delay, availability wait, or recheck loop is skipped and the script stops if its state is not `'on'`. The immediate first `turn_on` on the normal reachable path is unguarded, and an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes before guarding subsequent light commands.
 
 > **Hook fallback note:** When the payload `lights` is empty (`[]`, `none`, or `''`), the hook uses its own configured `lights`; a non-empty list wins.
 
@@ -89,6 +90,7 @@ Additional inputs (`fixed` or `day_night` schedule, used when `brightness_pct` f
 
 - `brightness_pct` field (optional integer percent 0–100; skips `fixed` / `day_night` computation when passed; applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`)
 - `is_night` field (optional boolean; overrides night time-window calculation when passed)
+- `occupancy_entity` field (optional `binary_sensor` or `input_boolean`, v2.3.0+; skips delayed light commands and stops if no longer `'on'`)
 
 Behavior highlights:
 
