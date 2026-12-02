@@ -112,7 +112,7 @@ python blueprints/automation/witb_plus_actions_lights_fan/v2/generate_witb_plus_
 - `cooldown_timer` (default: empty): optional ON action cooldown timer.
 - `cooldown_duration` (default: `00:00:30`): cooldown duration.
 
-## Hook Payload Contract (v3.1.0+)
+## Hook Payload Contract (v3.1.0+, updated v3.2.0)
 
 When `lights_on_script` or `lights_off_script` is configured, `witb_plus_actions_lights_fan.yaml`
 invokes `script.turn_on` with `data.variables`:
@@ -128,6 +128,7 @@ Sent on the `occupied_on` branch when occupancy turns ON and all light ON gates 
 | `transition` | `number` (seconds) | Computed `transition_on_actual` (day or night) |
 | `is_night` | `boolean` | Computed `is_night` state for the night profile window |
 | `reason` | `string` | `'occupied_on'` |
+| `occupancy_entity` | `string` | Configured `occupied_effective` entity ID (v3.2.0+; allows ON hooks to recheck occupancy after waits/delays) |
 
 ### `lights_off_script`
 

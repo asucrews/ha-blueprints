@@ -9,6 +9,19 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## [3.2.0] — 2026-12-01 — Pass occupancy_entity to the ON hook
+
+### Added
+
+- `script.turn_on` for `lights_on_script` (`reason: occupied_on`) now also
+  passes `occupancy_entity` set to `!input occupied_effective`, allowing ON
+  hooks (such as `witb_lights_on_hook_vzw31sn` v2.3.0+) to recheck occupancy
+  before executing delayed light commands after a wait or recovery loop.
+- Updated `lights_on_script` input description, v3 README, and docs page with
+  the updated ON hook payload contract.
+- No other logic changes; backward compatible with scripts that ignore the new
+  variable.
+
 ## [3.1.0] — 2026-12-01 — Pass lighting payload variables to hook scripts
 
 ### Added

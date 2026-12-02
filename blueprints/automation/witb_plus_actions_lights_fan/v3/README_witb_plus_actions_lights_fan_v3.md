@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.1.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.2.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -45,10 +45,11 @@ Controls lights and fan for a single room based on occupancy state changes from
   already vacant the fan turns off automatically.
 - **Auto-tag helpers** (`input_boolean`) track automation ownership of lights and fan
   for safe "only turn off what we turned on" behavior.
-- **Hook script payload (v3.1.0)** — when `lights_on_script` or `lights_off_script`
-  is configured, `script.turn_on` passes `variables:` with WITB's resolved targets
-  and profile settings (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`
-  on ON; `lights`, `transition`, `reason` on OFF).
+- **Hook script payload (v3.1.0+, updated v3.2.0)** — when `lights_on_script` or
+  `lights_off_script` is configured, `script.turn_on` passes `variables:` with
+  WITB's resolved targets and profile settings (`lights`, `brightness_pct`,
+  `transition`, `is_night`, `reason`, and since v3.2.0 `occupancy_entity` on
+  ON; `lights`, `transition`, `reason` on OFF).
 
 #### Hook Payload Contract (`lights_on_script` / `lights_off_script`)
 
@@ -61,6 +62,7 @@ When `lights_on_script` is called (occupancy ON):
 | `transition` | `number` (seconds) | `transition_on_actual` | Computed day/night ON transition |
 | `is_night` | `boolean` | `is_night` | Whether the night profile window is active |
 | `reason` | `string` | `'occupied_on'` | Branch that triggered the call |
+| `occupancy_entity` | `string` | `!input occupied_effective` | Effective occupancy `binary_sensor` entity ID (v3.2.0+; allows ON hooks to skip delayed light commands if the room went vacant during recovery) |
 
 When `lights_off_script` is called (vacancy / cleanup OFF):
 
