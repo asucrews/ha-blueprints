@@ -6,7 +6,7 @@
 - Previous filename: `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_on_vzw31sn_no_value_source_cleaned_final.yaml`
 - Blueprint name: `WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0`
 - Domain: `script`
-- Home Assistant minimum: `2024.8.0`
+- Home Assistant minimum: `2025.4.0` (v2.3.0+ relies on 2025.4 variable scoping for `_had_wait`, where a `variables:` action inside a nested block updates the outer variable; users on older Home Assistant versions should stay on `v2.2.0`)
 
 This script blueprint is an ON hook profile for WITB actions in setups where smart bulbs are behind an Inovelli VZW31-SN dimmer.
 

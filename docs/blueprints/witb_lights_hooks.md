@@ -7,7 +7,7 @@ Script blueprints:
 - `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.3.0)
 - `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.2.0)
 
-Both are `domain: script` with minimum Home Assistant `2024.8.0`.
+Both are `domain: script`; minimum Home Assistant is `2025.4.0` for the ON hook (`v2.3.0+`, which relies on 2025.4 variable scoping for `_had_wait` — users on older Home Assistant versions should stay on `v2.2.0`) and `2024.8.0` for the OFF hook (`v2.2.0`).
 
 ## Purpose
 

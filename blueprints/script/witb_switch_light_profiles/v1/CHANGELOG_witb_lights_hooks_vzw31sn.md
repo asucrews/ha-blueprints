@@ -29,6 +29,17 @@ Covers both hook scripts:
 - Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_on_hook_vzw31_sn.md`,
   `witb_lights_hooks.md`, `docs/blueprints/README.md`).
 
+### Changed
+
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`)**:
+  - Raised `homeassistant.min_version` to `2025.4.0`: `_had_wait` relies on HA 2025.4+ variable scoping,
+    where a `variables:` action inside a nested block updates the outer variable. Users on older Home
+    Assistant versions should stay on `v2.2.0`.
+  - Moved SBM reset bookkeeping (`sbm_last_reset_helper` timestamp update and `sbm_reset_event_type`
+    event) to run immediately after the SBM-on `set_config_parameter` call and `_had_wait` update,
+    before the occupancy guard and forced switch `turn_on`, so a run stopped by the occupancy guard
+    still records the reset for cooldown tracking.
+
 ## v2.2.0 — 2026-12-01 — Optional caller payload fields
 
 ### Added

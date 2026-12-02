@@ -26,7 +26,8 @@ stand-alone (for example from a wall dimmer automation).
 Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for `occupancy_entity`) can override those
 inputs per call using the script's optional `fields:`:
 
-- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.3.0)**:
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.3.0, min HA `2025.4.0`)**:
+  - *Home Assistant minimum*: `v2.3.0` requires Home Assistant `2025.4.0+` because `_had_wait` relies on 2025.4 variable scoping (where a `variables:` step inside a nested block updates the outer variable). Users on older Home Assistant versions should stay on `v2.2.0`.
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `brightness_pct` (optional, integer percent 0–100): skips the `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `transition` (optional, number seconds): replaces configured `transition` input.
