@@ -30,26 +30,32 @@ blueprint:
         transition 0 (if non-empty); waits flash_on_time; computes clear_set
         (candidates currently 'on' whose color_mode is not 'color_temp') and
         turns them off with transition 0 (if non-empty); and waits flash_gap
-        before the next flash (skipped after the last flash).
+        before the next flash (skipped after the last flash). All light calls
+        tolerate errors (continue_on_error) so a failure on one light never
+        stops cleanup.
       • Waits 1 s after the loop, then recomputes clear_set once more and turns
         off any remaining alert-lit lights (catching lights whose 'on' state
         was reported late). Because flash_set only turns on 'off' lights and
         clear_set skips 'color_temp' lights, a motion cycle that starts during
-        a gap drops out automatically.
+        a gap drops out automatically once Home Assistant shows the light on
+        in 'color_temp'.
 
     COMPATIBILITY & REQUIREMENTS
       • Colour mode: rgb_color requires colour-capable lights (for example RGB,
         RGBW, or XY). Colour-temperature-only or dimmable-only lights cannot
         display alert colours.
       • Pairs with Smart Night Light (1.0.0): no special pairing settings are
-        needed because already-on lights are never flashed and motion cycles
-        starting during a gap in 'color_temp' mode drop out automatically.
+        needed because already-on lights are never flashed, and a motion cycle
+        starting during a gap is protected once Home Assistant shows the light
+        on in 'color_temp'.
 
     KNOWN LIMITS
       • A candidate light that someone switches into a colour mode (xy, hs, or
         rgb) during the ~3 s alert is turned off by the clear step.
-      • A millisecond window exists if another automation turns a light on at
-        the same instant as a flash command.
+      • If another automation (e.g. smart_night_light) has a turn_on in flight
+        that Home Assistant does not yet show as on, the alert may still treat
+        that light as off and flash it. A motion cycle is protected once Home
+        Assistant shows the light on in 'color_temp'.
       • An off light that is flashed may remember the alert colour for a later
         plain turn_on, so pass brightness and colour when turning it on
         elsewhere.
@@ -238,6 +244,8 @@ actions:
               value_template: "{{ (flash_set | length) > 0 }}"
           then:
             - action: light.turn_on
+              # A timeout on one light must not stop the run before cleanup, or a light could be stranded in the alert colour.
+              continue_on_error: true
               target:
                 entity_id: "{{ flash_set }}"
               data:
@@ -256,6 +264,7 @@ actions:
               value_template: "{{ (clear_set | length) > 0 }}"
           then:
             - action: light.turn_off
+              continue_on_error: true
               target:
                 entity_id: "{{ clear_set }}"
               data:
@@ -279,6 +288,7 @@ actions:
         value_template: "{{ (clear_set | length) > 0 }}"
     then:
       - action: light.turn_off
+        continue_on_error: true
         target:
           entity_id: "{{ clear_set }}"
         data:

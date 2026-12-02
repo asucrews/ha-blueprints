@@ -13,7 +13,7 @@ Implementation documentation for `light_flash_alert.yaml` (`v1.0.0`).
 
 Flashes colour-capable lights that are off when any configured binary sensor transitions from `off` to `on`, picking the flash colour from an optional alarm control panel while leaving already-on lights untouched.
 
-- **Does:** Trigger on `off` → `on` binary sensor transitions, skip `unavailable`/`unknown` and already-on lights at alert start, choose between armed and disarmed RGB colours, flash `flash_count` times with live `flash_set`/`clear_set` filtering so motion cycles starting during a gap drop out automatically, and deduplicate simultaneous triggers via `mode: single`.
+- **Does:** Trigger on `off` → `on` binary sensor transitions, skip `unavailable`/`unknown` and already-on lights at alert start, choose between armed and disarmed RGB colours, flash `flash_count` times with live `flash_set`/`clear_set` filtering so motion cycles starting during a gap drop out once Home Assistant shows the light `on` in `color_temp`, tolerate per-light errors so cleanup always runs, and deduplicate simultaneous triggers via `mode: single`.
 - **Does not:** Touch lights that are already on (motion cycles or manual lights), manage ongoing motion lighting cycles (pairs with [`smart_night_light`](./smart_night_light.md) `1.0.0` with no special pairing settings needed), or support non-colour lights for `rgb_color` flashes.
 
 ## Min HA Version
@@ -43,19 +43,19 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
   2. Compute `candidates` as `available_lights` whose state is `off` when the alert starts; stop if empty. Lights that are already `on` (from motion cycles or manual control) are never flashed or touched.
   3. Evaluate `alarm_panel`: armed if configured and its state starts with `armed_` or is `triggered`, `arming`, or `pending`. Otherwise (including `disarmed`, `unavailable`, `unknown`, or no panel configured) select `disarmed_color`.
   4. Repeat `flash_count` times:
-     - Compute `flash_set` from live state (`candidates` currently `off`) and, if non-empty, call `light.turn_on` with `rgb_color`, `flash_brightness_pct`, and `transition: 0`.
+     - Compute `flash_set` from live state (`candidates` currently `off`) and, if non-empty, call `light.turn_on` with `rgb_color`, `flash_brightness_pct`, and `transition: 0` (`continue_on_error: true` so light errors are tolerated and cleanup always runs).
      - Delay `flash_on_time`.
-     - Compute `clear_set` from live state (`candidates` currently `on` whose `color_mode` is not `color_temp`) and, if non-empty, call `light.turn_off` with `transition: 0`. Any motion cycle that starts during a gap turns the light on in `color_temp`, so it drops out of both `flash_set` and `clear_set` automatically.
+     - Compute `clear_set` from live state (`candidates` currently `on` whose `color_mode` is not `color_temp`) and, if non-empty, call `light.turn_off` with `transition: 0` (`continue_on_error: true`). Any motion cycle that starts during a gap turns the light on in `color_temp`, so it drops out of both `flash_set` and `clear_set` automatically once Home Assistant shows the light `on` in `color_temp`.
      - Delay `flash_gap` when `not repeat.last` (no trailing gap delay after the last flash).
-  5. Delay `1 s` after the loop, then recompute `clear_set` once more and call `light.turn_off` (`transition: 0`) if non-empty to catch lights whose `on` state was reported late.
+  5. Delay `1 s` after the loop, then recompute `clear_set` once more and call `light.turn_off` (`transition: 0`, `continue_on_error: true`) if non-empty to catch lights whose `on` state was reported late.
 
 ## Notes, Pairing & Residual Limits
 
 - **Colour mode:** `rgb_color` requires colour-capable lights (RGB, RGBW, XY, etc.). Lights that only support `onoff`, `brightness`, or `color_temp` cannot display the alert colour.
-- **Pairs with `smart_night_light` 1.0.0:** No special pairing settings are needed with `smart_night_light` `1.0.0`. Lights already on in a motion cycle are never flashed, and a motion cycle starting during a gap switches the light on in `color_temp` so it drops out of subsequent flashes and turn-offs automatically.
+- **Pairs with `smart_night_light` 1.0.0:** No special pairing settings are needed with `smart_night_light` `1.0.0`. Lights already on in a motion cycle are never flashed, and a motion cycle starting during a gap is protected once Home Assistant shows the light `on` in `color_temp`.
 - **Residual limits:**
   - A candidate light (off at alert start) that someone switches into a colour mode (`xy`, `hs`, or `rgb`) during the ~3 s alert is turned off by `clear_set`.
-  - A millisecond race window exists if another automation turns a light on at the same instant a flash `light.turn_on` command fires.
+  - If another automation (e.g. `smart_night_light`) has a `turn_on` in flight that Home Assistant does not yet show as `on`, the alert may still treat that light as `off` and flash it. A motion cycle is protected once Home Assistant shows the light `on` in `color_temp`.
   - An off light that is flashed may remember the alert colour (and brightness) for a later plain `light.turn_on`, so pass explicit brightness and colour when turning it on elsewhere.
   - Motion detected by `smart_night_light` while a flashed light is lit is ignored, because that blueprint only starts when the light is off. A motion sensor that stays on will not retrigger it.
   - If an integration reports state late (more than about `0.5 s` plus the `1 s` final check), a flashed light can stay on in the alert colour until it is turned off. That also blocks `smart_night_light`, which needs the light off to start.
