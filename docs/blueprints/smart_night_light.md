@@ -13,7 +13,7 @@ Implementation documentation for `smart_night_light.yaml` (`v1.0.0`).
 
 Replaces the built-in local motion/darkness routine on a night light with built-in motion and illuminance sensors (e.g. Third Reality 3RSNL02043Z) without requiring any helper entities or packages.
 
-- **Does:** Turn the light on when motion triggers in a dark room, keep it on while motion continues, turn it off after motion stays clear for the configured on-time (or when the safety timeout expires), apply a brief post-off cooldown, and preserve manual overrides via `context.id`.
+- **Does:** Turn the light on when motion triggers in a dark room, keep it on while motion continues, turn it off after motion stays clear for the configured on-time (or when the safety timeout expires), apply a brief post-off cooldown, and preserve manual overrides detected from visible changes in on/off state, brightness, or colour.
 - **Does not:** Manage multi-room chaining, room occupancy helpers, or alert flashes.
 
 ## Min HA Version
@@ -42,18 +42,17 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 - **Trigger:** `motion_sensor` transitions to `on`.
 - **Conditions:**
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
-  2. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` (`unknown`/`unavailable` counts as dark). Evaluated only before switching on so self-glow from the lit night light does not interfere.
+  2. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
   3. `enable_entity` is `on` (skipped if unset).
   4. `extra_conditions` pass (if configured).
 - **Actions:**
-  1. Capture the run's `context.id` (`run_context_id`) and trigger timestamp (`run_start`), and convert `on_time` and `safety_timeout` durations to seconds.
+  1. Compute `target_brightness` (`round(brightness_pct * 2.55)`) and `target_kelvin` (`round(color_temp_kelvin)`), and convert `on_time` and `safety_timeout` durations to seconds.
   2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, and record `cycle_start` so `safety_timeout` caps the entire cycle from switch-on.
-  3. Repeat until motion has been clear for `on_time` (counting from the last motion-off, including a short pulse that cleared during `light.turn_on`) or `safety_timeout` expires:
-     - If `motion_sensor` is `on`, wait with `wait_for_trigger` (bounded by remaining `safety_timeout`) for `motion_sensor` to turn `off` or an external `light_entity` change.
-     - Wait with `wait_for_trigger` (timeout = remaining `on_time` from last motion-off, capped by remaining `safety_timeout`) for `motion_sensor` to turn `on` (which loops and re-arms the wait) or an external `light_entity` change.
-     - External `light_entity` change rule: `context.id != run_context_id` and either `state == 'off'` (e.g. a physical switch press) or `user_id` / `parent_id` is not `none` (a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
-  4. On external change, `stop` immediately without modifying the light.
-  5. Once motion has been clear for `on_time` or `safety_timeout` expires, verify `light_entity` is still `on` and its current context is not foreign by the same rule, call `light.turn_off` with `transition: 1`, and wait `cooldown`.
+  3. Repeat until `safety_timeout` expires or `motion_sensor` is `off` with `now() - last_changed >= on_time`:
+     - If `light_entity` is `off`, `stop` immediately (a light turned off by anything ends the cycle).
+     - Wait via `wait_template` until `motion_sensor` is `off` (or `light_entity` is `off`), bounded by remaining `safety_timeout`. Because `wait_template` is level-aware, a short pulse that already cleared returns immediately, and `unknown`/`unavailable` motion is never treated as clear (holding the light until `safety_timeout` expires). Stop immediately if `light_entity` turned `off`.
+     - Compute remaining `on_time` from `motion_sensor`'s `last_changed` (only when `off`), then wait up to `min(remaining on_time, remaining safety_timeout)` via `wait_for_trigger` for `motion_sensor` `not_to: "off"` or `light_entity` `to: "off"`. If `light_entity` turned `off`, `stop` immediately.
+  4. Once the loop completes, check that `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `target_brightness`, and `color_temp_kelvin` within `±60 K` of `target_kelvin`). Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise call `light.turn_off` with `transition: 1`, then wait `cooldown`.
 
 ## Device Setup Note
 
@@ -61,7 +60,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limit (v1.0.0)
 
-An external command from a script, automation, or person during an active motion cycle — for example, an alert flash and restore — creates a foreign context (`user_id` or `parent_id` not `none`). The active motion run treats this as a manual override, exits via the external-change branch, and leaves the light on until turned off manually.
+An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned.
 
 ## Setup Order
 

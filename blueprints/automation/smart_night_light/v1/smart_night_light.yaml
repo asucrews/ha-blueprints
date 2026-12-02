@@ -7,10 +7,10 @@ blueprint:
   description: |
     Version: 1.0.0 — see CHANGELOG_smart_night_light.md for full version history.
 
-    Motion-activated night light automation with illuminance gating, motion
-    extension, manual-override detection via context ID, and a post-off cooldown
-    — designed for a night light with built-in motion and illuminance sensors,
-    e.g. Third Reality 3RSNL02043Z.
+    Motion-activated night light automation with illuminance gating, level-based
+    motion hold extension, state-based manual-override detection, and a post-off
+    cooldown — designed for a night light with built-in motion and illuminance
+    sensors, e.g. Third Reality 3RSNL02043Z.
 
     HOW IT WORKS
       • Triggers when the motion sensor turns ON.
@@ -18,24 +18,26 @@ blueprint:
         threshold (unknown/unavailable counts as dark), the optional enable
         helper is ON (if configured), and any extra conditions pass.
       • Turns the light on to the configured brightness and colour temperature
-        with a 1 s transition, then loops until motion stays clear for the
-        configured on-time (counting from the last motion-off, including a
-        short pulse that already cleared during turn-on) or the safety timeout
+        with a 1 s transition, then runs a level-based loop until motion has
+        been clear ('off') for the configured on-time or the safety timeout
         expires from switch-on:
-          1. If motion is ON, waits for motion to turn OFF (or an external
-             light change), bounded by the remaining safety timeout.
-          2. Waits up to the remaining on-time (bounded by the remaining safety
-             timeout) for motion to turn ON again (which re-arms the wait) or
-             an external light change.
-      • An external light change — either turning OFF with a different context
-        ID (e.g. a physical switch press) or changing with a foreign context
-        (`context.id != run_context_id` with a `user_id` or `parent_id`, i.e. a
-        person, script, or other automation; device-originated attribute reports
-        with both empty are ignored) — stops the run immediately without
-        touching the light.
+          1. If the light is OFF, stops the run immediately.
+          2. Waits until motion is OFF (or the light turns OFF), bounded by the
+             remaining safety timeout. Unknown or unavailable motion is never
+             treated as clear, so it holds the light until the safety timeout.
+          3. Computes the remaining on-time from motion's last_changed (handling
+             short pulses that cleared during switch-on) and waits up to the
+             shorter of remaining on-time and remaining safety timeout for
+             motion to leave OFF or the light to turn OFF.
+      • A light turned off by anything ends the cycle immediately.
+      • Any visible change to brightness or colour (mode, brightness outside
+        ±3 of target, or colour temperature outside ±60 K of target) is treated
+        as a manual override: at the end of the cycle the automation leaves the
+        light alone.
       • Once motion has been clear for the on-time or the safety timeout
-        expires, turns the light off (1 s transition) only if the light is still
-        ON and its current context is not foreign, then waits the cooldown.
+        expires, turns the light off (1 s transition) only if it is still ON
+        and at the automation's target brightness/colour, then waits the
+        cooldown.
 
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
@@ -43,10 +45,9 @@ blueprint:
         12 hours, so Home Assistant should own the full cycle.
 
     KNOWN LIMIT (v1.0.0)
-      • An external command from a script, automation, or person during an
-        active cycle — for example, an alert flash and restore — creates a
-        foreign context, causing the wait to exit and leave the light on until
-        turned off manually.
+      • An external command that restores the exact same brightness and colour
+        temperature (within the matching tolerance) is treated as still
+        automation-owned.
   input:
     entities:
       name: Devices & Sensors
@@ -202,6 +203,8 @@ variables:
   motion_sensor: !input motion_sensor
   illuminance_sensor: !input illuminance_sensor
   lux_threshold: !input lux_threshold
+  brightness_pct: !input brightness_pct
+  color_temp_kelvin: !input color_temp_kelvin
   enable_entity: !input enable_entity
   on_time_input: !input on_time
   safety_timeout_input: !input safety_timeout
@@ -233,16 +236,10 @@ conditions:
     conditions: !input extra_conditions
 
 actions:
-  # Capture the run's context ID and trigger time before acting so short motion pulses
-  # that clear during light.turn_on still count toward on_time, and external changes are detected.
+  # Compute target state values for ownership checks and convert durations to seconds.
   - variables:
-      run_context_id: "{{ context.id }}"
-      run_start: >-
-        {%- if trigger is defined and trigger.to_state is defined and trigger.to_state.last_changed is not none -%}
-          {{ trigger.to_state.last_changed.timestamp() }}
-        {%- else -%}
-          {{ now().timestamp() }}
-        {%- endif -%}
+      target_brightness: "{{ ((brightness_pct | float(30)) * 2.55) | round }}"
+      target_kelvin: "{{ color_temp_kelvin | float(2200) | round }}"
       # Convert duration inputs (dicts, numbers, or strings) to seconds for remaining-time math.
       durations_sec: >-
         {%- macro to_sec(d, fallback) -%}
@@ -277,11 +274,17 @@ actions:
       on_time_sec: "{{ durations_sec.on_time | float }}"
       safety_timeout_sec: "{{ durations_sec.safety_timeout | float }}"
 
-  # Loop instead of a single `to: "off", for:` wait: if a short motion pulse already
-  # cleared during light.turn_on, `to: "off"` would never fire and the light would wait
-  # for safety_timeout. Counting from motion's last_changed handles that and re-arms on new motion.
+  # Level-based motion hold: wait_template handles already-off motion (short pulses) and
+  # never treats unknown/unavailable as clear; a missed edge only costs one extra pass.
   - repeat:
       sequence:
+        - if:
+            - condition: state
+              entity_id: !input light_entity
+              state: "off"
+          then:
+            - stop: Light is off; ending cycle.
+
         - variables:
             rem_safety_sec: >-
               {{ [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max }}
@@ -289,41 +292,26 @@ actions:
         - if:
             - condition: template
               value_template: "{{ (rem_safety_sec | float) > 0 }}"
-            - condition: state
-              entity_id: !input motion_sensor
-              state: "on"
           then:
-            - wait_for_trigger:
-                - trigger: state
-                  entity_id: !input motion_sensor
-                  to: "off"
-                  id: motion_off
-                - trigger: template
-                  value_template: >-
-                    {%- set s = states[light_entity] -%}
-                    {{ s is not none
-                       and s.context.id != run_context_id
-                       and (s.state == 'off'
-                            or s.context.user_id is not none
-                            or s.context.parent_id is not none) }}
-                  id: external_change
+            - wait_template: "{{ is_state(motion_sensor, 'off') or is_state(light_entity, 'off') }}"
               timeout:
                 # Clamp >= 1 ms so Home Assistant never treats a sub-ms timedelta as zero/no timeout.
                 seconds: "{{ [rem_safety_sec | float, 0.001] | max }}"
               continue_on_timeout: true
 
             - if:
-                - condition: template
-                  value_template: "{{ wait.trigger is not none and wait.trigger.id == 'external_change' }}"
+                - condition: state
+                  entity_id: !input light_entity
+                  state: "off"
               then:
-                - stop: Light changed externally; preserving manual control.
+                - stop: Light turned off; ending cycle.
 
         - variables:
             rem_safety_sec: >-
               {{ [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max }}
             rem_on_time_sec: >-
               {%- set m = states[motion_sensor] -%}
-              {%- if m is not none and m.state == 'off' and m.last_changed is not none and m.last_changed.timestamp() >= (run_start | float) -%}
+              {%- if m is not none and m.state == 'off' and m.last_changed is not none -%}
                 {{ [(on_time_sec | float) - ([now().timestamp() - m.last_changed.timestamp(), 0] | max), 0] | max }}
               {%- else -%}
                 {{ on_time_sec | float }}
@@ -332,57 +320,54 @@ actions:
 
         - if:
             - condition: template
-              value_template: "{{ (clear_wait_sec | float) > 0 and not is_state(motion_sensor, 'on') }}"
+              value_template: "{{ (clear_wait_sec | float) > 0 and is_state(motion_sensor, 'off') }}"
           then:
             - wait_for_trigger:
                 - trigger: state
                   entity_id: !input motion_sensor
-                  to: "on"
-                  id: motion_on
-                - trigger: template
-                  value_template: >-
-                    {%- set s = states[light_entity] -%}
-                    {{ s is not none
-                       and s.context.id != run_context_id
-                       and (s.state == 'off'
-                            or s.context.user_id is not none
-                            or s.context.parent_id is not none) }}
-                  id: external_change
+                  not_to: "off"
+                  id: motion_not_off
+                - trigger: state
+                  entity_id: !input light_entity
+                  to: "off"
+                  id: light_off
               timeout:
                 seconds: "{{ [clear_wait_sec | float, 0.001] | max }}"
               continue_on_timeout: true
 
             - if:
                 - condition: template
-                  value_template: "{{ wait.trigger is not none and wait.trigger.id == 'external_change' }}"
+                  value_template: >-
+                    {{ (wait.trigger is not none and wait.trigger.id == 'light_off')
+                       or is_state(light_entity, 'off') }}
               then:
-                - stop: Light changed externally; preserving manual control.
+                - stop: Light turned off; ending cycle.
       until:
         - condition: template
           value_template: >-
             {%- set elapsed_cycle = now().timestamp() - (cycle_start | float) -%}
-            {%- if elapsed_cycle >= (safety_timeout_sec | float) -%}
-              {{ true }}
-            {%- elif is_state(motion_sensor, 'on') -%}
-              {{ false }}
-            {%- else -%}
-              {%- set m = states[motion_sensor] -%}
-              {%- if m is not none and m.state == 'off' and m.last_changed is not none and m.last_changed.timestamp() >= (run_start | float) -%}
-                {{ (now().timestamp() - m.last_changed.timestamp()) >= (on_time_sec | float) }}
-              {%- else -%}
-                {{ true }}
-              {%- endif -%}
-            {%- endif -%}
+            {%- set m = states[motion_sensor] -%}
+            {{ elapsed_cycle >= (safety_timeout_sec | float)
+               or (m is not none
+                   and m.state == 'off'
+                   and m.last_changed is not none
+                   and (now().timestamp() - m.last_changed.timestamp()) >= (on_time_sec | float)) }}
 
+  # Turn off only if still at our target brightness/colour; visible changes mean manual control.
   - if:
       - condition: template
         value_template: >-
           {%- set s = states[light_entity] -%}
+          {%- set cm = state_attr(light_entity, 'color_mode') -%}
+          {%- set br = state_attr(light_entity, 'brightness') -%}
+          {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
           {{ s is not none
              and s.state == 'on'
-             and not (s.context.id != run_context_id
-                      and (s.context.user_id is not none
-                           or s.context.parent_id is not none)) }}
+             and cm == 'color_temp'
+             and is_number(br)
+             and is_number(ct)
+             and ((br | float) - (target_brightness | float)) | abs <= 3
+             and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
     then:
       - action: light.turn_off
         target:

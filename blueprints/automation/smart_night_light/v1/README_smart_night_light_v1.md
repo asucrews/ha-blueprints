@@ -1,6 +1,6 @@
 # Smart Night Light v1
 
-Motion-activated night light automation with pre-turn-on illuminance gating, motion-clear hold extension, context-ID manual override detection, and a post-off cooldown — designed for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities or packages are required.
+Motion-activated night light automation with pre-turn-on illuminance gating, level-based motion-clear hold extension, state-based manual override detection, and a post-off cooldown — designed for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities or packages are required.
 
 ## Files
 
@@ -17,12 +17,12 @@ Motion-activated night light automation with pre-turn-on illuminance gating, mot
   - `extra_conditions` pass (when configured).
 - **Actions:**
   1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, anchoring `safety_timeout` at switch-on.
-  2. Loops until `motion_sensor` has been clear for `on_time` (counting from the last motion-off, including a short pulse that already cleared during switch-on) or `safety_timeout` expires:
-     - If `motion_sensor` is `on`, waits for it to turn `off` or for an external change on `light_entity`, bounded by the remaining `safety_timeout`.
-     - Waits up to the remaining `on_time` (capped by the remaining `safety_timeout`) for `motion_sensor` to turn `on` again (which re-arms the wait) or for an external change on `light_entity`.
-     - An external change on `light_entity` is either becoming `off` with `context.id != run_context_id` (e.g. a physical switch press) or changing with a foreign context (`context.id != run_context_id` and `user_id` or `parent_id` set, i.e. a person, script, or other automation). Device-originated attribute reports (`user_id` and `parent_id` both `none`) are ignored.
-  3. On external change, stops immediately without touching the light.
-  4. Once motion has stayed clear for `on_time` or `safety_timeout` expires, verifies `light_entity` is still `on` and its current context is not foreign by the same rule, turns it off with `transition: 1`, and waits `cooldown` before allowing another trigger.
+  2. Runs a level-based loop until `motion_sensor` has stayed `off` for `on_time` (counting from `motion_sensor`'s `last_changed`, including a short pulse that already cleared during switch-on) or `safety_timeout` expires:
+     - Stops immediately if `light_entity` is `off` (a light turned off by anything ends the cycle).
+     - Waits via a level-aware template until `motion_sensor` is `off` (or `light_entity` turns `off`), bounded by the remaining `safety_timeout`. Unknown or unavailable motion is never treated as clear, so it holds the light until `safety_timeout` expires.
+     - Computes the remaining hold from `motion_sensor`'s `last_changed` (when `off`) and waits up to `min(remaining on_time, remaining safety_timeout)` for `motion_sensor` to leave `off` (`not_to: "off"`) or `light_entity` to turn `off`.
+  3. At the end of the cycle, checks whether `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `round(brightness_pct * 2.55)`, and `color_temp_kelvin` within `±60 K` of `color_temp_kelvin`).
+  4. Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise turns `light_entity` off with `transition: 1` and waits `cooldown` before allowing another trigger.
 
 ## Device Setup Note
 
@@ -30,7 +30,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limit (v1.0.0)
 
-An external command from a script, automation, or person during an active cycle — for example, an alert flash and restore — creates a foreign context (`user_id` or `parent_id` set). The active motion run treats this as a manual override, exits via the external-change branch, and leaves the light on.
+An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned.
 
 ## Key Inputs
 

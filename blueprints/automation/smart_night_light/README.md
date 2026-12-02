@@ -8,4 +8,4 @@ Smart Night Light blueprint.
 
 ## Summary
 
-Motion-activated night light automation with illuminance gating, motion extension, manual-override detection via context ID, and a post-off cooldown — built for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities are required.
+Motion-activated night light automation with illuminance gating, level-based motion hold extension, state-based manual-override detection, and a post-off cooldown — built for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities are required.
