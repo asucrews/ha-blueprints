@@ -48,6 +48,9 @@ blueprint:
       • An external command that restores the exact same brightness and colour
         temperature (within the matching tolerance) is treated as still
         automation-owned.
+      • A turn_on that changes nothing while the light is already on (for
+        example a group "all on" script) also counts as automation-owned, so
+        the light still turns off at the end of the cycle.
   input:
     entities:
       name: Devices & Sensors
@@ -273,6 +276,11 @@ actions:
       cycle_start: "{{ now().timestamp() }}"
       on_time_sec: "{{ durations_sec.on_time | float }}"
       safety_timeout_sec: "{{ durations_sec.safety_timeout | float }}"
+
+  # Some integrations write 'on' asynchronously, so the loop-top off-check must not stop a light that is still turning on.
+  - wait_template: "{{ is_state(light_entity, 'on') }}"
+    timeout: {seconds: 5}
+    continue_on_timeout: true
 
   # Level-based motion hold: wait_template handles already-off motion (short pulses) and
   # never treats unknown/unavailable as clear; a missed edge only costs one extra pass.

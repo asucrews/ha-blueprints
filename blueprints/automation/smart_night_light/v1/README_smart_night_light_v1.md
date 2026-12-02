@@ -30,7 +30,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limit (v1.0.0)
 
-An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned.
+An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 
 ## Key Inputs
 
