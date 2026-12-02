@@ -13,6 +13,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_transit_room.yaml` | automation | `v2.0.0` | `2026.3.0` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
 | `smart_night_light.yaml` | automation | `v1.0.0` | `2024.11.0` | `smart_night_light.md` |
+| `light_flash_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `light_flash_alert.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -50,6 +51,10 @@ This folder contains implementation-focused documentation for the active bluepri
 7. [Smart Night Light](./smart_night_light.md)
    - Source: `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`
    - Example: `examples/smart_night_light/hallway_automation.yaml`
+
+8. [Light Flash Alert](./light_flash_alert.md)
+   - Source: `blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml`
+   - Example: `examples/light_flash_alert/entry_doors_automation.yaml`
 
 ## Script Blueprints
 

@@ -1,0 +1,37 @@
+- id: light_flash_alert_entry_doors
+  alias: Light Flash Alert - Entry Doors
+  description: >
+    Example alert automation that flashes off colour-capable lights green when
+    disarmed or red when armed whenever an entry door opens, leaving already-on
+    lights untouched.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/light_flash_alert.yaml
+    input:
+      trigger_sensors:
+        - binary_sensor.front_door_contact
+        - binary_sensor.back_door_contact
+      lights:
+        - light.hallway_night_light
+        - light.landing_night_light
+      alarm_panel: alarm_control_panel.home_alarm
+      disarmed_color:
+        - 0
+        - 255
+        - 0
+      armed_color:
+        - 255
+        - 0
+        - 0
+      flash_brightness_pct: 100
+      flash_count: 3
+      flash_on_time:
+        hours: 0
+        minutes: 0
+        seconds: 0
+        milliseconds: 500
+      flash_gap:
+        hours: 0
+        minutes: 0
+        seconds: 0
+        milliseconds: 500

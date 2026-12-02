@@ -1,0 +1,275 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.10.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
+  name: Light Flash Alert (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_light_flash_alert.md for full version history.
+
+    Flashes colour-capable lights that are off when any selected binary sensor
+    transitions from 'off' to 'on', choosing the flash colour from an optional
+    alarm control panel and leaving lights that are already on untouched.
+
+    HOW IT WORKS
+      • Triggers when any configured binary sensor transitions from 'off' to
+        'on' (ignoring transitions from 'unavailable' or 'unknown').
+      • Runs in single mode with silent overflow so sensors opening together
+        produce one clean flash sequence.
+      • Filters the target lights to those currently available (not
+        'unavailable' or 'unknown') and in state 'off' at the start
+        (candidates); stops if none are off. Lights already on when the alert
+        starts (such as active motion cycles or manual lights) are never
+        touched.
+      • Picks the armed colour if an optional alarm control panel is configured
+        and its state starts with 'armed_' or is 'triggered', 'arming', or
+        'pending'; otherwise (when disarmed, 'unavailable', 'unknown', or no
+        panel is configured) uses the disarmed colour.
+      • Repeats flash_count times: computes flash_set (candidates currently
+        'off') and turns them on with rgb_color, flash_brightness_pct, and
+        transition 0 (if non-empty); waits flash_on_time; computes clear_set
+        (candidates currently 'on' whose color_mode is not 'color_temp') and
+        turns them off with transition 0 (if non-empty); and waits flash_gap
+        before the next flash (skipped after the last flash).
+      • Recomputes clear_set once more after the loop and turns off any
+        remaining alert-lit lights. Because flash_set only turns on 'off'
+        lights and clear_set skips 'color_temp' lights, a motion cycle that
+        starts during a gap drops out automatically.
+
+    COMPATIBILITY & REQUIREMENTS
+      • Colour mode: rgb_color requires colour-capable lights (for example RGB,
+        RGBW, or XY). Colour-temperature-only or dimmable-only lights cannot
+        display alert colours.
+      • Pairs with Smart Night Light (1.0.0): no special pairing settings are
+        needed because already-on lights are never flashed and motion cycles
+        starting during a gap in 'color_temp' mode drop out automatically.
+
+    KNOWN LIMITS
+      • A candidate light that someone switches into a colour mode (xy, hs, or
+        rgb) during the ~3 s alert is turned off by the clear step.
+      • A millisecond window exists if another automation turns a light on at
+        the same instant as a flash command.
+      • An off light that is flashed may remember the alert colour for a later
+        plain turn_on, so pass brightness and colour when turning it on
+        elsewhere.
+  input:
+    entities:
+      name: Triggers, Lights & Alarm Panel
+      icon: mdi:alarm-light-outline
+      description: Binary sensors that trigger the alert, lights to flash, and optional alarm panel.
+      collapsed: false
+      input:
+        trigger_sensors:
+          name: Trigger binary sensors
+          description: >
+            Binary sensors that trigger a flash sequence when transitioning
+            from 'off' to 'on'.
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: true
+
+        lights:
+          name: Lights
+          description: >
+            Colour-capable lights to flash. Only lights that are 'off' when the
+            alert starts are flashed; unavailable, unknown, or already-on lights
+            are left untouched.
+          selector:
+            entity:
+              domain: light
+              multiple: true
+
+        alarm_panel:
+          name: Alarm control panel (optional)
+          description: >
+            Optional alarm panel used to choose the armed vs. disarmed flash
+            colour. Leave empty to always use the disarmed colour.
+          default: ""
+          selector:
+            entity:
+              domain: alarm_control_panel
+              multiple: false
+
+    appearance:
+      name: Flash Colour & Brightness
+      icon: mdi:palette
+      description: RGB colours for disarmed and armed states, plus flash brightness.
+      collapsed: false
+      input:
+        disarmed_color:
+          name: Disarmed colour
+          description: >
+            RGB colour used when the alarm is disarmed, unavailable/unknown, or
+            no alarm panel is configured.
+          default:
+            - 0
+            - 255
+            - 0
+          selector:
+            color_rgb: {}
+
+        armed_color:
+          name: Armed colour
+          description: >
+            RGB colour used when the alarm panel state starts with 'armed_' or
+            is 'triggered', 'arming', or 'pending'.
+          default:
+            - 255
+            - 0
+            - 0
+          selector:
+            color_rgb: {}
+
+        flash_brightness_pct:
+          name: Flash brightness (%)
+          description: Brightness percentage applied during each flash pulse.
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+    timing:
+      name: Flash Timing & Count
+      icon: mdi:timer-outline
+      description: Number of flashes, pulse duration, and gap between flashes.
+      collapsed: false
+      input:
+        flash_count:
+          name: Flash count
+          description: How many times to flash the lights per trigger.
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 20
+              step: 1
+              mode: box
+
+        flash_on_time:
+          name: Flash on-time
+          description: How long the lights stay in the alert colour during each flash.
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+            milliseconds: 500
+          selector:
+            duration:
+              enable_millisecond: true
+
+        flash_gap:
+          name: Flash gap
+          description: How long lights stay off between flashes.
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 0
+            milliseconds: 500
+          selector:
+            duration:
+              enable_millisecond: true
+
+mode: single
+max_exceeded: silent
+
+variables:
+  lights_input: !input lights
+  alarm_panel: !input alarm_panel
+  disarmed_color: !input disarmed_color
+  armed_color: !input armed_color
+  flash_count: !input flash_count
+
+triggers:
+  - trigger: state
+    entity_id: !input trigger_sensors
+    from: "off"
+    to: "on"
+
+actions:
+  - variables:
+      available_lights: >-
+        {%- set raw = lights_input | default([], true) -%}
+        {%- set items = [raw] if raw is string else (raw | list) -%}
+        {{ items | select('string') | map('trim') | reject('eq', '') | unique | select('has_value') | list }}
+
+  - variables:
+      candidates: "{{ available_lights | select('is_state', 'off') | list }}"
+
+  - if:
+      - condition: template
+        value_template: "{{ (candidates | length) == 0 }}"
+    then:
+      - stop: No available off lights to flash.
+
+  - variables:
+      is_armed: >-
+        {%- set panel = alarm_panel | default('', true) -%}
+        {%- if panel is string and (panel | trim | length > 0) -%}
+          {%- set st = states(panel | trim) -%}
+          {{ st.startswith('armed_') or st in ['triggered', 'arming', 'pending'] }}
+        {%- else -%}
+          false
+        {%- endif -%}
+
+  - variables:
+      flash_color: >-
+        {{ ((armed_color if (is_armed | bool(false)) else disarmed_color) | list) | map('int') | list }}
+
+  - repeat:
+      count: "{{ [flash_count | int(3), 0] | max }}"
+      sequence:
+        - variables:
+            flash_set: "{{ candidates | select('is_state', 'off') | list }}"
+        - if:
+            - condition: template
+              value_template: "{{ (flash_set | length) > 0 }}"
+          then:
+            - action: light.turn_on
+              target:
+                entity_id: "{{ flash_set }}"
+              data:
+                rgb_color: "{{ flash_color }}"
+                brightness_pct: !input flash_brightness_pct
+                transition: 0
+        - delay: !input flash_on_time
+        - variables:
+            clear_set: >-
+              {{ candidates
+                 | select('is_state', 'on')
+                 | reject('is_state_attr', 'color_mode', 'color_temp')
+                 | list }}
+        - if:
+            - condition: template
+              value_template: "{{ (clear_set | length) > 0 }}"
+          then:
+            - action: light.turn_off
+              target:
+                entity_id: "{{ clear_set }}"
+              data:
+                transition: 0
+        - if:
+            - condition: template
+              value_template: "{{ not repeat.last }}"
+          then:
+            - delay: !input flash_gap
+
+  - variables:
+      clear_set: >-
+        {{ candidates
+           | select('is_state', 'on')
+           | reject('is_state_attr', 'color_mode', 'color_temp')
+           | list }}
+  - if:
+      - condition: template
+        value_template: "{{ (clear_set | length) > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ clear_set }}"
+        data:
+          transition: 0
