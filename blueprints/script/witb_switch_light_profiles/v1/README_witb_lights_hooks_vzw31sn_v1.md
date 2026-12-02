@@ -27,17 +27,17 @@ Automations such as WITB+ Actions v3.1.0+ can override those inputs per call usi
 optional `fields:`:
 
 - **ON hook (`witb_lights_on_hook_vzw31sn.yaml`)**:
-  - `lights` (optional, list of `light` entities): replaces configured `lights` input when passed.
-  - `brightness_pct` (optional, number 0–100): used as-is and skips the `fixed` / `day_night` computation.
+  - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
+  - `brightness_pct` (optional, integer percent 0–100): skips the `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `transition` (optional, number seconds): replaces configured `transition` input.
   - `is_night` (optional, boolean): overrides the night time-window check (used by `day_night` mode when `brightness_pct` is omitted, and in notifications).
   - `reason` (optional, text): caller branch label included in power-event notifications.
 - **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
-  - `lights` (optional, list of `light` entities): replaces configured `lights` input when passed.
+  - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (optional, number seconds): replaces configured `transition` input.
   - `reason` (optional, text): caller branch label included in power-event notifications.
 
-When any field is omitted, the script falls back to its configured blueprint inputs unchanged.
+When any field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs unchanged.
 
 Detailed field and input documentation is in:
 - `docs/blueprints/witb_lights_on_hook_vzw31_sn.md`

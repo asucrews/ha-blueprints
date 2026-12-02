@@ -13,7 +13,7 @@ This script blueprint is an ON hook profile for WITB actions in setups where sma
 ## Primary Behavior
 
 - Accepts optional call `fields:` (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`); each passed field overrides the corresponding blueprint input, and omitted fields use the configured inputs unchanged.
-- When `brightness_pct` is passed, it is used as-is and skips the `fixed` / `day_night` brightness computation.
+- When `brightness_pct` is passed, it is converted as an integer percent (`| int(100)`, truncating fractions and falling back to `100` if non-numeric) and skips the `fixed` / `day_night` brightness computation.
 - If bulbs are unavailable/unknown, can recover power path by toggling Smart Bulb Mode (`0 -> 1`).
 - Can run Z-Wave ping attempts before config writes when node reachability is questionable.
 - Waits for availability and runs recheck loops for late-recovering bulbs.
@@ -24,8 +24,8 @@ This script blueprint is an ON hook profile for WITB actions in setups where sma
 
 All fields are optional (`required: false`). Passed values override the configured blueprint inputs; omitted fields leave configured input behavior unchanged:
 
-- `lights` (`entity` selector, domain `light`, `multiple: true`): replaces the configured `lights` input when non-empty.
-- `brightness_pct` (`number` 0–100): used as-is; skips the `fixed` / `day_night` computation.
+- `lights` (`entity` selector, domain `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
+- `brightness_pct` (`number` 0–100, integer percent): skips the `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
 - `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
 - `is_night` (`boolean`): overrides the night time-window check (`_is_night_calc`) and feeds notification context.
 - `reason` (`text`): caller context string included in unavailable-bulb power notifications.
@@ -34,7 +34,7 @@ All fields are optional (`required: false`). Passed values override the configur
 
 ### Core / Fallback Payload Inputs
 
-- `lights` (optional, default `[]`): fallback light entity IDs used when `lights` field is not passed.
+- `lights` (optional, default `[]`): fallback light entity IDs used when the `lights` field is not supplied (`[]`, `none`, `''`, or omitted).
 - `brightness_mode` (`fixed` / `day_night`), `brightness_pct` (default `100`), `brightness_day_pct`, `brightness_night_pct`, and optional brightness/night-window helpers: used when `brightness_pct` field is not passed.
 - `transition` (optional, default `0`): fallback transition seconds used when `transition` field is not passed.
 

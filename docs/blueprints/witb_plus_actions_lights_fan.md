@@ -123,8 +123,8 @@ Sent on the `occupied_on` branch when occupancy turns ON and all light ON gates 
 
 | Variable | Type | Value |
 | --- | --- | --- |
-| `lights` | `list[string]` | Configured `lights` input list |
-| `brightness_pct` | `int` (0–100) | Computed `light_brightness_pct` (day or night helper/static) |
+| `lights` | `list[string]` | Configured `lights` input list (`[]`, `none`, or `''` counts as not supplied so the hook uses its configured `lights`; a non-empty list wins) |
+| `brightness_pct` | `int` (0–100) | Computed `light_brightness_pct` integer percent (day or night helper/static) |
 | `transition` | `number` (seconds) | Computed `transition_on_actual` (day or night) |
 | `is_night` | `boolean` | Computed `is_night` state for the night profile window |
 | `reason` | `string` | `'occupied_on'` |
@@ -135,7 +135,7 @@ Sent on all four light-OFF paths (soft-off's initial 10% dim warning continues t
 
 | Variable | Type | Value |
 | --- | --- | --- |
-| `lights` | `list[string]` | Configured `lights` input list |
+| `lights` | `list[string]` | Configured `lights` input list (`[]`, `none`, or `''` counts as not supplied so the hook uses its configured `lights`; a non-empty list wins) |
 | `transition` | `number` (seconds) | Configured `transition_off` input |
 | `reason` | `string` | `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, or `'startup_cleanup'` |
 

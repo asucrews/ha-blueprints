@@ -56,8 +56,8 @@ When `lights_on_script` is called (occupancy ON):
 
 | Variable | Type | Source | Description |
 |---|---|---|---|
-| `lights` | `list[string]` | `!input lights` | Configured light entity IDs |
-| `brightness_pct` | `int` (0–100) | `light_brightness_pct` | Computed day/night brightness % |
+| `lights` | `list[string]` | `!input lights` | Configured light entity IDs (hooks treat `[]`, `none`, or `''` as not supplied and use their configured `lights`; a non-empty list wins) |
+| `brightness_pct` | `int` (0–100) | `light_brightness_pct` | Computed day/night brightness integer percent (0–100) |
 | `transition` | `number` (seconds) | `transition_on_actual` | Computed day/night ON transition |
 | `is_night` | `boolean` | `is_night` | Whether the night profile window is active |
 | `reason` | `string` | `'occupied_on'` | Branch that triggered the call |
@@ -66,12 +66,13 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 | Variable | Type | Source | Description |
 |---|---|---|---|
-| `lights` | `list[string]` | `!input lights` | Configured light entity IDs |
+| `lights` | `list[string]` | `!input lights` | Configured light entity IDs (hooks treat `[]`, `none`, or `''` as not supplied and use their configured `lights`; a non-empty list wins) |
 | `transition` | `number` (seconds) | `!input transition_off` | Configured OFF transition |
 | `reason` | `string` | Branch ID | One of `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, `'startup_cleanup'` |
 
-Note: the 10% soft-off warning step still calls `light.turn_on` directly on `lights`
-when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
+Notes:
+- `lights` contract: WITB always sends `!input lights` (which defaults to `[]` in hook-only rooms). An empty list (`[]`), `none`, or `''` counts as not supplied so the hook falls back to its own configured `lights`; a non-empty list wins.
+- The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
 ### `witb_plus_actions_lights.yaml` — lights-only variant
 

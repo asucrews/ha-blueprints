@@ -20,8 +20,8 @@ blueprint:
     - Notifications: reports unavailable bulbs, Z-Wave issues, SBM cooldown skips, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
     Optional script fields (override the corresponding blueprint inputs when passed):
-    - lights (list): entity IDs of bulbs to control (replaces configured lights).
-    - brightness_pct (int 0-100): used as-is and skips fixed/day_night computation.
+    - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
+    - brightness_pct (int 0-100): integer percent used instead of fixed/day_night computation; applies | int(100), so fractions are truncated and a non-numeric value falls back to 100.
     - transition (float, seconds): replaces configured transition input.
     - is_night (bool): overrides day/night time calculation when provided.
     - reason (string): passed through for notification context.
@@ -502,7 +502,7 @@ mode: restart
 fields:
   lights:
     name: Lights
-    description: Optional light entity IDs to control. Replaces the configured lights input when passed.
+    description: Optional light entity IDs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
     required: false
     selector:
       entity:
@@ -510,7 +510,7 @@ fields:
         multiple: true
   brightness_pct:
     name: Brightness (%)
-    description: Optional brightness percentage (0-100). Used as-is and skips fixed/day_night computation when passed.
+    description: Optional integer brightness percent (0-100). Skips fixed/day_night computation when passed; the hook applies | int(100), so fractions are truncated and a non-numeric value falls back to 100.
     required: false
     selector:
       number:

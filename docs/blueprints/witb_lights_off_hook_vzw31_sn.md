@@ -23,7 +23,7 @@ This script blueprint is an OFF hook profile for WITB actions in setups where sm
 
 All fields are optional (`required: false`). Passed values override the configured blueprint inputs; omitted fields leave configured input behavior unchanged:
 
-- `lights` (`entity` selector, domain `light`, `multiple: true`): replaces the configured `lights` input when non-empty.
+- `lights` (`entity` selector, domain `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
 - `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
 - `reason` (`text`): caller context string included in unavailable-bulb power notifications.
 
@@ -31,7 +31,7 @@ All fields are optional (`required: false`). Passed values override the configur
 
 ### Core / Fallback Payload Inputs
 
-- `lights` (optional, default `[]`): fallback light entity IDs used when `lights` field is not passed.
+- `lights` (optional, default `[]`): fallback light entity IDs used when the `lights` field is not supplied (`[]`, `none`, `''`, or omitted).
 - `transition` (optional, default `0`): fallback transition seconds used when `transition` field is not passed.
 
 ### Device/Recovery

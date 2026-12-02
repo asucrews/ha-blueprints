@@ -28,18 +28,18 @@ per-call values that override the configured blueprint inputs. All fields are op
 omitted, the configured blueprint inputs and schedules are used unchanged.
 
 - Shared fields (ON + OFF):
-  - `lights` (`entity` selector, `light`, `multiple: true`): replaces configured `lights` input when non-empty.
+  - `lights` (`entity` selector, `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (`number`, seconds): replaces configured `transition` input (including `0`).
   - `reason` (`text`): caller branch label included in power-event notifications.
 - ON hook only:
-  - `brightness_pct` (`number` 0–100): used as-is and skips `fixed` / `day_night` computation.
+  - `brightness_pct` (`number` 0–100, integer percent): skips `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
 
 ## Shared Inputs
 
 ### Fallback Target / Transition Inputs
 
-- `lights` (default: `[]`): fallback light targets when `lights` field is omitted.
+- `lights` (default: `[]`): fallback light targets when `lights` field is not supplied (`[]`, `none`, `''`, or omitted).
 - `transition` (default: `0`): fallback transition seconds when `transition` field is omitted.
 
 ### VZW31-SN Device
@@ -83,7 +83,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 
 Additional inputs (`fixed` or `day_night` schedule, used when `brightness_pct` field is omitted) and optional fields:
 
-- `brightness_pct` field (optional 0–100; skips `fixed` / `day_night` computation when passed)
+- `brightness_pct` field (optional integer percent 0–100; skips `fixed` / `day_night` computation when passed; applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`)
 - `is_night` field (optional boolean; overrides night time-window calculation when passed)
 
 Behavior highlights:
