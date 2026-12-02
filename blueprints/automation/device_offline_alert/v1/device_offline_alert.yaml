@@ -30,6 +30,9 @@ blueprint:
           - If the entity is already online, it sends `clear_notification` with
             the configured tag so any stale alert from when the device recovered
             while Home Assistant was down is cleared.
+      • Notification tag (`notification_tag`, required): must be unique per
+        automation instance, because a shared tag lets one device's recovery
+        clear another device's alert.
       • Runs in `mode: restart` so a newer online, offline, or init event
         cleanly supersedes an active init wait.
       • Message templating: `notification_message` (and `notification_title`)
@@ -122,9 +125,10 @@ blueprint:
         notification_tag:
           name: Notification tag
           description: >
-            Tag attached to the offline notification so it can be replaced on
-            updates and cleared automatically when the device comes back online.
-          default: device-offline
+            Unique tag attached to the offline notification so it can be
+            replaced on updates and cleared automatically when the device comes
+            back online. Must be unique per instance, because a shared tag lets
+            one device's recovery clear another device's alert.
           selector:
             text: {}
 

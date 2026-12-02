@@ -10,4 +10,4 @@ Files:
 How to use:
 1. Copy one of the example files into your Home Assistant automations or package configuration (or create an automation from `Device Offline Alert (1.0.0)` in the UI).
 2. Update `use_blueprint.path` and replace the placeholder entity IDs and `notify_action` with your own device entity and mobile app notify action.
-3. Give each device automation a unique `notification_tag` so recovery clears only that device's alert.
+3. Give each device automation a unique `notification_tag` (a shared tag lets one device's recovery clear another device's alert).

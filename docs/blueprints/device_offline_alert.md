@@ -33,9 +33,11 @@ Monitors a single entity for a sustained offline state, sends a tagged mobile no
 | `notify_action` | `text` | required | Full notify action name (e.g. `notify.mobile_app_example_phone`) |
 | `notification_title` | `text` | `Device offline` | Title for the offline notification |
 | `notification_message` | `text` (multiline) | `{{ entity_id }} has been offline for {{ minutes }}+ minutes (status: {{ state }}).` | Notification body; supports templates using `entity_id`, `state`, and `minutes` |
-| `notification_tag` | `text` | `device-offline` | Tag used to replace and clear the notification |
+| `notification_tag` | `text` | required | Unique tag per instance used to replace and clear the notification (a shared tag lets one device's recovery clear another device's alert) |
 
 ## Behavior
+
+- **Unique tag requirement:** `notification_tag` is required and must be unique per instance, because a shared tag lets one device's recovery clear another device's alert.
 
 - **Mode:** `restart` — ensures a newer `online`, `offline`, or `init` trigger supersedes an active `init` wait (for example, if the device reconnects during the startup wait, the `online` trigger cancels the wait and clears the notification immediately).
 - **Triggers:**
