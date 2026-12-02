@@ -35,6 +35,8 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
   - `brightness_pct` (`number` 0–100, integer percent): skips `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
 
+> **WITB+ Actions note:** Although the hook uses its own configured `lights` when the payload `lights` is empty (`[]`, `none`, or `''`), WITB decides whether lights are on from its own `lights` input (`any_light_on`). Vacancy shutoff and `lights_off_script` run only when one of those lights is `on`, so users **must** list the room's lights in WITB's `lights` input even when hooks are used; otherwise vacancy shutoff is skipped.
+
 ## Shared Inputs
 
 ### Fallback Target / Transition Inputs

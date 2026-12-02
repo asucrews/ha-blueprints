@@ -71,7 +71,8 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 | `reason` | `string` | Branch ID | One of `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, `'startup_cleanup'` |
 
 Notes:
-- `lights` contract: WITB always sends `!input lights` (which defaults to `[]` in hook-only rooms). An empty list (`[]`), `none`, or `''` counts as not supplied so the hook falls back to its own configured `lights`; a non-empty list wins.
+- **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
+- **WITB state tracking:** WITB decides whether lights are on from its own `lights` input (`any_light_on`). The vacancy shutoff and `lights_off_script` run only when one of those lights is `on`. Users **must** list the room's lights in WITB's `lights` input even when hooks are used; otherwise `any_light_on` is `false` and vacancy shutoff is skipped.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
 ### `witb_plus_actions_lights.yaml` — lights-only variant

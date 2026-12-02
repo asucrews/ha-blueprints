@@ -37,7 +37,7 @@ optional `fields:`:
   - `transition` (optional, number seconds): replaces configured `transition` input.
   - `reason` (optional, text): caller branch label included in power-event notifications.
 
-When any field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs unchanged.
+When any field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs unchanged. When called from WITB+ Actions, however, users **must** still list the room's lights in WITB's `lights` input: WITB decides whether lights are on from its own `lights` input (`any_light_on`) and runs vacancy shutoff and `lights_off_script` only when one of those lights is `on`; otherwise vacancy shutoff is skipped.
 
 Detailed field and input documentation is in:
 - `docs/blueprints/witb_lights_on_hook_vzw31_sn.md`

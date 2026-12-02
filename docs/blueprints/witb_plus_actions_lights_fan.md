@@ -139,6 +139,11 @@ Sent on all four light-OFF paths (soft-off's initial 10% dim warning continues t
 | `transition` | `number` (seconds) | Configured `transition_off` input |
 | `reason` | `string` | `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, or `'startup_cleanup'` |
 
+Notes:
+
+- **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
+- **WITB state tracking:** WITB decides whether lights are on from its own `lights` input (`any_light_on`). The vacancy shutoff and `lights_off_script` run only when one of those lights is `on`. Users **must** list the room's lights in WITB's `lights` input even when hooks are used; otherwise `any_light_on` is `false` and vacancy shutoff is skipped.
+
 ## Trigger/Action Summary
 
 - Occupied ON trigger runs light/fan ON flow (with debounce and optional cooldown).

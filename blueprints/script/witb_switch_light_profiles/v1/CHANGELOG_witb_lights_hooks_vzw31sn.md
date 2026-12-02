@@ -27,7 +27,7 @@ Covers both hook scripts:
   `default(..., true)` filter:
   - Passed `transition: 0` and `brightness_pct: 0` now win over blueprint inputs instead of being
     treated as falsy.
-  - Passed `brightness_pct` is used as-is and skips the `fixed` / `day_night` computation.
+  - Passed `brightness_pct` is converted to an integer percent (`| int(100)`, fractions truncated, non-numeric → `100`) and skips the `fixed` / `day_night` computation.
   - Passed `is_night` feeds `_is_night_effective` (and day/night brightness when `brightness_pct`
     is omitted) and notification context.
   - Passed `lights` (non-empty) replaces the configured `lights` input.
