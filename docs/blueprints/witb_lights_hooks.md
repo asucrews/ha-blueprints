@@ -31,7 +31,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
   - `lights` (`entity` selector, `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (`number`, seconds): replaces configured `transition` input (including `0`).
   - `reason` (`text`): caller branch label included in power-event notifications.
-  - `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+, passed by WITB+ Actions v3.2.0+ on ON and v3.3.0+ on OFF): when set, any delayed or retried light command (`light.turn_on` / `light.turn_off` on bulbs or forced switch `turn_on`) after a wait, delay, availability wait, verify retry (OFF hook), or recheck loop is skipped and the script stops if the entity does not match the desired occupancy state (must be `'on'` for ON hook; must not be `'on'` for OFF hook). The immediate first `turn_on`/`turn_off` on the normal reachable path is unguarded, and an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes and reset bookkeeping before guarding subsequent light commands.
+  - `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+, passed by WITB+ Actions v3.2.0+ on ON and v3.3.0+ on OFF): when set, light commands are skipped and the script stops if the entity does not match the desired occupancy state (must be `'on'` for ON hook; must not be `'on'` for OFF hook). On the ON hook, any delayed `light.turn_on` or forced switch `turn_on` after a wait, delay, availability wait, or recheck loop is guarded while the immediate first `light.turn_on` on the normal reachable path is unguarded. On the OFF hook, bulb `light.turn_off` commands (the first `light.turn_off` on available bulbs, verify retries, and the recheck loop unconditionally; post-reset `light.turn_off` after a wait/delay) and delayed forced switch `turn_on` commands (after a wait/delay) are guarded, while calls that omit `occupancy_entity` (standalone or dimmer calls) are unchanged. On both hooks, an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes (and on the OFF hook records reset bookkeeping) before guarding subsequent light commands.
 - ON hook only:
   - `brightness_pct` (`number` 0–100, integer percent): skips `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
   - `is_night` (`boolean`): overrides night time-window check (`_is_night_calc`) and feeds notification context.
@@ -102,7 +102,7 @@ Behavior highlights:
 Additional input and optional field:
 
 - `recheck_only_if_any_missing` (default: `true`)
-- `occupancy_entity` field (optional `binary_sensor` or `input_boolean`, v2.3.0+; skips delayed/retried light commands and stops if `'on'`)
+- `occupancy_entity` field (optional `binary_sensor` or `input_boolean`, v2.3.0+; skips bulb `light.turn_off` commands — first `turn_off`, verify retries, post-wait/reset `turn_off`, recheck loop — and delayed forced switch `turn_on` commands and stops if `'on'`)
 
 Behavior highlights:
 

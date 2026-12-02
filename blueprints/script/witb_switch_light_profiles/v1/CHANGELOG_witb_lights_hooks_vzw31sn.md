@@ -19,14 +19,19 @@ Covers both hook scripts:
 
 - **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
   - New optional `occupancy_entity` field (`entity` selector for `binary_sensor` or `input_boolean`).
-  - Occupancy recheck guard before delayed or retried light commands (after a Z-Wave ping wait,
-    verify retry, Smart Bulb Mode toggle/availability/settle waits, or recheck interval delay):
-    when `occupancy_entity` is set and its state is `'on'`, skips the light command and stops
-    the script.
-  - The immediate first `light.turn_off` on the normal reachable path is unguarded, and an
-    in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes its parameter writes so
-    the switch is left with Smart Bulb Mode enabled before guarding any subsequent light command.
-  - When `occupancy_entity` is omitted or empty, behavior is unchanged from `v2.2.0`.
+  - Occupancy recheck guard before bulb `light.turn_off` commands (the first `light.turn_off` on
+    available bulbs, verify retries, and recheck-loop `light.turn_off` unconditionally; post-reset
+    `light.turn_off` after a wait/delay) and delayed forced switch `turn_on` commands (after a
+    Z-Wave ping wait, verify retry, Smart Bulb Mode toggle/availability/settle waits, or recheck
+    interval delay): when `occupancy_entity` is set and its state is `'on'`, skips the light
+    command and stops the script.
+  - Guarding the first `light.turn_off` unconditionally prevents a stale OFF from acting after
+    re-entry while the default SBM path waits on `zwave_js.set_config_parameter`.
+  - An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes its parameter writes
+    and records its reset bookkeeping so the switch is left with Smart Bulb Mode enabled before
+    guarding any subsequent light command.
+  - When `occupancy_entity` is omitted or empty (such as standalone or dimmer calls), behavior is
+    unchanged from `v2.2.0`.
 - Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_off_hook_vzw31_sn.md`,
   `witb_lights_hooks.md`, `docs/blueprints/README.md`).
 

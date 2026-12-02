@@ -17,7 +17,7 @@ This script blueprint is an OFF hook profile for WITB actions in setups where sm
 - If bulbs are unavailable/unknown, can recover by toggling Smart Bulb Mode (`0 -> 1`) and retrying.
 - Can run Z-Wave ping attempts before config writes.
 - Uses recheck loop to enforce OFF as bulbs reconnect.
-- When `occupancy_entity` is passed, checks that its state is not `'on'` before any light command that runs after a wait, delay, availability wait, verify retry, or recheck loop (while letting any in-progress Smart Bulb Mode parameter writes finish and recording reset bookkeeping first so Smart Bulb Mode stays enabled), skipping the command and stopping the script if the room became occupied again.
+- When `occupancy_entity` is passed, checks that its state is not `'on'` before bulb `light.turn_off` commands (the first `light.turn_off` on available bulbs, verify retries, and the recheck loop unconditionally; post-reset `light.turn_off` after a wait/delay) and before delayed forced switch `turn_on` commands (while letting any in-progress Smart Bulb Mode parameter writes finish and recording reset bookkeeping first so Smart Bulb Mode stays enabled), skipping the command and stopping the script if the room became occupied again.
 - Can emit persistent and/or notify-service diagnostics.
 
 ## Script Fields (v2.2.0+, `occupancy_entity` in v2.3.0+)
@@ -27,7 +27,7 @@ All fields are optional (`required: false`). Passed values override the configur
 - `lights` (`entity` selector, domain `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
 - `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
 - `reason` (`text`): caller context string included in unavailable-bulb power notifications.
-- `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+): when set, any delayed or retried light command (`light.turn_off` on bulbs or forced switch `turn_on`) after a wait, delay, availability wait, verify retry, or recheck loop is skipped and the script stops if this entity's state is `'on'`. The immediate first `light.turn_off` on the normal reachable path is unguarded, and an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes and reset bookkeeping before guarding subsequent light commands.
+- `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+): when set, bulb `light.turn_off` commands (the first `light.turn_off` on available bulbs, verify retries, and the recheck loop unconditionally; post-reset `light.turn_off` after a wait/delay) and delayed forced switch `turn_on` commands (after a wait/delay) are skipped and the script stops if this entity's state is `'on'`. (Guarding the first `light.turn_off` unconditionally prevents a stale OFF from acting after re-entry while the default SBM path waits on `zwave_js.set_config_parameter`; calls that omit `occupancy_entity`, such as standalone or dimmer calls, are unchanged.) An in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes and reset bookkeeping before guarding subsequent light commands.
 
 ## Inputs
 

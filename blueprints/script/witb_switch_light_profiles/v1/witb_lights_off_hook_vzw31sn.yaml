@@ -22,7 +22,7 @@ blueprint:
     - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
     - transition (float, seconds): replaces configured transition input.
     - reason (string): passed through for notification context.
-    - occupancy_entity (entity, binary_sensor or input_boolean): when set, any light command after a wait, delay, availability wait, verify retry, or recheck loop is skipped and the script stops if this entity's state is 'on'.
+    - occupancy_entity (entity, binary_sensor or input_boolean): when set, bulb light.turn_off commands (first turn_off on available bulbs, verify retries, post-wait/reset turn_off, and recheck loop) and delayed forced switch turn_on commands are skipped and the script stops if this entity's state is 'on'.
 
     See CHANGELOG.md for full version history.
   domain: script
@@ -432,7 +432,7 @@ fields:
       text: {}
   occupancy_entity:
     name: Occupancy entity
-    description: Optional occupancy entity (binary_sensor or input_boolean). When set, delayed or retried light commands (after a wait, delay, availability wait, verify retry, or recheck loop) are skipped and the script stops if this entity is 'on'.
+    description: Optional occupancy entity (binary_sensor or input_boolean). When set, bulb light.turn_off commands (first turn_off on available bulbs, verify retries, post-wait/reset turn_off, and recheck loop) and delayed forced switch turn_on commands are skipped and the script stops if this entity is 'on'.
     required: false
     selector:
       entity:
@@ -801,7 +801,7 @@ sequence:
           - choose:
               - conditions:
                   - condition: template
-                    value_template: '{{ _had_wait and (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                    value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
                 sequence:
                   - stop: Occupancy entity is on
             default: []
