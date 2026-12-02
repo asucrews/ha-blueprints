@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.0.8)
+  name: V3 WITB+ Actions - Lights + Fan (3.1.0)
   description: |
-    Version: 3.0.8 — see CHANGELOG.md for full version history.
+    Version: 3.1.0 — see CHANGELOG.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -170,6 +170,9 @@ blueprint:
 
         lights_on_script:
           name: Lights ON script (optional)
+          description: >
+            Optional script called instead of light.turn_on on occupancy. Receives
+            variables: lights, brightness_pct, transition, is_night, reason.
           default: ''
           selector:
             entity:
@@ -177,6 +180,10 @@ blueprint:
 
         lights_off_script:
           name: Lights OFF script (optional)
+          description: >
+            Optional script called instead of light.turn_off on vacancy, soft-off,
+            verify retry, and startup cleanup. Receives variables: lights,
+            transition, reason.
           default: ''
           selector:
             entity:
@@ -1045,6 +1052,13 @@ actions:
                           - action: script.turn_on
                             target:
                               entity_id: "{{ lights_on_script }}"
+                            data:
+                              variables:
+                                lights: !input lights
+                                brightness_pct: "{{ light_brightness_pct }}"
+                                transition: "{{ transition_on_actual }}"
+                                is_night: "{{ is_night }}"
+                                reason: occupied_on
                           - choose:
                               - conditions:
                                   - condition: template
@@ -1358,6 +1372,11 @@ actions:
                                   - action: script.turn_on
                                     target:
                                       entity_id: "{{ lights_off_script }}"
+                                    data:
+                                      variables:
+                                        lights: !input lights
+                                        transition: !input transition_off
+                                        reason: vacancy_off
                               - conditions:
                                   - condition: template
                                     value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1476,6 +1495,11 @@ actions:
                   - action: script.turn_on
                     target:
                       entity_id: "{{ lights_off_script }}"
+                    data:
+                      variables:
+                        lights: !input lights
+                        transition: !input transition_off
+                        reason: soft_off
               - conditions:
                   - condition: template
                     value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1613,6 +1637,11 @@ actions:
                           - action: script.turn_on
                             target:
                               entity_id: "{{ lights_off_script }}"
+                            data:
+                              variables:
+                                lights: !input lights
+                                transition: !input transition_off
+                                reason: verify_retry
                       - conditions:
                           - condition: template
                             value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1820,6 +1849,11 @@ actions:
                           - action: script.turn_on
                             target:
                               entity_id: "{{ lights_off_script }}"
+                            data:
+                              variables:
+                                lights: !input lights
+                                transition: !input transition_off
+                                reason: startup_cleanup
                       - conditions:
                           - condition: template
                             value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"

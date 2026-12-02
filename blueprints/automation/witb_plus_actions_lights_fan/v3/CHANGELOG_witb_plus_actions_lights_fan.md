@@ -9,6 +9,23 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## [3.1.0] — 2026-12-01 — Pass lighting payload variables to hook scripts
+
+### Added
+
+- All `script.turn_on` calls to `lights_on_script` and `lights_off_script` now
+  pass `data.variables` so hook scripts receive WITB's resolved lighting payload:
+  - **`lights_on_script`** (`reason: occupied_on`): `lights` (`!input lights`),
+    `brightness_pct` (`light_brightness_pct`), `transition` (`transition_on_actual`),
+    `is_night` (`is_night`), and `reason`.
+  - **`lights_off_script`**: `lights` (`!input lights`), `transition`
+    (`!input transition_off`), and `reason` across all four off paths:
+    `vacancy_off`, `soft_off`, `verify_retry`, and `startup_cleanup`.
+- Updated `lights_on_script` and `lights_off_script` input descriptions, v3 README,
+  and docs page with the hook payload contract.
+- No changes to tag handling, conditions, timers, or direct `light.turn_on`/
+  `light.turn_off` paths; backward compatible with scripts that ignore variables.
+
 ## [3.0.8] — 2026-11-28 — Fix lights-off run cancelled when lights_off_delay is 0
 
 ### Fixed

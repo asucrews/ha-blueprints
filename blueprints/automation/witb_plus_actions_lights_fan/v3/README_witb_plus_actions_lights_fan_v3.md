@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.0.8)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.1.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -45,6 +45,33 @@ Controls lights and fan for a single room based on occupancy state changes from
   already vacant the fan turns off automatically.
 - **Auto-tag helpers** (`input_boolean`) track automation ownership of lights and fan
   for safe "only turn off what we turned on" behavior.
+- **Hook script payload (v3.1.0)** — when `lights_on_script` or `lights_off_script`
+  is configured, `script.turn_on` passes `variables:` with WITB's resolved targets
+  and profile settings (`lights`, `brightness_pct`, `transition`, `is_night`, `reason`
+  on ON; `lights`, `transition`, `reason` on OFF).
+
+#### Hook Payload Contract (`lights_on_script` / `lights_off_script`)
+
+When `lights_on_script` is called (occupancy ON):
+
+| Variable | Type | Source | Description |
+|---|---|---|---|
+| `lights` | `list[string]` | `!input lights` | Configured light entity IDs |
+| `brightness_pct` | `int` (0–100) | `light_brightness_pct` | Computed day/night brightness % |
+| `transition` | `number` (seconds) | `transition_on_actual` | Computed day/night ON transition |
+| `is_night` | `boolean` | `is_night` | Whether the night profile window is active |
+| `reason` | `string` | `'occupied_on'` | Branch that triggered the call |
+
+When `lights_off_script` is called (vacancy / cleanup OFF):
+
+| Variable | Type | Source | Description |
+|---|---|---|---|
+| `lights` | `list[string]` | `!input lights` | Configured light entity IDs |
+| `transition` | `number` (seconds) | `!input transition_off` | Configured OFF transition |
+| `reason` | `string` | Branch ID | One of `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, `'startup_cleanup'` |
+
+Note: the 10% soft-off warning step still calls `light.turn_on` directly on `lights`
+when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
 ### `witb_plus_actions_lights.yaml` — lights-only variant
 
