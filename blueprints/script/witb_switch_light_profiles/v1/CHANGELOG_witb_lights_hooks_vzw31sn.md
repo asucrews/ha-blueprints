@@ -9,6 +9,9 @@ Covers both hook scripts:
 ## Unreleased
 
 - source_url fixed (metadata only; no behaviour or version change).
+- **Package template (`witb_profile_package_template.yaml`)**: added `event_data: switch_entity: light.room_slug_light_switch`
+  filter to the `witb_switch_light_profile_sbm_reset` event trigger so one room's SBM reset does not update other rooms'
+  cooldown/last-reset sensors on the shared Home Assistant event bus.
 
 ## v2.3.0 — 2026-12-01 — ON hook: occupancy recheck before delayed light commands
 

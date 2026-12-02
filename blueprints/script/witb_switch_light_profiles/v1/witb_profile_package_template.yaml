@@ -16,13 +16,15 @@ room_witb_profile:
     # --------------------------------------------------------------------------
     # (A) Last SBM Reset Tracker (timestamp sensor)
     # From blueprint: "WITB Switch Light Profiles — Last SBM Reset Tracker"
-    # Event fired by the hook script whenever an SBM reset runs. No switch_entity
-    # filter here — any SBM reset event for this package updates the sensor, which
-    # is correct since each room gets its own package and unique_id.
+    # Event fired by the hook script whenever an SBM reset runs. Filter by
+    # switch_entity so one room's SBM reset does not update another room's
+    # sensor or cooldown on the shared Home Assistant event bus.
     # --------------------------------------------------------------------------
     - trigger:
         - platform: event
           event_type: witb_switch_light_profile_sbm_reset
+          event_data:
+            switch_entity: light.room_slug_light_switch
       sensor:
         - name: "Room Friendly Name VZW31 Last SBM Reset"
           unique_id: room_slug_vzw31_last_sbm_reset

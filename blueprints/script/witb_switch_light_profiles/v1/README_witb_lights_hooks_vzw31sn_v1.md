@@ -6,7 +6,7 @@ This folder contains script blueprints used as ON/OFF hook implementations for W
 
 - `witb_lights_on_hook_vzw31sn.yaml`
 - `witb_lights_off_hook_vzw31sn.yaml`
-- `package_room_witb_profile_with_sbm_helpers.yaml` (optional helper package template)
+- `witb_profile_package_template.yaml` (optional helper package template for per-room SBM cooldown/last-reset tracking; filter its `witb_switch_light_profile_sbm_reset` trigger by `event_data.switch_entity` per room so resets do not cross-trigger other rooms)
 
 ## Purpose
 
