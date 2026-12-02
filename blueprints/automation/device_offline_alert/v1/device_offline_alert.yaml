@@ -20,10 +20,16 @@ blueprint:
           - 'online': complementary online template becomes true.
           - 'init': fires on Home Assistant start and automation_reloaded events.
       • Restart / reload recovery ('init'): Home Assistant `for:` timers do not
-        survive restarts or automation reloads. When 'init' fires while the
-        entity is already offline, the automation waits up to offline_duration
-        for recovery; if it recovers in time it clears the notification, and if
-        the wait times out it sends the offline notification.
+        survive restarts or automation reloads. When 'init' fires:
+          - If the entity is already offline, the automation waits up to
+            offline_duration for recovery; if it recovers in time it clears the
+            notification, and if the wait times out it sends the offline
+            notification (reloading automations while still offline therefore
+            re-alerts after offline_duration, matching the original hand-written
+            automations).
+          - If the entity is already online, it sends `clear_notification` with
+            the configured tag so any stale alert from when the device recovered
+            while Home Assistant was down is cleared.
       • Runs in `mode: restart` so a newer online, offline, or init event
         cleanly supersedes an active init wait.
       • Message templating: `notification_message` (and `notification_title`)
@@ -214,35 +220,45 @@ actions:
       - conditions:
           - condition: trigger
             id: init
-          - condition: template
-            value_template: >-
-              {% if offline_rule == 'state_is_not' %}
-                {{ not is_state(monitored_entity, online_state | string) }}
-              {% else %}
-                {{ not has_value(monitored_entity) }}
-              {% endif %}
         sequence:
-          - wait_template: >-
-              {% if offline_rule == 'state_is_not' %}
-                {{ is_state(monitored_entity, online_state | string) }}
-              {% else %}
-                {{ has_value(monitored_entity) }}
-              {% endif %}
-            timeout: !input offline_duration
-            continue_on_timeout: true
           - if:
               - condition: template
-                value_template: "{{ not wait.completed }}"
+                alias: Entity is currently offline
+                value_template: >-
+                  {% if offline_rule == 'state_is_not' %}
+                    {{ not is_state(monitored_entity, online_state | string) }}
+                  {% else %}
+                    {{ not has_value(monitored_entity) }}
+                  {% endif %}
             then:
-              - variables:
-                  state: "{{ states(entity_id) }}"
-              - action: "{{ notify_service }}"
-                data:
-                  title: !input notification_title
-                  message: !input notification_message
-                  data:
-                    tag: !input notification_tag
+              - wait_template: >-
+                  {% if offline_rule == 'state_is_not' %}
+                    {{ is_state(monitored_entity, online_state | string) }}
+                  {% else %}
+                    {{ has_value(monitored_entity) }}
+                  {% endif %}
+                timeout: !input offline_duration
+                continue_on_timeout: true
+              - if:
+                  - condition: template
+                    value_template: "{{ not wait.completed }}"
+                then:
+                  - variables:
+                      state: "{{ states(entity_id) }}"
+                  - action: "{{ notify_service }}"
+                    data:
+                      title: !input notification_title
+                      message: !input notification_message
+                      data:
+                        tag: !input notification_tag
+                else:
+                  - action: "{{ notify_service }}"
+                    data:
+                      message: clear_notification
+                      data:
+                        tag: !input notification_tag
             else:
+              # Clear any stale alert if the device recovered while HA was down.
               - action: "{{ notify_service }}"
                 data:
                   message: clear_notification

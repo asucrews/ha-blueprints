@@ -16,9 +16,9 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 - **Triggers & Actions:**
   1. **`offline` (template trigger with `for: offline_duration`):** Refreshes `state` and calls `notify_action` with `notification_title`, `notification_message`, and `data.tag`.
   2. **`online` (complementary template trigger):** Calls `notify_action` with `message: clear_notification` and the same `data.tag`.
-  3. **`init` (`homeassistant` `start` and `event` `automation_reloaded`):** Because Home Assistant `for:` timers do not survive restarts or automation reloads, `init` checks whether the entity is currently offline. If it is, it runs `wait_template` for the online condition up to `offline_duration`:
-     - If the wait times out (`not wait.completed`), it refreshes `state` and sends the offline notification.
-     - If the device recovers before the timeout (`wait.completed`), it sends `clear_notification` with `notification_tag`.
+  3. **`init` (`homeassistant` `start` and `event` `automation_reloaded`):** Because Home Assistant `for:` timers do not survive restarts or automation reloads, `init` evaluates whether the entity is currently offline:
+     - **If offline:** runs `wait_template` for the online condition up to `offline_duration`. If the wait times out (`not wait.completed`), it refreshes `state` and sends the offline notification; if the device recovers before the timeout (`wait.completed`), it sends `clear_notification` with `notification_tag`.
+     - **If online:** sends `clear_notification` with `notification_tag` to clear any stale alert from when the device recovered while Home Assistant was down (clearing a missing tag is harmless).
 
 ## Message Template Variables
 
@@ -31,7 +31,7 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 ## Notes & Limits
 
 - **`clear_notification` format:** Uses the Home Assistant Companion App `message: clear_notification` + `data.tag` convention. Notification services that do not support `clear_notification` will deliver `"clear_notification"` literally or reject it.
-- **Restart/reload timing:** If a device went offline 8 minutes before a restart with a 10-minute `offline_duration`, `init` starts a fresh 10-minute wait from startup/reload because prior `for:` timer progress is not persisted by Home Assistant.
+- **Restart/reload timing:** If a device went offline 8 minutes before a restart with a 10-minute `offline_duration`, `init` starts a fresh 10-minute wait from startup/reload because prior `for:` timer progress is not persisted by Home Assistant. Likewise, if automations are reloaded (`automation_reloaded`) while a device is already offline (even after an earlier alert), `init` waits `offline_duration` and re-alerts with the same tag—matching the behavior of the original hand-written automations.
 - **Minimum HA version:** `2024.10.0`.
 
 ## Key Inputs

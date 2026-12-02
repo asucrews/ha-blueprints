@@ -8,4 +8,4 @@ Device Offline Alert blueprint.
 
 ## Summary
 
-Monitors an entity for a sustained offline state (either `unavailable`/`unknown` or any state other than an expected online value) for a configurable duration, sends a tagged mobile notification when offline, clears the notification automatically on recovery, and checks offline status on Home Assistant start and automation reload so `for:` timers lost across restarts or reloads still fire reliably.
+Monitors an entity for a sustained offline state (either `unavailable`/`unknown` or any state other than an expected online value) for a configurable duration, sends a tagged mobile notification when offline, clears the notification automatically on recovery, and checks status on Home Assistant start and automation reload so `for:` timers lost across restarts or reloads still fire reliably and stale alerts are cleared if the device recovered while Home Assistant was down.

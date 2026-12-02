@@ -45,13 +45,15 @@ Monitors a single entity for a sustained offline state, sends a tagged mobile no
 - **Actions:**
   1. **`offline`:** Refreshes `state` (`states(entity_id)`) and calls `{{ notify_service }}` with `title`, `message`, and `data.tag`.
   2. **`online`:** Calls `{{ notify_service }}` with `message: clear_notification` and `data.tag`.
-  3. **`init`:** Checks the offline condition immediately. If the entity is currently offline, waits via `wait_template` for the online condition up to `offline_duration` (`continue_on_timeout: true`):
-     - If `not wait.completed` (timed out still offline): refreshes `state` and sends the offline notification.
-     - Else (recovered within `offline_duration`): sends `clear_notification` with `data.tag`.
+  3. **`init`:** Checks whether the entity is currently offline:
+     - **If offline:** waits via `wait_template` for the online condition up to `offline_duration` (`continue_on_timeout: true`):
+       - If `not wait.completed` (timed out still offline): refreshes `state` and sends the offline notification.
+       - Else (recovered within `offline_duration`): sends `clear_notification` with `data.tag`.
+     - **If online:** sends `clear_notification` with `data.tag` so any stale notification is cleared if the device recovered while Home Assistant was down (clearing an absent tag is harmless).
 
 ## Why Restart and Reload Init Is Needed
 
-Home Assistant does not persist active `for:` timers across a core restart or an automation reload (`automation_reloaded`). Without an `init` check, a device that is already offline when Home Assistant starts or reloads would never cross the false-to-true edge of the `offline` template trigger, so no offline alert would ever be sent until it bounced online and offline again. Adding `init` triggers with a bounded `wait_template` guarantees that a device offline across a restart/reload still triggers an alert after `offline_duration` (or clears any stale alert if it comes back before the timeout).
+Home Assistant does not persist active `for:` timers across a core restart or an automation reload (`automation_reloaded`). Without an `init` check, a device that is already offline when Home Assistant starts or reloads would never cross the false-to-true edge of the `offline` template trigger, so no offline alert would ever be sent until it bounced online and offline again. Adding `init` triggers with a bounded `wait_template` guarantees that a device offline across a restart/reload still triggers an alert after `offline_duration` (or clears any stale alert if it comes back before the timeout or was already online when Home Assistant started). Note that an automation reload while the device is still offline also starts a fresh `offline_duration` wait and re-alerts with the same tag, matching the behavior of the original hand-written automations.
 
 ## Setup Order
 
