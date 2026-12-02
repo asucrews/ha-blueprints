@@ -12,11 +12,12 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 - **Trigger:** Fires when `motion_sensor` transitions to `on`. Runs in `mode: single` with `max_exceeded: silent`.
 - **Conditions (before switching on):**
   - `light_entity` is `off` (if already `on`, manual control wins and nothing runs).
+  - `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) with `color_temp_kelvin` within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
   - `illuminance_sensor` is at or below `lux_threshold`; `unknown` or `unavailable` illuminance states count as dark. Checked only before switch-on so self-glow while lit never interferes.
   - `enable_entity` is `on` (when configured).
   - `extra_conditions` pass (when configured).
 - **Actions:**
-  1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, anchoring `safety_timeout` at switch-on.
+  1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, anchoring `safety_timeout` (minimum effective `10 s`) at switch-on.
   2. Runs a level-based loop until `motion_sensor` has stayed `off` for `on_time` (counting from `motion_sensor`'s `last_changed`, including a short pulse that already cleared during switch-on) or `safety_timeout` expires:
      - Stops immediately if `light_entity` is `off` (a light turned off by anything ends the cycle).
      - Waits via a level-aware template until `motion_sensor` is `off` (or `light_entity` turns `off`), bounded by the remaining `safety_timeout`. Unknown or unavailable motion is never treated as clear, so it holds the light until `safety_timeout` expires.
@@ -44,7 +45,7 @@ An external command during an active cycle that restores the exact same brightne
 | `color_temp_kelvin` | `color_temp` (`kelvin`) | `2200` | Colour temperature in Kelvin on turn-on |
 | `on_time` | `duration` | `00:02:00` | Motion-clear delay before turning off |
 | `cooldown` | `duration` | `00:00:05` | Post-off cooldown delay |
-| `safety_timeout` | `duration` | `00:30:00` | Maximum on-time if motion never clears |
+| `safety_timeout` | `duration` | `00:30:00` | Maximum on-time if motion never clears (minimum effective `10 s`) |
 | `enable_entity` | `input_boolean` | `""` | Optional enable toggle |
 | `extra_conditions` | `condition` | `[]` | Optional additional conditions |
 

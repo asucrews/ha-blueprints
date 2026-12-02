@@ -32,7 +32,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 | `color_temp_kelvin` | `color_temp` (`kelvin`) | `2200` | Colour temperature in Kelvin applied on turn-on |
 | `on_time` | `duration` | `00:02:00` | Motion-clear hold time before turning off |
 | `cooldown` | `duration` | `00:00:05` | Post-off cooldown delay before the next run can start |
-| `safety_timeout` | `duration` | `00:30:00` | Maximum cycle duration before turning off |
+| `safety_timeout` | `duration` | `00:30:00` | Maximum cycle duration before turning off (minimum effective `10 s`) |
 | `enable_entity` | `entity` (`input_boolean`) | `""` | Optional enable toggle; must be `on` if configured |
 | `extra_conditions` | `condition` | `[]` | Optional extra conditions checked before turn-on |
 
@@ -42,12 +42,13 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 - **Trigger:** `motion_sensor` transitions to `on`.
 - **Conditions:**
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
-  2. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
-  3. `enable_entity` is `on` (skipped if unset).
-  4. `extra_conditions` pass (if configured).
+  2. `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) and `color_temp_kelvin` is within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
+  3. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
+  4. `enable_entity` is `on` (skipped if unset).
+  5. `extra_conditions` pass (if configured).
 - **Actions:**
   1. Compute `target_brightness` (`round(brightness_pct * 2.55)`) and `target_kelvin` (`round(color_temp_kelvin)`), and convert `on_time` and `safety_timeout` durations to seconds.
-  2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, and record `cycle_start` so `safety_timeout` caps the entire cycle from switch-on.
+  2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, and record `cycle_start` so `safety_timeout` (clamped to a minimum effective `10 s` to cover the `5 s` startup wait) caps the entire cycle from switch-on.
   3. Repeat until `safety_timeout` expires or `motion_sensor` is `off` with `now() - last_changed >= on_time`:
      - If `light_entity` is `off`, `stop` immediately (a light turned off by anything ends the cycle).
      - Wait via `wait_template` until `motion_sensor` is `off` (or `light_entity` is `off`), bounded by remaining `safety_timeout`. Because `wait_template` is level-aware, a short pulse that already cleared returns immediately, and `unknown`/`unavailable` motion is never treated as clear (holding the light until `safety_timeout` expires). Stop immediately if `light_entity` turned `off`.

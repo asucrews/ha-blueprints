@@ -14,13 +14,15 @@ blueprint:
 
     HOW IT WORKS
       • Triggers when the motion sensor turns ON.
-      • Runs only if the light is OFF, illuminance is at or below the lux
-        threshold (unknown/unavailable counts as dark), the optional enable
-        helper is ON (if configured), and any extra conditions pass.
+      • Runs only if the light is OFF, supports colour temperature with the
+        target Kelvin within its supported min/max range (otherwise the
+        automation does nothing), illuminance is at or below the lux threshold
+        (unknown/unavailable counts as dark), the optional enable helper is ON
+        (if configured), and any extra conditions pass.
       • Turns the light on to the configured brightness and colour temperature
         with a 1 s transition, then runs a level-based loop until motion has
         been clear ('off') for the configured on-time or the safety timeout
-        expires from switch-on:
+        (minimum 10 s effective) expires from switch-on:
           1. If the light is OFF, stops the run immediately.
           2. Waits until motion is OFF (or the light turns OFF), bounded by the
              remaining safety timeout. Unknown or unavailable motion is never
@@ -164,7 +166,7 @@ blueprint:
           name: Safety timeout
           description: >
             Maximum time to wait before turning the light off if the motion
-            sensor never reports clear.
+            sensor never reports clear (minimum effective timeout: 10 s).
           default:
             hours: 0
             minutes: 30
@@ -221,6 +223,21 @@ conditions:
   - condition: state
     entity_id: !input light_entity
     state: "off"
+  # Require color_temp support and in-range Kelvin; an XY-only light would fail the color_mode ownership check and stay on.
+  - condition: template
+    alias: Light supports colour temperature within range
+    value_template: >-
+      {%- set modes = state_attr(light_entity, 'supported_color_modes') -%}
+      {%- set min_k = state_attr(light_entity, 'min_color_temp_kelvin') -%}
+      {%- set max_k = state_attr(light_entity, 'max_color_temp_kelvin') -%}
+      {%- set target_k = color_temp_kelvin -%}
+      {{ modes is iterable
+         and not (modes is string)
+         and 'color_temp' in modes
+         and is_number(min_k) and not (min_k is boolean)
+         and is_number(max_k) and not (max_k is boolean)
+         and is_number(target_k) and not (target_k is boolean)
+         and (min_k | float) <= (target_k | float) <= (max_k | float) }}
   - condition: template
     alias: Dark enough (or illuminance unknown/unavailable)
     value_template: >-
@@ -275,7 +292,8 @@ actions:
   - variables:
       cycle_start: "{{ now().timestamp() }}"
       on_time_sec: "{{ durations_sec.on_time | float }}"
-      safety_timeout_sec: "{{ durations_sec.safety_timeout | float }}"
+      # Clamp >= 10 s so the safety cap always covers the 5 s startup wait before the loop.
+      safety_timeout_sec: "{{ [durations_sec.safety_timeout | float, 10] | max }}"
 
   # Some integrations write 'on' asynchronously, so the loop-top off-check must not stop a light that is still turning on.
   - wait_template: "{{ is_state(light_entity, 'on') }}"
