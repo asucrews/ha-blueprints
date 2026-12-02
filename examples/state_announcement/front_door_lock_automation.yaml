@@ -13,5 +13,6 @@
       state_b: locked
       message_b: Front door is locked and closed.
       tts_entity: tts.piper
-      media_player: media_player.example_speakers
+      media_player:
+        - media_player.example_speakers
       cache: true

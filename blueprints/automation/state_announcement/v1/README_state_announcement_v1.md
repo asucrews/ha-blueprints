@@ -13,7 +13,8 @@ Speaks a configurable TTS announcement via `tts.speak` when an entity of any dom
   - `state_changed`: a single `state` trigger on `entity` with `not_from: [unavailable, unknown]` and no `to:` filter.
 - **Conditions:**
   1. Requires `trigger`, `trigger.to_state`, and `trigger.from_state` to be defined and non-none, rejects transitions from `unavailable` or `unknown`, and rejects attribute-only changes (`trigger.from_state.state == trigger.to_state.state`).
-  2. Evaluates optional `extra_conditions` (default `[]`).
+  2. Requires `trigger.to_state.state` to equal `state_a`, or `state_b` to be non-empty and `trigger.to_state.state` to equal `state_b` (guarded when `trigger` is undefined). Transitions to other states (for example `jammed`) fail here and do not start a run.
+  3. Evaluates optional `extra_conditions` (default `[]`).
 - **Actions:**
   - Repeats the safe transition guard first (`if` missing `trigger`/`to_state`/`from_state`, prior `unavailable`/`unknown`, or `from_state.state == to_state.state` → `stop`), so manual runs (including UI "Run" with `skip_condition: true`) do nothing cleanly without errors.
   - Uses `choose` on `trigger.to_state.state`:

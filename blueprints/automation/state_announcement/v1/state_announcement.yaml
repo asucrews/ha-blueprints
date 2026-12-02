@@ -20,6 +20,11 @@ blueprint:
         (`from_state.state == to_state.state`) in both `conditions` and an
         early `stop` check in `actions`—so manual runs and attribute changes do
         nothing cleanly.
+      • Checks in a top-level condition (before `extra_conditions`) that
+        `trigger.to_state.state` equals `state_a`, or `state_b` is non-empty and
+        `trigger.to_state.state` equals `state_b`. Transitions to other states
+        (for example `jammed`) fail this condition and do not start a run or
+        update `last_triggered`.
       • Evaluates optional `extra_conditions` (for example quiet-hours or
         presence checks) before speaking.
       • Uses `choose` on `trigger.to_state.state`: speaks `message_a` when it
@@ -154,6 +159,17 @@ conditions:
          and trigger.from_state is not none
          and trigger.from_state.state not in ['unavailable', 'unknown']
          and trigger.from_state.state != trigger.to_state.state }}
+  - condition: template
+    alias: Require State A or configured State B
+    value_template: >-
+      {% set a = '' if state_a_val is none else (state_a_val | string) %}
+      {% set b = '' if state_b_val is none else (state_b_val | string) %}
+      {{ trigger is defined
+         and trigger is not none
+         and trigger.to_state is defined
+         and trigger.to_state is not none
+         and ((a | trim | length > 0 and trigger.to_state.state == a)
+              or (b | trim | length > 0 and trigger.to_state.state == b)) }}
   - condition: and
     alias: Extra conditions
     conditions: !input extra_conditions

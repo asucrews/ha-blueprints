@@ -15,8 +15,8 @@ Implementation documentation for `state_announcement.yaml` (`v1.0.0`).
 
 Speaks a text-to-speech announcement via `tts.speak` whenever a monitored entity of any domain transitions into State A or an optional State B.
 
-- **Does:** Support any entity domain (`lock`, `binary_sensor`, `sensor`, `cover`, etc.), one or two target states with separate spoken messages, single or multiple `media_player` targets, configurable TTS caching, optional `extra_conditions` (such as quiet hours), safe ignoring of manual runs and attribute-only updates, and restart-safe filtering of `unavailable`/`unknown` transitions.
-- **Does not:** Queue rapid overlapping announcements (`mode: single` drops overlapping triggers while `tts.speak` is running), announce on manual runs, speak on attribute-only updates, or fire announcements when any entity recovers from `unavailable`/`unknown`.
+- **Does:** Support any entity domain (`lock`, `binary_sensor`, `sensor`, `cover`, etc.), one or two target states with separate spoken messages, single or multiple `media_player` targets, configurable TTS caching, optional `extra_conditions` (such as quiet hours), safe ignoring of manual runs and attribute-only updates, filtering out non-target states (for example `jammed`) before a run starts, and restart-safe filtering of `unavailable`/`unknown` transitions.
+- **Does not:** Queue rapid overlapping announcements (`mode: single` drops overlapping triggers while `tts.speak` is running), announce on manual runs, start a run for states other than `state_a` or configured `state_b` (for example `jammed`), speak on attribute-only updates, or fire announcements when any entity recovers from `unavailable`/`unknown`.
 
 ## Min HA Version
 
@@ -43,7 +43,8 @@ Speaks a text-to-speech announcement via `tts.speak` whenever a monitored entity
   - `state_changed`: a single `state` trigger on `entity` with `not_from: [unavailable, unknown]` and no `to:` filter.
 - **Conditions:**
   1. `trigger is defined and trigger is not none and trigger.to_state is defined and trigger.to_state is not none and trigger.from_state is defined and trigger.from_state is not none and trigger.from_state.state not in ['unavailable', 'unknown'] and trigger.from_state.state != trigger.to_state.state`.
-  2. `extra_conditions` (evaluated as `and`).
+  2. Target-state check (guarded for undefined `trigger`): `trigger.to_state.state` equals `state_a`, or `state_b` is non-empty and `trigger.to_state.state` equals `state_b`. Transitions to other states (for example `jammed`) fail this condition and do not start a run or update `last_triggered`.
+  3. `extra_conditions` (evaluated as `and`).
 - **Actions:**
   1. Early `if` guard repeating the valid-transition check and calling `stop` if missing or invalid—so manual runs (which bypass `conditions` by default) and attribute-only updates do nothing cleanly.
   2. `choose` on `trigger.to_state.state`:
