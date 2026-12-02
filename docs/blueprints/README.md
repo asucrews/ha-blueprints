@@ -14,6 +14,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
 | `smart_night_light.yaml` | automation | `v1.0.0` | `2024.11.0` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `light_flash_alert.md` |
+| `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.1.1` | `2024.6.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -55,6 +56,10 @@ This folder contains implementation-focused documentation for the active bluepri
 8. [Light Flash Alert](./light_flash_alert.md)
    - Source: `blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml`
    - Example: `examples/light_flash_alert/entry_doors_automation.yaml`
+
+9. [Device Offline Alert](./device_offline_alert.md)
+   - Source: `blueprints/automation/device_offline_alert/v1/device_offline_alert.yaml`
+   - Examples: `examples/device_offline_alert/water_monitor_automation.yaml`, `examples/device_offline_alert/energy_monitor_automation.yaml`
 
 ## Script Blueprints
 

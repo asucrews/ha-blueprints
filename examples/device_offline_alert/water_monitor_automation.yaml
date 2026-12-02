@@ -1,0 +1,22 @@
+- id: example_water_monitor_offline_alert
+  alias: Example Water Monitor Offline Alert
+  description: >
+    Example offline alert using state_is_not to notify when a device status
+    sensor is not 'connected' for 10 minutes and clear on recovery.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/device_offline_alert.yaml
+    input:
+      monitored_entity: sensor.example_water_monitor_status
+      offline_rule: state_is_not
+      online_state: connected
+      offline_duration:
+        hours: 0
+        minutes: 10
+        seconds: 0
+      notify_action: notify.mobile_app_example_phone
+      notification_title: Water monitor offline
+      notification_message: >-
+        Water monitor has not been connected for {{ minutes }}+ minutes
+        (status: {{ state }}, entity: {{ entity_id }}).
+      notification_tag: example-water-monitor-offline

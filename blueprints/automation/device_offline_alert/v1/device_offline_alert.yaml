@@ -1,0 +1,250 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.10.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/device_offline_alert/v1/device_offline_alert.yaml
+  name: Device Offline Alert (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_device_offline_alert.md for full version history.
+
+    Notifies when a monitored entity stays offline for a configured continuous
+    duration, clears the notification when it comes back online, and handles
+    Home Assistant restarts and automation reloads where `for:` timers are lost.
+
+    HOW IT WORKS
+      • Offline rule: either 'no_valid_value' (entity is 'unavailable' or
+        'unknown', checked via has_value()) or 'state_is_not' (entity state is
+        not the configured online state value, checked via is_state()).
+      • Triggers:
+          - 'offline': template becomes true for the configured offline_duration.
+          - 'online': complementary online template becomes true.
+          - 'init': fires on Home Assistant start and automation_reloaded events.
+      • Restart / reload recovery ('init'): Home Assistant `for:` timers do not
+        survive restarts or automation reloads. When 'init' fires while the
+        entity is already offline, the automation waits up to offline_duration
+        for recovery; if it recovers in time it clears the notification, and if
+        the wait times out it sends the offline notification.
+      • Runs in `mode: restart` so a newer online, offline, or init event
+        cleanly supersedes an active init wait.
+      • Message templating: `notification_message` (and `notification_title`)
+        can reference `entity_id`, `state`, and `minutes` in Jinja templates.
+  input:
+    monitored:
+      name: Monitored Entity & Offline Rule
+      icon: mdi:lan-disconnect
+      description: Entity to watch, how offline is detected, and how long it must persist.
+      collapsed: false
+      input:
+        monitored_entity:
+          name: Monitored entity
+          description: Entity whose state indicates whether the device is online or offline.
+          selector:
+            entity:
+              multiple: false
+
+        offline_rule:
+          name: Offline rule
+          description: >
+            'no_valid_value' treats unavailable or unknown as offline;
+            'state_is_not' treats any state other than the expected online state
+            as offline.
+          default: no_valid_value
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: No valid value (unavailable or unknown)
+                  value: no_valid_value
+                - label: State is not expected value
+                  value: state_is_not
+
+        online_state:
+          name: Expected online state
+          description: >
+            Online state value when "Offline rule" is "State is not expected
+            value" (for example: connected, on, online). Ignored for "No valid
+            value".
+          default: connected
+          selector:
+            text: {}
+
+        offline_duration:
+          name: Offline duration
+          description: >
+            Continuous time the entity must remain offline before notifying
+            (also used as the startup/reload wait timeout).
+          default:
+            hours: 0
+            minutes: 10
+            seconds: 0
+          selector:
+            duration: {}
+
+    notification:
+      name: Notification
+      icon: mdi:bell-alert-outline
+      description: Notify action, title, message template, and tag used to clear on recovery.
+      collapsed: false
+      input:
+        notify_action:
+          name: Notify action
+          description: >
+            Full notification action name (for example:
+            notify.mobile_app_example_phone).
+          selector:
+            text: {}
+
+        notification_title:
+          name: Notification title
+          description: Title shown on the offline notification.
+          default: Device offline
+          selector:
+            text: {}
+
+        notification_message:
+          name: Notification message
+          description: >
+            Message body for the offline notification. Supports Jinja templates
+            with variables `entity_id`, `state`, and `minutes`.
+          default: >-
+            {{ entity_id }} has been offline for {{ minutes }}+ minutes
+            (status: {{ state }}).
+          selector:
+            text:
+              multiline: true
+
+        notification_tag:
+          name: Notification tag
+          description: >
+            Tag attached to the offline notification so it can be replaced on
+            updates and cleared automatically when the device comes back online.
+          default: device-offline
+          selector:
+            text: {}
+
+# restart ensures a newer online/offline/init event supersedes an active init wait.
+mode: restart
+
+trigger_variables:
+  monitored_entity: !input monitored_entity
+  offline_rule: !input offline_rule
+  online_state: !input online_state
+
+variables:
+  monitored_entity: !input monitored_entity
+  offline_rule: !input offline_rule
+  online_state: !input online_state
+  offline_duration_input: !input offline_duration
+  notify_action_input: !input notify_action
+  entity_id: "{{ monitored_entity }}"
+  notify_service: "{{ notify_action_input | default('', true) | trim }}"
+  minutes: >-
+    {%- set d = offline_duration_input -%}
+    {%- if d is mapping -%}
+      {%- set sec = [(d.get('days', 0) | float(0)) * 86400
+          + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60
+          + (d.get('seconds', 0) | float(0))
+          + (d.get('milliseconds', 0) | float(0)) / 1000, 0] | max -%}
+    {%- elif d is number and not (d is boolean) -%}
+      {%- set sec = [d | float(0), 0] | max -%}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {%- set sec = [as_timedelta(d).total_seconds(), 0] | max -%}
+    {%- else -%}
+      {%- set sec = 600 -%}
+    {%- endif -%}
+    {%- set mins = sec / 60 -%}
+    {{ mins | int if (sec % 60) == 0 else (mins | round(1)) }}
+  state: "{{ states(entity_id) }}"
+
+triggers:
+  - trigger: template
+    id: offline
+    value_template: >-
+      {% if offline_rule == 'state_is_not' %}
+        {{ not is_state(monitored_entity, online_state | string) }}
+      {% else %}
+        {{ not has_value(monitored_entity) }}
+      {% endif %}
+    for: !input offline_duration
+
+  - trigger: template
+    id: online
+    value_template: >-
+      {% if offline_rule == 'state_is_not' %}
+        {{ is_state(monitored_entity, online_state | string) }}
+      {% else %}
+        {{ has_value(monitored_entity) }}
+      {% endif %}
+
+  # for: timers do not survive restarts or automation reloads, so check at init.
+  - trigger: homeassistant
+    id: init
+    event: start
+
+  - trigger: event
+    id: init
+    event_type: automation_reloaded
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: offline
+        sequence:
+          - variables:
+              state: "{{ states(entity_id) }}"
+          - action: "{{ notify_service }}"
+            data:
+              title: !input notification_title
+              message: !input notification_message
+              data:
+                tag: !input notification_tag
+
+      - conditions:
+          - condition: trigger
+            id: online
+        sequence:
+          - action: "{{ notify_service }}"
+            data:
+              message: clear_notification
+              data:
+                tag: !input notification_tag
+
+      - conditions:
+          - condition: trigger
+            id: init
+          - condition: template
+            value_template: >-
+              {% if offline_rule == 'state_is_not' %}
+                {{ not is_state(monitored_entity, online_state | string) }}
+              {% else %}
+                {{ not has_value(monitored_entity) }}
+              {% endif %}
+        sequence:
+          - wait_template: >-
+              {% if offline_rule == 'state_is_not' %}
+                {{ is_state(monitored_entity, online_state | string) }}
+              {% else %}
+                {{ has_value(monitored_entity) }}
+              {% endif %}
+            timeout: !input offline_duration
+            continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: "{{ not wait.completed }}"
+            then:
+              - variables:
+                  state: "{{ states(entity_id) }}"
+              - action: "{{ notify_service }}"
+                data:
+                  title: !input notification_title
+                  message: !input notification_message
+                  data:
+                    tag: !input notification_tag
+            else:
+              - action: "{{ notify_service }}"
+                data:
+                  message: clear_notification
+                  data:
+                    tag: !input notification_tag

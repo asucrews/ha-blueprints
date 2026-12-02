@@ -1,0 +1,21 @@
+- id: example_energy_monitor_offline_alert
+  alias: Example Energy Monitor Offline Alert
+  description: >
+    Example offline alert using no_valid_value to notify when a power sensor
+    is unavailable or unknown for 10 minutes and clear on recovery.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/device_offline_alert.yaml
+    input:
+      monitored_entity: sensor.example_energy_monitor_power
+      offline_rule: no_valid_value
+      offline_duration:
+        hours: 0
+        minutes: 10
+        seconds: 0
+      notify_action: notify.mobile_app_example_phone
+      notification_title: Energy monitor offline
+      notification_message: >-
+        Energy monitor has been unavailable for {{ minutes }}+ minutes (check
+        its Wi-Fi). Entity: {{ entity_id }}
+      notification_tag: example-energy-monitor-offline
