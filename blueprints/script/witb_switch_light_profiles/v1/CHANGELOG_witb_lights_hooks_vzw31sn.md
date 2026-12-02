@@ -13,9 +13,37 @@ Covers both hook scripts:
   filter to the `witb_switch_light_profile_sbm_reset` event trigger so one room's SBM reset does not update other rooms'
   cooldown/last-reset sensors on the shared Home Assistant event bus.
 
-## v2.3.0 — 2026-12-01 — ON hook: occupancy recheck before delayed light commands
+## v2.3.0 (OFF hook) — 2026-12-01 — OFF hook: vacancy OFF yields to re-entry (`occupancy_entity`)
 
-*(OFF hook remains at `v2.2.0`; no changes to `witb_lights_off_hook_vzw31sn.yaml`.)*
+### Added
+
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
+  - New optional `occupancy_entity` field (`entity` selector for `binary_sensor` or `input_boolean`).
+  - Occupancy recheck guard before delayed or retried light commands (after a Z-Wave ping wait,
+    verify retry, Smart Bulb Mode toggle/availability/settle waits, or recheck interval delay):
+    when `occupancy_entity` is set and its state is `'on'`, skips the light command and stops
+    the script.
+  - The immediate first `light.turn_off` on the normal reachable path is unguarded, and an
+    in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes its parameter writes so
+    the switch is left with Smart Bulb Mode enabled before guarding any subsequent light command.
+  - When `occupancy_entity` is omitted or empty, behavior is unchanged from `v2.2.0`.
+- Updated `README_witb_lights_hooks_vzw31sn_v1.md` and the docs pages (`witb_lights_off_hook_vzw31_sn.md`,
+  `witb_lights_hooks.md`, `docs/blueprints/README.md`).
+
+### Changed
+
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`)**:
+  - Raised `homeassistant.min_version` to `2025.4.0`: `_had_wait` relies on HA 2025.4+ variable scoping,
+    where a `variables:` action inside a nested block updates the outer variable. Users on older Home
+    Assistant versions should stay on `v2.2.0`.
+  - Moved SBM reset bookkeeping (`sbm_last_reset_helper` timestamp update and `sbm_reset_event_type`
+    event) to run immediately after the SBM-on `set_config_parameter` call and `_had_wait` update,
+    before the occupancy guard and forced switch `turn_on`, so a run stopped by the occupancy guard
+    still records the reset for cooldown tracking.
+
+## v2.3.0 (ON hook) — 2026-12-01 — ON hook: occupancy recheck before delayed light commands
+
+*(OFF hook updated to `v2.3.0` separately above.)*
 
 ### Added
 

@@ -9,6 +9,20 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## [3.3.0] — 2026-12-01 — Pass occupancy_entity to the OFF hook
+
+### Added
+
+- All four `script.turn_on` calls for `lights_off_script` (`vacancy_off`,
+  `soft_off`, `verify_retry`, `startup_cleanup`) now also pass
+  `occupancy_entity` set to `!input occupied_effective`, allowing OFF hooks
+  (such as `witb_lights_off_hook_vzw31sn` v2.3.0+) to yield delayed/retried
+  OFF commands if the room becomes occupied again.
+- Updated `lights_off_script` input description, v3 README, docs page, and
+  compatibility matrix with the updated OFF hook payload contract.
+- No other logic changes; backward compatible with scripts that ignore the new
+  variable.
+
 ## [3.2.0] — 2026-12-01 — Pass occupancy_entity to the ON hook
 
 ### Added

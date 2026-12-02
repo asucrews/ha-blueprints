@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.2.0)
+  name: V3 WITB+ Actions - Lights + Fan (3.3.0)
   description: |
-    Version: 3.2.0 — see CHANGELOG.md for full version history.
+    Version: 3.3.0 — see CHANGELOG.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -184,7 +184,7 @@ blueprint:
           description: >
             Optional script called instead of light.turn_off on vacancy, soft-off,
             verify retry, and startup cleanup. Receives variables: lights,
-            transition, reason.
+            transition, reason, occupancy_entity.
           default: ''
           selector:
             entity:
@@ -1379,6 +1379,7 @@ actions:
                                         lights: !input lights
                                         transition: !input transition_off
                                         reason: vacancy_off
+                                        occupancy_entity: !input occupied_effective
                               - conditions:
                                   - condition: template
                                     value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1502,6 +1503,7 @@ actions:
                         lights: !input lights
                         transition: !input transition_off
                         reason: soft_off
+                        occupancy_entity: !input occupied_effective
               - conditions:
                   - condition: template
                     value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1644,6 +1646,7 @@ actions:
                                 lights: !input lights
                                 transition: !input transition_off
                                 reason: verify_retry
+                                occupancy_entity: !input occupied_effective
                       - conditions:
                           - condition: template
                             value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"
@@ -1856,6 +1859,7 @@ actions:
                                 lights: !input lights
                                 transition: !input transition_off
                                 reason: startup_cleanup
+                                occupancy_entity: !input occupied_effective
                       - conditions:
                           - condition: template
                             value_template: "{{ (lights_off_script == '') and (lights | length > 0) }}"

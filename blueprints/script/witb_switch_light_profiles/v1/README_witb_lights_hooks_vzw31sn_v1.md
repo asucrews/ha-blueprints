@@ -23,7 +23,7 @@ Create script instances from these script blueprints (v2.2.0+), configuring the 
 device and fallback `lights` / `transition` / `brightness_*` inputs so the scripts also work
 stand-alone (for example from a wall dimmer automation).
 
-Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for `occupancy_entity`) can override those
+Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can override those
 inputs per call using the script's optional `fields:`:
 
 - **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.3.0, min HA `2025.4.0`)**:
@@ -34,10 +34,12 @@ inputs per call using the script's optional `fields:`:
   - `is_night` (optional, boolean): overrides the night time-window check (used by `day_night` mode when `brightness_pct` is omitted, and in notifications).
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`, v2.3.0+): when set, before any light command (`light.turn_on` on bulbs or forced switch `turn_on`) that runs after a wait, delay, availability wait, or recheck loop, if the entity's state is not `'on'` the light command is skipped and the script stops. The immediate first `turn_on` on the normal reachable path is never blocked, and an in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes both parameter writes before the guard can stop subsequent light commands.
-- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.2.0)**:
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.3.0, min HA `2025.4.0`)**:
+  - *Home Assistant minimum*: `v2.3.0` requires Home Assistant `2025.4.0+` because `_had_wait` relies on 2025.4 variable scoping (where a `variables:` step inside a nested block updates the outer variable). Users on older Home Assistant versions should stay on `v2.2.0`.
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (optional, number seconds): replaces configured `transition` input.
   - `reason` (optional, text): caller branch label included in power-event notifications.
+  - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`, v2.3.0+): when set, before any light command (`light.turn_off` on bulbs or forced switch `turn_on`) that runs after a wait, delay, availability wait, verify retry, or recheck loop, if the entity's state is `'on'` the light command is skipped and the script stops. The immediate first `light.turn_off` on the normal reachable path is never blocked, and an in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) always finishes both parameter writes and records its reset bookkeeping before the guard can stop subsequent light commands.
 
 When any field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs unchanged.
 

@@ -7,7 +7,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | Blueprint | Type | Version | Min HA | Docs |
 | --- | --- | --- | --- | --- |
 | `witb_plus.yaml` | automation | `v4.4.1` | `2026.3.0` | `witb_plus.md` |
-| `witb_plus_actions_lights_fan.yaml` | automation | `v3.2.0` | `2026.3.0` | `witb_plus_actions_lights_fan.md` |
+| `witb_plus_actions_lights_fan.yaml` | automation | `v3.3.0` | `2026.3.0` | `witb_plus_actions_lights_fan.md` |
 | `humidity_controled_fan.yaml` | automation | `v1.1.0` | `2023.4.0` | `bathroom_fan_from_humidity_delta.md` |
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.0` | `2026.3.0` | `witb_transit_room.md` |
@@ -17,7 +17,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
 | `state_announcement.yaml` | automation | `v1.0.0` | `2024.10.0` | `state_announcement.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
-| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.2.0` | `2024.8.0` | `witb_lights_off_hook_vzw31_sn.md` |
+| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
 ## Automation Blueprints
 

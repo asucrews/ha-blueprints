@@ -112,7 +112,7 @@ python blueprints/automation/witb_plus_actions_lights_fan/v2/generate_witb_plus_
 - `cooldown_timer` (default: empty): optional ON action cooldown timer.
 - `cooldown_duration` (default: `00:00:30`): cooldown duration.
 
-## Hook Payload Contract (v3.1.0+, updated v3.2.0)
+## Hook Payload Contract (v3.1.0+, updated v3.3.0)
 
 When `lights_on_script` or `lights_off_script` is configured, `witb_plus_actions_lights_fan.yaml`
 invokes `script.turn_on` with `data.variables`:
@@ -139,6 +139,7 @@ Sent on all four light-OFF paths (soft-off's initial 10% dim warning continues t
 | `lights` | `list[string]` | Configured `lights` input list (`[]`, `none`, or `''` counts as not supplied so the hook uses its configured `lights`; a non-empty list wins) |
 | `transition` | `number` (seconds) | Configured `transition_off` input |
 | `reason` | `string` | `'vacancy_off'`, `'soft_off'`, `'verify_retry'`, or `'startup_cleanup'` |
+| `occupancy_entity` | `string` | Configured `occupied_effective` entity ID (v3.3.0+; allows OFF hooks to yield delayed/retried OFF commands if the room becomes occupied again) |
 
 Notes:
 

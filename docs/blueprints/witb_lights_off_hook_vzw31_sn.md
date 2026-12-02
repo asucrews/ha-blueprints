@@ -4,28 +4,30 @@
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
 - Previous filename: `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_off_vzw31sn_no_value_source_cleaned_final.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.2.0`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0`
 - Domain: `script`
-- Home Assistant minimum: `2024.8.0`
+- Home Assistant minimum: `2025.4.0` (v2.3.0+ relies on 2025.4 variable scoping for `_had_wait`, where a `variables:` action inside a nested block updates the outer variable; users on older Home Assistant versions should stay on `v2.2.0`)
 
 This script blueprint is an OFF hook profile for WITB actions in setups where smart bulbs are behind an Inovelli VZW31-SN dimmer.
 
 ## Primary Behavior
 
-- Accepts optional call `fields:` (`lights`, `transition`, `reason`); each passed field overrides the corresponding blueprint input, and omitted fields use the configured inputs unchanged.
+- Accepts optional call `fields:` (`lights`, `transition`, `reason`, `occupancy_entity`); each passed field overrides the corresponding blueprint input, and omitted fields use the configured inputs unchanged.
 - Turns off currently available bulbs immediately.
 - If bulbs are unavailable/unknown, can recover by toggling Smart Bulb Mode (`0 -> 1`) and retrying.
 - Can run Z-Wave ping attempts before config writes.
 - Uses recheck loop to enforce OFF as bulbs reconnect.
+- When `occupancy_entity` is passed, checks that its state is not `'on'` before any light command that runs after a wait, delay, availability wait, verify retry, or recheck loop (while letting any in-progress Smart Bulb Mode parameter writes finish and recording reset bookkeeping first so Smart Bulb Mode stays enabled), skipping the command and stopping the script if the room became occupied again.
 - Can emit persistent and/or notify-service diagnostics.
 
-## Script Fields (v2.2.0+)
+## Script Fields (v2.2.0+, `occupancy_entity` in v2.3.0+)
 
 All fields are optional (`required: false`). Passed values override the configured blueprint inputs; omitted fields leave configured input behavior unchanged:
 
 - `lights` (`entity` selector, domain `light`, `multiple: true`): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
 - `transition` (`number`, seconds): replaces the configured `transition` input (including `0`).
 - `reason` (`text`): caller context string included in unavailable-bulb power notifications.
+- `occupancy_entity` (`entity` selector, domains `binary_sensor` and `input_boolean`, v2.3.0+): when set, any delayed or retried light command (`light.turn_off` on bulbs or forced switch `turn_on`) after a wait, delay, availability wait, verify retry, or recheck loop is skipped and the script stops if this entity's state is `'on'`. The immediate first `light.turn_off` on the normal reachable path is unguarded, and an in-progress SBM parameter toggle (`0 -> 1`) finishes its parameter writes and reset bookkeeping before guarding subsequent light commands.
 
 ## Inputs
 
@@ -61,4 +63,4 @@ All fields are optional (`required: false`). Passed values override the configur
 
 1. Create a script instance from this blueprint for each room profile.
 2. Set room-specific VZW31 entity, recovery settings, and fallback `lights` / `transition` inputs (so the script also works stand-alone).
-3. Call the script from your action hook with optional override fields (`lights`, `transition`, `reason`), or with no fields to use the configured inputs.
+3. Call the script from your action hook with optional override fields (`lights`, `transition`, `reason`, `occupancy_entity`), or with no fields to use the configured inputs.
