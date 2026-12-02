@@ -9,19 +9,24 @@ Speaks a configurable TTS announcement via `tts.speak` when an entity of any dom
 
 ## What the Blueprint Does
 
-- **Triggers:**
-  - `a`: `entity` enters `state_a` (`to:` only, `not_from: [unavailable, unknown]`).
-  - `b`: `entity` enters `state_b` (`to:` only, `not_from: [unavailable, unknown]`), attached only when `state_b` is non-empty.
+- **Trigger:**
+  - `state_changed`: a single `state` trigger on `entity` with `not_from: [unavailable, unknown]` and no `to:` filter.
 - **Conditions:**
-  1. Ignores initial state registration (`trigger.from_state is none`) and any transition from `unavailable` or `unknown`.
+  1. Requires `trigger`, `trigger.to_state`, and `trigger.from_state` to be defined and non-none, rejects transitions from `unavailable` or `unknown`, and rejects attribute-only changes (`trigger.from_state.state == trigger.to_state.state`).
   2. Evaluates optional `extra_conditions` (default `[]`).
 - **Actions:**
-  - Selects the matching trigger (`a` or `b`), verifies the corresponding message (`message_a` or `message_b`) is non-empty, and calls `tts.speak` targeting `tts_entity` with `media_player_entity_id`, `message`, and `cache`.
+  - Repeats the safe transition guard first (`if` missing `trigger`/`to_state`/`from_state`, prior `unavailable`/`unknown`, or `from_state.state == to_state.state` → `stop`), so manual runs (including UI "Run" with `skip_condition: true`) do nothing cleanly without errors.
+  - Uses `choose` on `trigger.to_state.state`:
+    - When `trigger.to_state.state == state_a` and `message_a` is non-empty → calls `tts.speak` with `message_a`.
+    - When `state_b` is non-empty, `trigger.to_state.state == state_b`, and `message_b` is non-empty → calls `tts.speak` with `message_b`.
+    - Otherwise does nothing.
 - **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a `tts.speak` service call is actively executing is dropped rather than queued.
 
-## Deliberate Difference from Unconverted Automations
+## Deliberate Differences from Unconverted Automations
 
-The original lock automations specified `from: null` (any prior state), which could speak when a lock recovered from `unavailable` or `unknown` after a Home Assistant restart or integration reload. This blueprint intentionally uses `to:` without `from:` and ignores transitions from `unavailable`, `unknown`, or an empty `from_state` so restarts stay silent while still catching all real state transitions (for example `unlocked` → `locked`, `jammed` → `locked`, or `off` → `on`).
+- **No announcements on recovery from `unavailable`/`unknown` (any entity):** Any entity using this blueprint (including binary-sensor entities such as the garage door example, not only locks) no longer announces when recovering from `unavailable` or `unknown` or on initial state creation after a Home Assistant restart or integration reload.
+- **Different trace trigger IDs:** Automation traces show the single `state_changed` trigger ID with `choose` branch evaluation rather than the separate per-state trigger IDs of the old hand-written automations.
+- **Manual runs do nothing:** Triggering the automation manually (via the UI "Run" button or `automation.trigger`) stops cleanly with no spoken announcement and no undefined-`trigger` error.
 
 ## Key Inputs
 

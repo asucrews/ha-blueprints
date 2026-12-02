@@ -11,25 +11,33 @@ blueprint:
     (any domain) enters State A or an optional State B.
 
     HOW IT WORKS
-      • Triggers when `entity` transitions `to:` `state_a` (trigger id `a`) or
-        optional `state_b` (trigger id `b`), ignoring transitions from
-        `unavailable` or `unknown` (and initial state creation where
-        `from_state` is empty) so Home Assistant restarts or device reloads do
-        not trigger false spoken announcements.
+      • Uses a single `state` trigger (`id: state_changed`) on `entity` with
+        `not_from: [unavailable, unknown]` and no `to:`, so any real state
+        transition is evaluated in one place without templated trigger gating.
+      • Guards against manual runs (undefined `trigger`, `to_state`, or
+        `from_state`), initial state creation (`from_state` is none),
+        transitions from `unavailable`/`unknown`, and attribute-only updates
+        (`from_state.state == to_state.state`) in both `conditions` and an
+        early `stop` check in `actions`—so manual runs and attribute changes do
+        nothing cleanly.
       • Evaluates optional `extra_conditions` (for example quiet-hours or
         presence checks) before speaking.
-      • Calls `tts.speak` targeting `tts_entity` with `media_player_entity_id`,
-        `cache`, and the matching message (`message_a` or `message_b`) when
-        non-empty.
+      • Uses `choose` on `trigger.to_state.state`: speaks `message_a` when it
+        equals `state_a`, speaks `message_b` when `state_b` is non-empty and it
+        equals `state_b`, or does nothing otherwise.
       • Runs in `mode: single` to match the single-run behavior of the original
         door/lock announcement automations; overlapping transitions while a
         `tts.speak` call is actively running are dropped rather than queued.
 
     DELIBERATE DIFFERENCE FROM LEGACY LOCK/DOOR AUTOMATIONS
-      • Original lock automations used `from: null` (any prior state), which
-        could speak when an entity recovered from `unavailable` or `unknown`
-        after a restart. This blueprint uses `to:` without `from:` and explicitly
-        ignores transitions from `unavailable`, `unknown`, or empty `from_state`.
+      • Any monitored entity (including binary sensors like the garage door, not
+        only locks) no longer announces when coming back from `unavailable` or
+        `unknown` (or on initial state creation).
+      • Trigger IDs in automation traces differ from the old hand-written
+        automations (`state_changed` single trigger with `choose` branching
+        instead of separate per-state triggers).
+      • Manual runs (UI "Run" or `automation.trigger`) do nothing and stop
+        cleanly without speaking or raising template errors.
   input:
     target_entity:
       name: Monitored Entity & States
@@ -120,49 +128,64 @@ blueprint:
 
 mode: single
 
-trigger_variables:
-  state_b: !input state_b
-
 variables:
+  state_a_val: !input state_a
+  state_b_val: !input state_b
   message_a_val: !input message_a
   message_b_val: !input message_b
 
 triggers:
   - trigger: state
-    id: a
+    id: state_changed
     entity_id: !input entity
-    to: !input state_a
     not_from:
       - unavailable
       - unknown
-
-  - trigger: state
-    id: b
-    entity_id: !input entity
-    to: !input state_b
-    not_from:
-      - unavailable
-      - unknown
-    enabled: "{{ state_b | default('', true) | string | trim | length > 0 }}"
 
 conditions:
   - condition: template
-    alias: Ignore initial state or transitions from unavailable/unknown
+    alias: Require valid state change (not manual run, unavailable/unknown, or attribute-only)
     value_template: >-
-      {{ trigger.from_state is not none
-         and trigger.from_state.state not in ['unavailable', 'unknown'] }}
+      {{ trigger is defined
+         and trigger is not none
+         and trigger.to_state is defined
+         and trigger.to_state is not none
+         and trigger.from_state is defined
+         and trigger.from_state is not none
+         and trigger.from_state.state not in ['unavailable', 'unknown']
+         and trigger.from_state.state != trigger.to_state.state }}
   - condition: and
     alias: Extra conditions
     conditions: !input extra_conditions
 
 actions:
+  # Guard manual runs (skip_condition: true) and attribute-only updates before choose.
+  - if:
+      - condition: template
+        alias: Stop cleanly on manual run or non-state-change transition
+        value_template: >-
+          {{ trigger is not defined
+             or trigger is none
+             or trigger.to_state is not defined
+             or trigger.to_state is none
+             or trigger.from_state is not defined
+             or trigger.from_state is none
+             or trigger.from_state.state in ['unavailable', 'unknown']
+             or trigger.from_state.state == trigger.to_state.state }}
+    then:
+      - stop: No valid state transition to announce.
+
   - choose:
       - conditions:
-          - condition: trigger
-            id: a
           - condition: template
+            alias: Entered State A
             value_template: >-
-              {{ message_a_val | default('', true) | string | trim | length > 0 }}
+              {% set target = '' if state_a_val is none else (state_a_val | string) %}
+              {{ (target | trim | length > 0) and trigger.to_state.state == target }}
+          - condition: template
+            alias: Message A is non-empty
+            value_template: >-
+              {{ ('' if message_a_val is none else (message_a_val | string)) | trim | length > 0 }}
         sequence:
           - action: tts.speak
             target:
@@ -173,11 +196,15 @@ actions:
               message: !input message_a
 
       - conditions:
-          - condition: trigger
-            id: b
           - condition: template
+            alias: State B is configured and entity entered State B
             value_template: >-
-              {{ message_b_val | default('', true) | string | trim | length > 0 }}
+              {% set target = '' if state_b_val is none else (state_b_val | string) %}
+              {{ (target | trim | length > 0) and trigger.to_state.state == target }}
+          - condition: template
+            alias: Message B is non-empty
+            value_template: >-
+              {{ ('' if message_b_val is none else (message_b_val | string)) | trim | length > 0 }}
         sequence:
           - action: tts.speak
             target:

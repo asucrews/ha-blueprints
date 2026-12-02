@@ -15,8 +15,8 @@ Implementation documentation for `state_announcement.yaml` (`v1.0.0`).
 
 Speaks a text-to-speech announcement via `tts.speak` whenever a monitored entity of any domain transitions into State A or an optional State B.
 
-- **Does:** Support any entity domain (`lock`, `binary_sensor`, `sensor`, `cover`, etc.), one or two target states with separate spoken messages, single or multiple `media_player` targets, configurable TTS caching, optional `extra_conditions` (such as quiet hours), and restart-safe filtering of `unavailable`/`unknown` transitions.
-- **Does not:** Queue rapid overlapping announcements (`mode: single` drops overlapping triggers while `tts.speak` is running) or fire announcements when an entity recovers from `unavailable`/`unknown`.
+- **Does:** Support any entity domain (`lock`, `binary_sensor`, `sensor`, `cover`, etc.), one or two target states with separate spoken messages, single or multiple `media_player` targets, configurable TTS caching, optional `extra_conditions` (such as quiet hours), safe ignoring of manual runs and attribute-only updates, and restart-safe filtering of `unavailable`/`unknown` transitions.
+- **Does not:** Queue rapid overlapping announcements (`mode: single` drops overlapping triggers while `tts.speak` is running), announce on manual runs, speak on attribute-only updates, or fire announcements when any entity recovers from `unavailable`/`unknown`.
 
 ## Min HA Version
 
@@ -40,17 +40,22 @@ Speaks a text-to-speech announcement via `tts.speak` whenever a monitored entity
 
 - **Mode:** `single` — kept as `single` (rather than `queued`) to match the original lock and door announcement automations. Because `tts.speak` typically returns once playback is handed off to the media player, normal lock/unlock sequences separated by a second or more both speak; triggers arriving while the `tts.speak` service call is actively executing are dropped.
 - **Triggers:**
-  - `a`: `state` trigger on `entity` with `to: state_a` and `not_from: [unavailable, unknown]`.
-  - `b`: `state` trigger on `entity` with `to: state_b` and `not_from: [unavailable, unknown]`, enabled only when `state_b` is non-empty.
+  - `state_changed`: a single `state` trigger on `entity` with `not_from: [unavailable, unknown]` and no `to:` filter.
 - **Conditions:**
-  1. `trigger.from_state is not none and trigger.from_state.state not in ['unavailable', 'unknown']`.
+  1. `trigger is defined and trigger is not none and trigger.to_state is defined and trigger.to_state is not none and trigger.from_state is defined and trigger.from_state is not none and trigger.from_state.state not in ['unavailable', 'unknown'] and trigger.from_state.state != trigger.to_state.state`.
   2. `extra_conditions` (evaluated as `and`).
 - **Actions:**
-  - `choose` on trigger `a` (when `message_a` is non-empty) or trigger `b` (when `message_b` is non-empty), calling `tts.speak` with `target.entity_id: tts_entity` and `data: { cache, media_player_entity_id, message }`.
+  1. Early `if` guard repeating the valid-transition check and calling `stop` if missing or invalid—so manual runs (which bypass `conditions` by default) and attribute-only updates do nothing cleanly.
+  2. `choose` on `trigger.to_state.state`:
+     - Matches `state_a` (non-empty) and `message_a` is non-empty → calls `tts.speak` with `message_a`.
+     - `state_b` is non-empty, matches `state_b`, and `message_b` is non-empty → calls `tts.speak` with `message_b`.
+     - Otherwise does nothing.
 
-## Deliberate Difference from Unconverted Automations
+## Deliberate Differences from Unconverted Automations
 
-The unconverted lock automations used `from: null` (matching any previous state), which could speak when a lock initialized or recovered from `unavailable`/`unknown` after a Home Assistant restart or Z-Wave reload. This blueprint uses `to:` without `from:` and ignores transitions from `unavailable`, `unknown`, or empty `from_state`, keeping restarts quiet while still handling all valid state transitions.
+- **No entity announces on recovery from `unavailable`/`unknown`:** Any monitored entity (including the garage door `binary_sensor` example, not just locks) stays silent on initial state creation and when recovering from `unavailable` or `unknown` after a Home Assistant restart or integration reload.
+- **Trace trigger IDs differ:** Traces record the single `state_changed` trigger ID and `choose` branch evaluation rather than the separate per-state trigger IDs from the old hand-written automations.
+- **Manual runs do nothing:** Running the automation manually (via UI "Run" or `automation.trigger`) stops cleanly without speaking or failing on undefined `trigger` variables.
 
 ## Setup Order
 
