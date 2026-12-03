@@ -17,11 +17,15 @@ Format: `[version] — date — summary`, followed by itemized changes.
   default `00:00:00` = disabled = 3.3.0 behavior). Parsed to float seconds in
   `trigger_variables` (`manual_off_hold_release_s`). When `> 0`, enables a
   `manual_hold_release` state trigger on `occupied_effective` (`to: "off"`,
-  `for: !input manual_off_hold_release`) that clears `auto_tag_lights` if no
-  light in `lights` is on (`override_ok`, `auto_tag_lights` set and `'on'`,
-  `not any_light_on`), leaving lights, fan, and timers untouched. Allows
-  re-entry after a manual off to re-enable automatic lighting sooner than
-  `lights_off_delay`.
+  `for: !input manual_off_hold_release`) that clears `auto_tag_lights` if all
+  lights in `lights` are off and none are `unavailable`/`unknown`
+  (`override_ok`, `auto_tag_lights` set and `'on'`, `not any_light_on and not
+  any_light_unavailable`), then mirrors the vacancy lights-already-off cleanup
+  (cancels `soft_off_timer` and `lights_verify_timer` if configured, and starts
+  `fan_runon_timer` when `fan_runon_starts_after_lights_off` and the fan-off
+  conditions hold) so fan run-on is not skipped when `lights_off` later sees
+  `auto_tag_lights` off. Allows re-entry after a manual off to re-enable
+  automatic lighting sooner than `lights_off_delay`.
 - **`blocker_released` trigger** watching `blocking_entities` (`to: "off"`,
   gated with `enabled:` when `blocking_entities` is non-empty). Runs the
   existing `VACANT -> LIGHTS OFF` branch (`trigger.id in ['lights_off',

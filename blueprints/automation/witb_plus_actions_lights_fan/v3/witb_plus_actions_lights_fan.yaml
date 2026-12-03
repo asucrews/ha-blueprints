@@ -990,6 +990,15 @@ variables:
   any_light_on: >-
     {{ expand(lights) | selectattr('state','eq','on') | list | count > 0 }}
 
+  any_light_unavailable: >-
+    {% set _lights = [lights] if lights is string else (lights | list if lights is iterable else []) %}
+    {% if _lights | length > 0 %}
+      {{ (expand(_lights) | selectattr('state', 'in', ['unavailable', 'unknown']) | list | count > 0)
+         or (_lights | reject('has_value') | list | count > 0) }}
+    {% else %}
+      false
+    {% endif %}
+
   bed_occupied_entity: !input bed_occupied
   suppress_lights_on_when_in_bed: !input suppress_lights_on_when_in_bed
 
@@ -1387,11 +1396,44 @@ actions:
           - condition: template
             value_template: "{{ auto_tag_lights != '' and is_state(auto_tag_lights, 'on') }}"
           - condition: template
-            value_template: "{{ not any_light_on }}"
+            value_template: "{{ not any_light_on and not any_light_unavailable }}"
         sequence:
           - action: input_boolean.turn_off
             target:
               entity_id: "{{ auto_tag_lights }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ soft_off_t != '' }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ soft_off_t }}"
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ lights_verify_t != '' }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_verify_t }}"
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: >-
+                      {{ fan_turn_off_on_vacant and fan_runon_t != ''
+                         and fan_runon_after_lights
+                         and tag_fan_ok_to_off and fan_currently_on
+                         and fan_ok_to_turn_off }}
+                sequence:
+                  - action: timer.start
+                    target:
+                      entity_id: "{{ fan_runon_t }}"
+                    data:
+                      duration: "{{ fan_runon_actual_seconds }}"
+            default: []
 
       # ==========================================================================
       # VACANT -> LIGHTS OFF
