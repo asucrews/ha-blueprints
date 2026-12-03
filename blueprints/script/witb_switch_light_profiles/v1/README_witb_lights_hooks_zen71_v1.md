@@ -7,13 +7,15 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 - `witb_lights_on_hook_zen71.yaml` (`v1.0.0`, min HA `2025.4.0`)
 - `witb_lights_off_hook_zen71.yaml` (`v1.0.0`, min HA `2025.4.0`)
 - `CHANGELOG_witb_lights_hooks_zen71.md`
-- `witb_profile_package_template.yaml` (optional helper package template for per-room power-cycle cooldown/last-reset tracking)
+- `witb_profile_package_template.yaml` (optional helper package template; its IDs are VZW31-named and must be adapted by hand for ZEN71 rooms — see [Cooldown Package Pattern](#cooldown-package-pattern))
+- Note: `rooms.yaml` in this directory lists VZW31 rooms only (generator input); ZEN71 rooms are configured by hand.
 
 ## Purpose & Hardware Notes
 
 - **No raw parameter writes:** Smart Switch Mode is managed solely through the Z-Wave JS `select` entity (`select.select_option`), using option labels rather than raw Z-Wave configuration parameter numbers.
 - **Switch on/off state is never a power indicator:** On a ZEN71 with Smart Switch Mode locked, `switch.example_light_switch` reports paddle state (for example `'off'` while bulbs are powered). Health checks evaluate Z-Wave node status (`!= 'dead'`) and entity availability (`not in ['unavailable', 'unknown', '']`), and never gate on the switch's `'on'`/`'off'` state.
 - **ON hook power-cycle recovery:** When bulbs are unavailable/unknown, the ON hook can automatically power-cycle the relay (bounded by cooldown and ping recovery).
+- **Concurrency (`queued` ON vs `restart` OFF):** The ON hook uses `mode: queued` (`max: 2`, `max_exceeded: silent`) rather than `mode: restart` because a restart between unlocking Smart Switch Mode and re-locking it would abort the sequence and leave the ZEN71 unlocked (allowing a paddle press to cut power to the smart bulbs). A repeat ON call waits for the active run to finish, and a third call is dropped silently. The OFF hook has no unlock window so it keeps `mode: restart`, and its ensure-locked step also re-locks Smart Switch Mode if anything was left unlocked.
 - **OFF hook never power-cycles:** Unreachable bulbs are already dark and the relay never cuts bulb power, so the OFF hook only ensures Smart Switch Mode is locked, pings Z-Wave if needed, turns off reachable bulbs, and verifies/rechecks.
 
 ## Payload Contract (`fields:`)
@@ -96,9 +98,10 @@ When `reset_power_if_unavailable` is enabled, at least one target bulb is `unava
 
 ## Cooldown Package Pattern
 
-To enforce the 10-minute (600 s) power-cycle cooldown across runs using a template timestamp sensor, reuse [`witb_profile_package_template.yaml`](./witb_profile_package_template.yaml) for each ZEN71 room:
+To enforce the 10-minute (600 s) power-cycle cooldown across runs using a template timestamp sensor, configure each ZEN71 room by hand using [`witb_profile_package_template.yaml`](./witb_profile_package_template.yaml) as a starting point (`rooms.yaml` lists VZW31 rooms only as generator input, so it is not used for ZEN71 rooms):
 
-- Set the `witb_switch_light_profile_sbm_reset` event trigger's `event_data.switch_entity` filter to the room's ZEN71 `switch` entity (for example `switch.example_light_switch`) so resets in one room do not update other rooms' cooldown sensors on the shared Home Assistant event bus:
+- The template's IDs and sensor names are VZW31-named. For ZEN71 rooms, rename `vzw31` to `zen71` in the template sensor `unique_id`s (`<room>_zen71_last_sbm_reset`, `<room>_zen71_sbm_cooldown_active`, `<room>_zen71_sbm_cooldown_remaining`) and in the `sensor.<room>_zen71_last_sbm_reset` entity references inside the cooldown triggers and templates (and update the display names from `VZW31` to `ZEN71`). `input_number.<room>_sbm_cooldown_seconds` stays as is.
+- Set the `witb_switch_light_profile_sbm_reset` event trigger's `event_data.switch_entity` filter to the room's ZEN71 `switch` entity (for example `switch.example_light_switch`, replacing the template's `light.*` placeholder) so resets in one room do not update other rooms' cooldown sensors on the shared Home Assistant event bus:
 
 ```yaml
 - trigger:

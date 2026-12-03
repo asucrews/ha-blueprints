@@ -11,6 +11,7 @@ blueprint:
     Execution order:
     - Z-Wave health check: checks node status and switch/select entity availability (never the switch's on/off state). If unreachable, pings via the Z-Wave JS Ping button before proceeding. Notifies if ping fails.
     - Power-cycle reset: if any bulb is unavailable/unknown, the node is alive, and cooldown has passed, fires the reset event (with switch_entity = the ZEN71 switch) and runs the ZEN71 power-cycle sequence: switch.turn_on (sync reported state) -> select unlocked Smart Switch Mode -> toggle delay -> switch.turn_on (relay on) -> power-on delay -> ALWAYS re-select locked Smart Switch Mode -> wait for bulbs available -> settle delay. Skips if bulbs recovered on their own (sbm_skip_if_recovered). Enforces a configurable cooldown between resets.
+    - Concurrency (mode: queued, max: 2, max_exceeded: silent): avoids interrupting an in-progress power-cycle between unlocking Smart Switch Mode and re-locking it, which would leave the ZEN71 unlocked and let a paddle press cut bulb power. A repeat ON call waits for the active run; a third is dropped silently.
     - Ensure Smart Switch Mode locked: optionally selects the locked Smart Switch Mode option when the select entity is available and not already on that option.
     - Turn on available bulbs: sends light.turn_on with resolved brightness and transition to all reachable bulbs.
     - Brightness resolution: fixed mode uses the configured brightness %; day/night mode switches between day and night brightness based on time window or the is_night variable passed by WITB. Both values can be overridden by input_number helpers at runtime.
@@ -455,7 +456,9 @@ blueprint:
           selector:
             boolean: {}
           description: Dismiss *_status persistent notification when healthy.
-mode: restart
+mode: queued
+max: 2
+max_exceeded: silent
 fields:
   lights:
     name: Lights
