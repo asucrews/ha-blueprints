@@ -1123,7 +1123,7 @@ sequence:
                   value_template: >-
                     {% set ns = namespace(needs_work=false) %}
                     {% for e in _lights_to_recover | default([]) %}
-                      {% if states(e) == 'on' %}
+                      {% if states(e) in ['unavailable','unknown',''] or states(e) == 'on' %}
                         {% set ns.needs_work = true %}
                       {% endif %}
                     {% endfor %}
@@ -1142,7 +1142,7 @@ sequence:
                     _recovered_now: >-
                       {% set ns = namespace(ok=[]) %}
                       {% for e in _lights_to_recover | default([]) %}
-                        {% if states(e) not in ['unavailable','unknown',''] and states(e) != 'on' %}
+                        {% if states(e) not in ['unavailable','unknown',''] and states(e) == 'on' %}
                           {% set ns.ok = ns.ok + [e] %}
                         {% endif %}
                       {% endfor %}
