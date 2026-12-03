@@ -1,9 +1,9 @@
 blueprint:
-  name: Camera Person Alert (1.2.0)
+  name: Camera Person Alert (1.3.0)
   homeassistant:
     min_version: 2024.10.0
   description: |
-    Version: 1.2.0
+    Version: 1.3.0
 
     Sends a Home Assistant Companion app notification with a camera snapshot
     when a Reolink person binary sensor transitions from off to on, gated by
@@ -21,14 +21,22 @@ blueprint:
           start > end).
 
     SNAPSHOT & NOTIFICATION
+      • Resolves recipients as the deduplicated union (preserving order) of
+        mobile_app devices carrying notify_label and devices in notify_device.
+        Non-mobile_app devices on notify_label are skipped. If no recipients
+        resolve, the run stops early with a reason (skipping snapshot and
+        cooldown).
       • Saves a rolling snapshot to /media/camera_alerts/<camera_object_id>.jpg
-        (requires /media in allowlist_external_dirs). Uses continue_on_error: true
-        so a snapshot failure never suppresses the text alert.
-      • Sends a high-priority Companion app notification to each configured
-        device in notify_device (with continue_on_error: true per device) with
-        a cache-busted /media/local/camera_alerts/<camera_object_id>.jpg?ts=<ts>
-        attachment, clickAction opening the live camera view, and a per-camera
-        notification tag that replaces the previous alert for that camera.
+        using snapshot_camera when set, otherwise camera (requires /media in
+        allowlist_external_dirs). Uses continue_on_error: true so a snapshot
+        failure never suppresses the text alert.
+      • Sends a high-priority Companion app notification to each recipient
+        (continue_on_error: true per device) with camera_name (or camera
+        friendly_name), a cache-busted
+        /media/local/camera_alerts/<camera_object_id>.jpg?ts=<ts> attachment,
+        Android tap/channel/priority keys (clickAction opening camera), iOS
+        live-view/tap/time-sensitive keys (url, entity_id,
+        push.interruption-level), and a per-camera notification tag.
 
     COOLDOWN
       • Runs in mode: single (max_exceeded: silent) with a trailing delay of
@@ -37,6 +45,7 @@ blueprint:
 
     1.1.0: person sensor picker limited to Reolink; Notify Devices accepts multiple phones
     1.2.0: add alert_always and daily alert_time_start/alert_time_end gating options
+    1.3.0: add notify_label, camera_name, snapshot_camera, iOS live-view/time-sensitive keys, and early stop when no recipients resolve
 
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
@@ -44,7 +53,7 @@ blueprint:
     required_entities:
       name: Required Entities
       icon: mdi:cctv
-      description: Camera, person detection sensor, and recipient mobile app devices.
+      description: Camera, person detection sensor, optional snapshot/naming overrides, and recipient mobile app devices.
       collapsed: false
       input:
         person_sensor:
@@ -62,19 +71,49 @@ blueprint:
         camera:
           name: Camera
           description: >
-            The camera entity used for capturing the snapshot and opening the
-            live stream when the notification is tapped
-            (for example, camera.front_door).
+            The camera entity opened when the notification is tapped (for
+            example, camera.front_door). Also used for snapshots and naming
+            when Snapshot Camera and Camera Name are left empty.
           selector:
             entity:
               domain:
                 - camera
               multiple: false
-        notify_device:
-          name: Notify Devices
+        snapshot_camera:
+          name: Snapshot Camera (optional)
           description: >
-            One or more devices running the Home Assistant Companion app to
-            notify.
+            Optional camera entity used to capture the snapshot (for example,
+            a higher-resolution stream entity). Leave empty to capture from
+            Camera. Tapping the notification still opens Camera.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - camera
+              multiple: false
+        camera_name:
+          name: Camera Name (optional)
+          description: >
+            Optional short camera name used in the notification title and
+            message. Leave empty to use the Camera entity's friendly name.
+          default: ""
+          selector:
+            text: {}
+        notify_label:
+          name: Notify Label (optional)
+          description: >
+            Optional label whose mobile_app devices receive notifications.
+            Non-mobile_app devices with this label are skipped. Combined with
+            Notify Devices and deduplicated.
+          default: ""
+          selector:
+            label: {}
+        notify_device:
+          name: Notify Devices (optional)
+          description: >
+            Optional devices running the Home Assistant Companion app to
+            notify. Combined with Notify Label and deduplicated.
+          default: []
           selector:
             device:
               integration: mobile_app
@@ -181,10 +220,31 @@ blueprint:
 
 variables:
   camera_entity: !input camera
+  snapshot_camera_raw: !input snapshot_camera
+  camera_name_raw: !input camera_name
+  notify_label_raw: !input notify_label
   notify_device_raw: !input notify_device
   notify_devices: >-
-    {{ ([notify_device_raw] if notify_device_raw is string else ((notify_device_raw or []) | list))
-       | select('string') | map('trim') | reject('eq', '') | list }}
+    {%- set ns = namespace(devices=[]) -%}
+    {%- set label_id = (notify_label_raw | trim) if notify_label_raw is string else '' -%}
+    {%- if label_id | length > 0 -%}
+      {%- for d in (label_devices(label_id) or []) -%}
+        {%- if d is string
+              and ((device_attr(d, 'identifiers') or []) | selectattr(0, 'eq', 'mobile_app') | list | length > 0)
+              and (device_attr(d, 'name') is string and (device_attr(d, 'name') | trim | length > 0))
+              and d not in ns.devices -%}
+          {%- set ns.devices = ns.devices + [d] -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {%- set manual_devices = ([notify_device_raw] if notify_device_raw is string else ((notify_device_raw or []) | list))
+          | select('string') | map('trim') | reject('eq', '') | list -%}
+    {%- for d in manual_devices -%}
+      {%- if d not in ns.devices -%}
+        {%- set ns.devices = ns.devices + [d] -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.devices }}
   alert_always: !input alert_always
   alarm_panel: !input alarm_panel
   armed_states: !input armed_states
@@ -226,8 +286,15 @@ conditions:
 
 actions:
   - variables:
+      snapshot_entity: >-
+        {{ snapshot_camera_raw | trim
+           if snapshot_camera_raw is string and (snapshot_camera_raw | trim | length > 0)
+           else camera_entity }}
       camera_object_id: "{{ camera_entity.split('.', 1)[-1] }}"
-      camera_name: "{{ state_attr(camera_entity, 'friendly_name') or camera_entity }}"
+      camera_name: >-
+        {{ camera_name_raw | trim
+           if camera_name_raw is string and (camera_name_raw | trim | length > 0)
+           else (state_attr(camera_entity, 'friendly_name') or camera_entity) }}
       alarm_state: >-
         {%- if alarm_panel is string and (alarm_panel | trim | length > 0) -%}
           {{ states(alarm_panel) }}
@@ -236,10 +303,16 @@ actions:
       snapshot_file: "/media/camera_alerts/{{ camera_object_id }}.jpg"
       snapshot_url: "/media/local/camera_alerts/{{ camera_object_id }}.jpg?ts={{ snapshot_ts }}"
 
+  - if:
+      - condition: template
+        value_template: "{{ notify_devices | length == 0 }}"
+    then:
+      - stop: "No notification recipients found from notify_label or notify_device"
+
   - action: camera.snapshot
     continue_on_error: true
     target:
-      entity_id: !input camera
+      entity_id: "{{ snapshot_entity }}"
     data:
       filename: "{{ snapshot_file }}"
 
@@ -259,12 +332,16 @@ actions:
             data:
               image: "{{ snapshot_url }}"
               clickAction: "entityId:{{ camera_entity }}"
+              url: "entityId:{{ camera_entity }}"
+              entity_id: "{{ camera_entity }}"
               tag: "person-{{ camera_object_id }}"
               group: camera-person-alerts
               channel: Camera person alerts
               importance: high
               ttl: 0
               priority: high
+              push:
+                interruption-level: time-sensitive
 
   - delay:
       minutes: !input cooldown_minutes
