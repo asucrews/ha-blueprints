@@ -1,0 +1,232 @@
+blueprint:
+  name: LUX Sensor Stable (1.1.0)
+  homeassistant:
+    min_version: 2026.1.0
+  description: |
+    Version: 1.1.0 — see CHANGELOG_lux_sensor.md for full version history.
+
+    Updates an input_number helper (0 or 100) from a lux sensor using
+    configurable day/night thresholds and optional blind or curtain cover
+    states.
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/lux_sensor/v1/lux_sensor.yaml
+  author: asucrews
+  input:
+    lux_sensor:
+      name: LUX Sensor
+      description: The required entities for this automation
+      collapsed: false
+      input:
+        lux_sensor:
+          name: LUX Sensor
+          description: <br/>
+          selector:
+            entity:
+              domain:
+              - sensor
+              multiple: false
+              reorder: false
+        lux_sensor_delay:
+          name: Above LUX level for day time
+          description: <br/>
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 10.0
+              step: 1.0
+              unit_of_measurement: s
+              mode: slider
+        light_input_number:
+          name: Input Number for Light
+          description: <br/>
+          selector:
+            entity:
+              domain:
+              - input_number
+              multiple: false
+              reorder: false
+        night_entity:
+          name: Night Entity
+          description: Entity whose "on" state selects the night lux thresholds.
+          default: binary_sensor.night
+          selector:
+            entity:
+              multiple: false
+    light_levels:
+      name: Light Levels
+      description: The LUX levels to trigger on.
+      collapsed: false
+      input:
+        day_above_lux_level:
+          name: Above LUX level for day time
+          description: <br/>
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 250.0
+              step: 10.0
+              unit_of_measurement: lx
+              mode: slider
+        day_below_lux_level:
+          name: Below LUX level for day time
+          description: <br/>
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 250.0
+              step: 10.0
+              unit_of_measurement: lx
+              mode: slider
+        night_above_lux_level:
+          name: Above LUX level for night time
+          description: <br/>
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 250.0
+              step: 10.0
+              unit_of_measurement: lx
+              mode: slider
+        night_below_lux_level:
+          name: Below LUX level for night time
+          description: <br/>
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 250.0
+              step: 10.0
+              unit_of_measurement: lx
+              mode: slider
+    window_blinds_or_curtians:
+      name: Window(s) Blind(s) or Curtian(s)
+      description: Optional if you have blinds or curtians
+      collapsed: true
+      input:
+        cover_blind:
+          name: Blind or Blind Group
+          description: <br/>
+          default: ''
+          selector:
+            entity:
+              domain:
+              - cover
+              multiple: false
+              reorder: false
+        cover_curtain:
+          name: Curtain or Curtain group
+          description: <br/>
+          default: ''
+          selector:
+            entity:
+              domain:
+              - cover
+              multiple: false
+              reorder: false
+variables:
+  lux_sensor: !input lux_sensor
+  lux_sensor_delay: !input lux_sensor_delay
+  light_input_number: !input light_input_number
+  day_above_lux_level: !input day_above_lux_level
+  day_below_lux_level: !input day_below_lux_level
+  night_above_lux_level: !input night_above_lux_level
+  night_below_lux_level: !input night_below_lux_level
+  cover_blind: !input cover_blind
+  cover_curtain: !input cover_curtain
+trigger:
+- platform: event
+  event_type: state_changed
+  event_data:
+    entity_id: !input lux_sensor
+action:
+- variables:
+    new_state: '{{ trigger.event.data.new_state.state }}'
+    old_state: '{{ trigger.event.data.old_state.state }}'
+- if:
+  - condition: template
+    value_template: '{{ lux_sensor_delay | float > 0 }}'
+  then:
+  - delay:
+      hours: 0
+      minutes: 0
+      seconds: !input lux_sensor_delay
+      milliseconds: 0
+- if:
+  - condition: state
+    entity_id: !input night_entity
+    state: 'on'
+  then:
+  - choose:
+    - conditions:
+      - condition: template
+        value_template: '{{ new_state | float > night_above_lux_level | float }}'
+      sequence:
+      - action: input_number.set_value
+        target:
+          entity_id: !input light_input_number
+        data:
+          value: 100
+    - conditions:
+      - condition: template
+        value_template: '{{ new_state | float < night_below_lux_level | float }}'
+      sequence:
+      - action: input_number.set_value
+        target:
+          entity_id: !input light_input_number
+        data:
+          value: 0
+  else:
+  - if:
+    - condition: or
+      conditions:
+      - condition: template
+        value_template: "{{ cover_blind | default('', true) | length > 0 \n   and
+          is_state(cover_blind, 'closed') }}"
+      - condition: template
+        value_template: "{{ cover_curtain | default('', true) | length > 0 \n   and
+          is_state(cover_curtain, 'closed') }}"
+    then:
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ new_state | float > night_above_lux_level | float }}'
+        sequence:
+        - action: input_number.set_value
+          target:
+            entity_id: !input light_input_number
+          data:
+            value: 100
+      - conditions:
+        - condition: template
+          value_template: '{{ new_state | float < night_below_lux_level | float }}'
+        sequence:
+        - action: input_number.set_value
+          target:
+            entity_id: !input light_input_number
+          data:
+            value: 0
+    else:
+    - choose:
+      - conditions:
+        - condition: template
+          value_template: '{{ new_state | float > day_above_lux_level | float }}'
+        sequence:
+        - action: input_number.set_value
+          target:
+            entity_id: !input light_input_number
+          data:
+            value: 100
+      - conditions:
+        - condition: template
+          value_template: '{{ new_state | float < day_below_lux_level | float }}'
+        sequence:
+        - action: input_number.set_value
+          target:
+            entity_id: !input light_input_number
+          data:
+            value: 0
+mode: single
