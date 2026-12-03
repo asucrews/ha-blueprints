@@ -1,0 +1,28 @@
+- id: smart_dimmer_living_room
+  alias: Living Room Smart Dimmer
+  description: >
+    Example Inovelli VZW31-SN scene automation mapping single taps, multi-taps,
+    and config button presses to light actions.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/smart_dimmer.yaml
+    input:
+      inovelli_switch: YOUR_VZW31SN_DEVICE_ID
+      up_action:
+        - action: light.turn_on
+          target:
+            entity_id: light.living_room_overhead
+      up_x2_action:
+        - action: light.turn_on
+          target:
+            entity_id: light.living_room_overhead
+          data:
+            brightness_pct: 100
+      down_action:
+        - action: light.turn_off
+          target:
+            entity_id: light.living_room_overhead
+      config_action:
+        - action: light.toggle
+          target:
+            entity_id: light.living_room_lamp
