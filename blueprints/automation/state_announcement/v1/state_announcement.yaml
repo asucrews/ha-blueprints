@@ -3,12 +3,14 @@ blueprint:
     min_version: 2024.10.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/state_announcement/v1/state_announcement.yaml
-  name: State Announcement (1.0.0)
+  name: State Announcement (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_state_announcement.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_state_announcement.md for full version history.
 
-    Speaks a text-to-speech announcement via `tts.speak` when a monitored entity
-    (any domain) enters State A or an optional State B.
+    Speaks a text-to-speech announcement via `tts.speak` and/or sends Home
+    Assistant Companion app phone notifications when a monitored entity (any
+    domain) enters State A or an optional State B, with optional per-channel
+    `input_boolean` enable/disable switches.
 
     HOW IT WORKS
       • Uses a single `state` trigger (`id: state_changed`) on `entity` with
@@ -26,28 +28,45 @@ blueprint:
         (for example `jammed`) fail this condition and do not start a run or
         update `last_triggered`.
       • Evaluates optional `extra_conditions` (for example quiet-hours or
-        presence checks) before speaking.
-      • Uses `choose` on `trigger.to_state.state`: speaks `message_a` when it
-        equals `state_a`, speaks `message_b` when `state_b` is non-empty and it
-        equals `state_b`, or does nothing otherwise.
+        presence checks) before sending to either channel.
+      • Computes the selected message (`message_a` for `state_a`, `message_b`
+        for non-empty `state_b`) once in `actions`, then runs enabled channels:
+        1. Phone notifications (when `notify_switch` is not `off` and at least
+           one recipient resolves): sends a normal-priority Companion app
+           notification (`continue_on_error: true` per device) to the
+           deduplicated union (preserving order) of `mobile_app` devices
+           carrying `notify_label` and devices in `notify_device`. Non-`mobile_app`
+           devices on `notify_label` are skipped. Only use devices that receive
+           Companion app notifications; a device without push support stops the
+           remaining sends for that alert. Uses `notify_title` or falls back to
+           the monitored entity's `friendly_name`, with `tag:
+           announce-<entity object_id>`, `group: state-announcements`,
+           `channel: State announcements`, `clickAction: entityId:<entity>`,
+           and `url: /?more-info-entity-id=<entity>`.
+        2. Speaker announcement (when `speaker_switch` is not `off`): calls
+           `tts.speak` with the selected message. Running phones first ensures a
+           slow or failing speaker never delays or blocks phone alerts.
+      • Channel switches (`speaker_switch`, `notify_switch`) are optional:
+        empty means always enabled, and a channel is skipped only when its
+        switch state is `off` (`unknown` or `unavailable` still runs).
       • Runs in `mode: single` to match the single-run behavior of the original
         door/lock announcement automations; overlapping transitions while a
         `tts.speak` call is actively running are dropped rather than queued.
 
     DELIBERATE DIFFERENCE FROM LEGACY LOCK/DOOR AUTOMATIONS
-      • Any monitored entity (including binary sensors like the garage door, not
+      • Any monitored entity (including binary sensors like a garage door, not
         only locks) no longer announces when coming back from `unavailable` or
         `unknown` (or on initial state creation).
       • Trigger IDs in automation traces differ from the old hand-written
-        automations (`state_changed` single trigger with `choose` branching
-        instead of separate per-state triggers).
+        automations (`state_changed` single trigger instead of separate
+        per-state triggers).
       • Manual runs (UI "Run" or `automation.trigger`) do nothing and stop
-        cleanly without speaking or raising template errors.
+        cleanly without speaking, notifying, or raising template errors.
   input:
     target_entity:
       name: Monitored Entity & States
       icon: mdi:state-machine
-      description: Entity to watch and the state(s) with spoken messages.
+      description: Entity to watch and the state(s) with spoken and notified messages.
       collapsed: false
       input:
         entity:
@@ -65,7 +84,7 @@ blueprint:
 
         message_a:
           name: Message A
-          description: Spoken message when the entity enters State A.
+          description: Message spoken and notified when the entity enters State A.
           selector:
             text:
               multiline: true
@@ -81,7 +100,7 @@ blueprint:
 
         message_b:
           name: Message B (optional)
-          description: Spoken message when the entity enters State B.
+          description: Message spoken and notified when the entity enters State B.
           default: ""
           selector:
             text:
@@ -116,17 +135,89 @@ blueprint:
           selector:
             boolean: {}
 
+    phone_notifications:
+      name: Phone notifications
+      icon: mdi:cellphone-message
+      description: Optional Home Assistant Companion app notification recipients and title.
+      collapsed: true
+      input:
+        notify_label:
+          name: Notify Label (optional)
+          description: >
+            Optional label whose mobile_app devices receive notifications.
+            Non-mobile_app devices with this label are skipped. Combined with
+            Notify Devices and deduplicated. Only use devices that receive
+            Companion app notifications; a device without push support stops
+            the remaining sends for that alert.
+          default: ""
+          selector:
+            label: {}
+
+        notify_device:
+          name: Notify Devices (optional)
+          description: >
+            Optional devices running the Home Assistant Companion app to
+            notify. Combined with Notify Label and deduplicated. Only use
+            devices that receive Companion app notifications; a device without
+            push support stops the remaining sends for that alert.
+          default: []
+          selector:
+            device:
+              integration: mobile_app
+              multiple: true
+
+        notify_title:
+          name: Notification Title (optional)
+          description: >
+            Optional title for phone notifications. Leave empty to use the
+            monitored entity's friendly name.
+          default: ""
+          selector:
+            text: {}
+
+    channel_switches:
+      name: Channel switches
+      icon: mdi:toggle-switch-outline
+      description: Optional input_boolean switches to enable or disable speakers and phone notifications independently.
+      collapsed: true
+      input:
+        speaker_switch:
+          name: Speaker Switch (optional)
+          description: >
+            Optional input_boolean entity (for example: input_boolean.example)
+            to enable or disable speaker announcements. Leave empty to always
+            announce on speakers. Skipped only when the switch state is off
+            (unknown or unavailable still announces).
+          default: ""
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+
+        notify_switch:
+          name: Phone Notification Switch (optional)
+          description: >
+            Optional input_boolean entity (for example: input_boolean.example)
+            to enable or disable phone notifications. Leave empty to always
+            notify configured phones. Skipped only when the switch state is off
+            (unknown or unavailable still notifies).
+          default: ""
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+
     gating:
       name: Optional Conditions
       icon: mdi:filter-outline
-      description: Optional conditions that must pass before speaking.
+      description: Optional conditions that must pass before announcing on any channel.
       collapsed: true
       input:
         extra_conditions:
           name: Extra conditions (optional)
           description: >
-            Optional additional conditions checked before speaking (for example
-            quiet hours or presence checks).
+            Optional additional conditions checked before announcing (for
+            example quiet hours or presence checks).
           default: []
           selector:
             condition: {}
@@ -134,10 +225,43 @@ blueprint:
 mode: single
 
 variables:
+  monitored_entity: !input entity
   state_a_val: !input state_a
   state_b_val: !input state_b
   message_a_val: !input message_a
   message_b_val: !input message_b
+  notify_label_raw: !input notify_label
+  notify_device_raw: !input notify_device
+  notify_title_raw: !input notify_title
+  speaker_switch_raw: !input speaker_switch
+  notify_switch_raw: !input notify_switch
+  notify_devices: >-
+    {%- set ns = namespace(devices=[]) -%}
+    {%- set label_id = (notify_label_raw | trim) if notify_label_raw is string else '' -%}
+    {%- if label_id | length > 0 -%}
+      {%- for d in (label_devices(label_id) or []) -%}
+        {%- if d is string
+              and ((device_attr(d, 'identifiers') or []) | selectattr(0, 'eq', 'mobile_app') | list | length > 0)
+              and (device_attr(d, 'name') is string and (device_attr(d, 'name') | trim | length > 0))
+              and d not in ns.devices -%}
+          {%- set ns.devices = ns.devices + [d] -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endif -%}
+    {%- set manual_devices = ([notify_device_raw] if notify_device_raw is string else ((notify_device_raw or []) | list))
+          | select('string') | map('trim') | reject('eq', '') | list -%}
+    {%- for d in manual_devices -%}
+      {%- if d not in ns.devices -%}
+        {%- set ns.devices = ns.devices + [d] -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.devices }}
+  speaker_enabled: >-
+    {%- set sw = (speaker_switch_raw | trim) if speaker_switch_raw is string else '' -%}
+    {{ sw | length == 0 or not is_state(sw, 'off') }}
+  notify_enabled: >-
+    {%- set sw = (notify_switch_raw | trim) if notify_switch_raw is string else '' -%}
+    {{ sw | length == 0 or not is_state(sw, 'off') }}
 
 triggers:
   - trigger: state
@@ -175,7 +299,7 @@ conditions:
     conditions: !input extra_conditions
 
 actions:
-  # Guard manual runs (skip_condition: true) and attribute-only updates before choose.
+  # Guard manual runs (skip_condition: true) and attribute-only updates before evaluating trigger state.
   - if:
       - condition: template
         alias: Stop cleanly on manual run or non-state-change transition
@@ -191,41 +315,63 @@ actions:
     then:
       - stop: No valid state transition to announce.
 
-  - choose:
-      - conditions:
-          - condition: template
-            alias: Entered State A
-            value_template: >-
-              {% set target = '' if state_a_val is none else (state_a_val | string) %}
-              {{ (target | trim | length > 0) and trigger.to_state.state == target }}
-          - condition: template
-            alias: Message A is non-empty
-            value_template: >-
-              {{ ('' if message_a_val is none else (message_a_val | string)) | trim | length > 0 }}
-        sequence:
-          - action: tts.speak
-            target:
-              entity_id: !input tts_entity
-            data:
-              cache: !input cache
-              media_player_entity_id: !input media_player
-              message: !input message_a
+  - variables:
+      to_state_val: "{{ trigger.to_state.state }}"
+      a_state: "{{ '' if state_a_val is none else (state_a_val | string) }}"
+      b_state: "{{ '' if state_b_val is none else (state_b_val | string) }}"
+      a_msg: "{{ '' if message_a_val is none else (message_a_val | string) }}"
+      b_msg: "{{ '' if message_b_val is none else (message_b_val | string) }}"
+      announcement_message: >-
+        {%- if (a_state | trim | length > 0) and to_state_val == a_state and (a_msg | trim | length > 0) -%}
+          {{ a_msg }}
+        {%- elif (b_state | trim | length > 0) and to_state_val == b_state and (b_msg | trim | length > 0) -%}
+          {{ b_msg }}
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
+      entity_object_id: "{{ monitored_entity.split('.', 1)[-1] }}"
+      notification_title: >-
+        {{ notify_title_raw | trim
+           if notify_title_raw is string and (notify_title_raw | trim | length > 0)
+           else (state_attr(monitored_entity, 'friendly_name') or monitored_entity) }}
 
-      - conditions:
-          - condition: template
-            alias: State B is configured and entity entered State B
-            value_template: >-
-              {% set target = '' if state_b_val is none else (state_b_val | string) %}
-              {{ (target | trim | length > 0) and trigger.to_state.state == target }}
-          - condition: template
-            alias: Message B is non-empty
-            value_template: >-
-              {{ ('' if message_b_val is none else (message_b_val | string)) | trim | length > 0 }}
-        sequence:
-          - action: tts.speak
-            target:
-              entity_id: !input tts_entity
-            data:
-              cache: !input cache
-              media_player_entity_id: !input media_player
-              message: !input message_b
+  - if:
+      - condition: template
+        alias: Stop cleanly when state or message does not match
+        value_template: "{{ announcement_message | trim | length == 0 }}"
+    then:
+      - stop: No matching state or non-empty message to announce.
+
+  # Send phone notifications before TTS so a slow or failing speaker never blocks phone alerts.
+  - if:
+      - condition: template
+        alias: Phone notifications enabled and at least one recipient resolved
+        value_template: "{{ (notify_enabled | bool) and (notify_devices | length > 0) }}"
+    then:
+      - repeat:
+          for_each: "{{ notify_devices }}"
+          sequence:
+            - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+              continue_on_error: true
+              data:
+                title: "{{ notification_title }}"
+                message: "{{ announcement_message }}"
+                data:
+                  tag: "announce-{{ entity_object_id }}"
+                  group: state-announcements
+                  channel: State announcements
+                  clickAction: "entityId:{{ monitored_entity }}"
+                  url: "/?more-info-entity-id={{ monitored_entity }}"
+
+  - if:
+      - condition: template
+        alias: Speaker announcements enabled
+        value_template: "{{ speaker_enabled | bool }}"
+    then:
+      - action: tts.speak
+        target:
+          entity_id: !input tts_entity
+        data:
+          cache: !input cache
+          media_player_entity_id: !input media_player
+          message: "{{ announcement_message }}"

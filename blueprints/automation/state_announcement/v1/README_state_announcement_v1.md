@@ -1,10 +1,10 @@
 # State Announcement v1
 
-Speaks a configurable TTS announcement via `tts.speak` when an entity of any domain transitions into State A or an optional State B.
+Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assistant Companion app phone notifications when an entity of any domain transitions into State A or an optional State B, with optional per-channel `input_boolean` switches.
 
 ## Files
 
-- `state_announcement.yaml` — automation blueprint (`v1.0.0`).
+- `state_announcement.yaml` — automation blueprint (`v1.1.0`).
 - `CHANGELOG_state_announcement.md` — version history.
 
 ## What the Blueprint Does
@@ -14,37 +14,47 @@ Speaks a configurable TTS announcement via `tts.speak` when an entity of any dom
 - **Conditions:**
   1. Requires `trigger`, `trigger.to_state`, and `trigger.from_state` to be defined and non-none, rejects transitions from `unavailable` or `unknown`, and rejects attribute-only changes (`trigger.from_state.state == trigger.to_state.state`).
   2. Requires `trigger.to_state.state` to equal `state_a`, or `state_b` to be non-empty and `trigger.to_state.state` to equal `state_b` (guarded when `trigger` is undefined). Transitions to other states (for example `jammed`) fail here and do not start a run.
-  3. Evaluates optional `extra_conditions` (default `[]`).
+  3. Evaluates optional `extra_conditions` (default `[]`), which gate both phone and speaker channels.
 - **Actions:**
   - Repeats the safe transition guard first (`if` missing `trigger`/`to_state`/`from_state`, prior `unavailable`/`unknown`, or `from_state.state == to_state.state` → `stop`), so manual runs (including UI "Run" with `skip_condition: true`) do nothing cleanly without errors.
-  - Uses `choose` on `trigger.to_state.state`:
-    - When `trigger.to_state.state == state_a` and `message_a` is non-empty → calls `tts.speak` with `message_a`.
-    - When `state_b` is non-empty, `trigger.to_state.state == state_b`, and `message_b` is non-empty → calls `tts.speak` with `message_b`.
-    - Otherwise does nothing.
-- **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a `tts.speak` service call is actively executing is dropped rather than queued.
+  - Selects `announcement_message` once (`message_a` when `trigger.to_state.state == state_a` and `message_a` is non-empty, or `message_b` when `state_b` is non-empty, `trigger.to_state.state == state_b`, and `message_b` is non-empty; otherwise stops cleanly).
+  - **Phone notifications first (when `notify_switch` is not `off` and at least one recipient resolves):**
+    - Resolves recipients as the deduplicated union (preserving order) of `mobile_app` devices carrying `notify_label` and devices in `notify_device` (non-`mobile_app` devices on `notify_label` are skipped).
+    - Sends a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (or the monitored entity's `friendly_name`), `announcement_message`, `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+    - Only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert.
+  - **Speaker announcement second (when `speaker_switch` is not `off`):**
+    - Calls `tts.speak` with `announcement_message`. Running phone notifications first ensures a slow or failing speaker never delays or blocks phone alerts.
+  - **Channel switches:** Leaving `speaker_switch` or `notify_switch` empty keeps that channel always enabled. A channel is skipped only when its switch state is `off` (`unknown` or `unavailable` still runs).
+- **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a run is actively executing is dropped rather than queued.
 
 ## Deliberate Differences from Unconverted Automations
 
-- **No announcements on recovery from `unavailable`/`unknown` (any entity):** Any entity using this blueprint (including binary-sensor entities such as the garage door example, not only locks) no longer announces when recovering from `unavailable` or `unknown` or on initial state creation after a Home Assistant restart or integration reload.
-- **Different trace trigger IDs:** Automation traces show the single `state_changed` trigger ID with `choose` branch evaluation rather than the separate per-state trigger IDs of the old hand-written automations.
-- **Manual runs do nothing:** Triggering the automation manually (via the UI "Run" button or `automation.trigger`) stops cleanly with no spoken announcement and no undefined-`trigger` error.
+- **No announcements on recovery from `unavailable`/`unknown` (any entity):** Any entity using this blueprint (including binary-sensor entities such as a garage door, not only locks) no longer announces when recovering from `unavailable` or `unknown` or on initial state creation after a Home Assistant restart or integration reload.
+- **Different trace trigger IDs:** Automation traces show the single `state_changed` trigger ID instead of the separate per-state trigger IDs of the old hand-written automations.
+- **Manual runs do nothing:** Triggering the automation manually (via the UI "Run" button or `automation.trigger`) stops cleanly with no spoken announcement, no phone notification, and no undefined-`trigger` error.
 
 ## Key Inputs
 
 | Input | Type | Default | Purpose |
 |---|---|---|---|
-| `entity` | `entity` (any domain) | required | Entity whose state transitions trigger announcements |
+| `entity` | `entity` (any domain) | required | Entity whose state transitions trigger announcements (e.g. `lock.front_door`) |
 | `state_a` | `text` | required | Primary target state value (e.g. `unlocked`, `on`) |
-| `message_a` | `text` (multiline) | required | Spoken message when entering `state_a` |
+| `message_a` | `text` (multiline) | required | Spoken and notified message when entering `state_a` |
 | `state_b` | `text` | `""` | Optional secondary target state value (e.g. `locked`, `off`) |
-| `message_b` | `text` (multiline) | `""` | Spoken message when entering `state_b` |
+| `message_b` | `text` (multiline) | `""` | Spoken and notified message when entering `state_b` |
 | `tts_entity` | `entity` (`tts`) | required | TTS engine entity (e.g. `tts.piper`) |
 | `media_player` | `entity` (`media_player`, multiple) | required | Media player(s) or speaker group |
 | `cache` | `boolean` | `true` | Whether to cache generated TTS audio |
+| `notify_label` | `label` | `""` | Optional label whose `mobile_app` devices receive notifications |
+| `notify_device` | `device` (`mobile_app`, multiple) | `[]` | Optional Companion app devices to notify (combined with `notify_label`) |
+| `notify_title` | `text` | `""` | Optional notification title (defaults to entity's `friendly_name`) |
+| `speaker_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable speakers |
+| `notify_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable phone notifications |
 | `extra_conditions` | `condition` | `[]` | Optional gating conditions (e.g. quiet hours) |
 
 ## Setup
 
-1. Create an automation from `State Announcement (1.0.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `State Announcement (1.1.0)` in the Home Assistant UI (or YAML).
 2. Choose `entity`, set `state_a` and `message_a` (and optionally `state_b` and `message_b`).
-3. Choose `tts_entity`, `media_player`, `cache`, and any `extra_conditions`.
+3. Choose `tts_entity`, `media_player`, and `cache`.
+4. Optionally configure `notify_label`, `notify_device`, `notify_title`, `speaker_switch`, `notify_switch`, and `extra_conditions`.

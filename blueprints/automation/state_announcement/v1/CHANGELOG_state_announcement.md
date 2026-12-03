@@ -1,5 +1,19 @@
 # CHANGELOG — State Announcement
 
+## v1.1.0
+
+Add optional Companion app phone notifications and independent per-channel switches while remaining backward-compatible with `v1.0.0` defaults.
+
+- Added **Phone notifications** section (`notify_label`, `notify_device`, `notify_title`, all optional with empty defaults):
+  - Resolves recipients as the deduplicated union (preserving order) of `mobile_app` devices carrying `notify_label` and devices selected in `notify_device`; non-`mobile_app` devices on `notify_label` are skipped.
+  - Sends the selected `message_a`/`message_b` to `notify.mobile_app_<device name | slugify>` with `continue_on_error: true` per device (only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert).
+  - Uses `notify_title` when non-empty, falling back to the monitored entity's `friendly_name` (or entity ID).
+  - Sets normal-priority notification metadata: `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+- Added **Channel switches** section (`speaker_switch`, `notify_switch`, optional `input_boolean` selectors defaulting to `""`):
+  - Empty means always enabled; a channel is skipped only when its switch state is `off` (`unknown`/`unavailable` still runs so a broken helper does not silence announcements).
+- Runs phone notifications before `tts.speak` so a slow or failing speaker does not delay or block phone alerts; `extra_conditions` still gate both channels and `mode: single` is preserved.
+- Computes the selected `announcement_message` once in `actions` after the manual-run/transition `stop` guard instead of duplicating channel steps across branches.
+
 ## v1.0.0
 
 Initial release.
