@@ -14,7 +14,7 @@ Automation blueprint (`v1.1.0`) for sun-offset exterior lighting with night-phas
   2. `sunrise_offset`: `sun` sunrise with `00:45:00` offset.
   3. `front_door_manual_off`: any entity in `front_lights` transitions to `"off"`.
   4. `garage_door_manual_off`: any entity in `garage_lights` transitions to `"off"`.
-  5. `now`: `template` trigger evaluating `fixed_on_time` (when non-empty, matches `now().hour` and `now().minute` against `today_at(fixed_on_time)`; when empty `""`, always `false` / disabled).
+  5. `now`: `template` trigger evaluating `fixed_on_time` (when non-empty, matches `now().hour` and `now().minute` against `today_at(fixed_on_time)` so it fires at the start of the selected minute; seconds ignored; when empty `""`, always `false` / disabled).
 - **Actions (`choose`):**
   - On `sunset_offset` or `now`: turns on `front_lights`, `string_lights`, and `garage_lights` at `brightness_pct: 100` and `color_temp_kelvin: 6500`.
   - On `sunrise_offset`: turns off `front_lights`, `string_lights`, and `garage_lights`.
@@ -29,7 +29,7 @@ Automation blueprint (`v1.1.0`) for sun-offset exterior lighting with night-phas
 | `garage_lights` | `entity` (`light`, multiple) | required | Secondary light group turned on/off and restored independently |
 | `string_lights` | `entity` (`light`, multiple) | `[]` | Optional accent lights controlled alongside `front_lights` |
 | `sun_phase_sensor` | `entity` (`sensor`) | required | Sensor whose `"night"` state enables manual-off restore |
-| `fixed_on_time` | `time` | `""` (disabled) | Optional daily time (`HH:MM:SS`) to also turn all lights on |
+| `fixed_on_time` | `time` | `""` (disabled) | Optional daily time to also turn all lights on (fires at the start of the selected minute; seconds ignored) |
 
 ## Setup
 

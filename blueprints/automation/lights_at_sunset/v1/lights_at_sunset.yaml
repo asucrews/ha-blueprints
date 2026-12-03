@@ -47,7 +47,7 @@ blueprint:
             - domain: sensor
     fixed_on_time:
       name: Fixed Turn-On Time (Optional)
-      description: Optional fixed daily time (HH:MM:SS) to also turn all configured lights on. Leave empty to disable.
+      description: Optional fixed daily time to also turn all configured lights on. Fires at the start of the selected minute; seconds are ignored. Leave empty to disable.
       default: ""
       selector:
         time: {}

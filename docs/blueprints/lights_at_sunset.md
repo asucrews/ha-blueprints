@@ -28,7 +28,7 @@ Controls two main exterior light groups (plus an optional accent light group) on
 | `garage_lights` | `entity` (`light`, multiple) | required | Secondary lights controlled on schedule and restored independently |
 | `string_lights` | `entity` (`light`, multiple) | `[]` | Optional accent lights turned on with `front_lights` and off at sunrise |
 | `sun_phase_sensor` | `entity` (`sensor`) | required | Sun phase sensor; must equal `"night"` for manual-off restore |
-| `fixed_on_time` | `time` | `""` (disabled) | Optional fixed daily time (`HH:MM:SS`) to also trigger turn-on; empty disables the trigger |
+| `fixed_on_time` | `time` | `""` (disabled) | Optional fixed daily time to also trigger turn-on (fires at the start of the selected minute; seconds ignored); empty disables the trigger |
 
 ## Behavior
 
@@ -38,7 +38,7 @@ Controls two main exterior light groups (plus an optional accent light group) on
   - `sunrise_offset`: `sun` sunrise, offset `"00:45:00"`.
   - `front_door_manual_off`: `front_lights` transitions to `"off"`.
   - `garage_door_manual_off`: `garage_lights` transitions to `"off"`.
-  - `now`: `template` trigger using `trigger_variables.fixed_on_time`. When non-empty, fires when `now().hour` and `now().minute` match `today_at(fixed_on_time)`; when empty (`""`), evaluates to `false` (no-op).
+  - `now`: `template` trigger using `trigger_variables.fixed_on_time`. When non-empty, fires when `now().hour` and `now().minute` match `today_at(fixed_on_time)` (seconds are ignored; fires at the start of the matching minute); when empty (`""`), evaluates to `false` (no-op).
 - **Actions:**
   1. `sunset_offset` or `now`: turns on `front_lights`, `string_lights`, and `garage_lights` at `brightness_pct: 100`, `color_temp_kelvin: 6500`.
   2. `sunrise_offset`: turns off `front_lights`, `string_lights`, and `garage_lights`.
