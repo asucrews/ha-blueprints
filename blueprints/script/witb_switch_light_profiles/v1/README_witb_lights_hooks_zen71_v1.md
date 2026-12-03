@@ -13,10 +13,10 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 ## Purpose & Hardware Notes
 
 - **No raw parameter writes:** Smart Switch Mode is managed solely through the Z-Wave JS `select` entity (`select.select_option`), using option labels rather than raw Z-Wave configuration parameter numbers.
-- **Switch on/off state is never a power indicator:** On a ZEN71 with Smart Switch Mode locked, `switch.example_light_switch` reports paddle state (for example `'off'` while bulbs are powered). Health checks evaluate Z-Wave node status (`!= 'dead'`) and entity availability (`not in ['unavailable', 'unknown', '']`), and never gate on the switch's `'on'`/`'off'` state.
-- **ON hook power-cycle recovery:** When bulbs are unavailable/unknown, the ON hook can automatically power-cycle the relay (bounded by cooldown and ping recovery).
-- **Concurrency (`queued` ON vs `restart` OFF):** The ON hook uses `mode: queued` (`max: 2`, `max_exceeded: silent`) rather than `mode: restart` because a restart between unlocking Smart Switch Mode and re-locking it would abort the sequence and leave the ZEN71 unlocked (allowing a paddle press to cut power to the smart bulbs). A repeat ON call waits for the active run to finish, and a third call is dropped silently. The OFF hook has no unlock window so it keeps `mode: restart`, and its ensure-locked step also re-locks Smart Switch Mode if anything was left unlocked.
-- **OFF hook never power-cycles:** Unreachable bulbs are already dark and the relay never cuts bulb power, so the OFF hook only ensures Smart Switch Mode is locked, pings Z-Wave if needed, turns off reachable bulbs, and verifies/rechecks.
+- **Switch on/off state is never a power indicator:** On a ZEN71 with Smart Switch Mode locked, `switch.example_light_switch` reports paddle state (for example `'off'` while bulbs are powered). Health checks evaluate Z-Wave node status (when `zen71_node_status` is configured, the node counts as OK **only** when its state is `'alive'`; `unknown`/`unavailable`/`dead`/`asleep` are all not OK) plus entity availability (`not in ['unavailable', 'unknown', '']`), and never gate on the switch's `'on'`/`'off'` state. When `zen71_node_status` is omitted, entity availability alone is checked.
+- **ON hook power-cycle recovery:** When any bulb in `check_lights` (or resolved `lights` when `check_lights` is empty) is unavailable/unknown, the ON hook can automatically power-cycle the relay (~3 s dark period via `switch.turn_off` -> `power_off_duration_ms` -> `switch.turn_on`, bounded by cooldown and ping recovery).
+- **Concurrency (`queued` ON vs `restart` OFF) & safe locking:** The ON hook uses `mode: queued` (`max: 2`, `max_exceeded: silent`) rather than `mode: restart` because a restart between unlocking Smart Switch Mode and re-locking it would abort the sequence and leave the ZEN71 unlocked (allowing a paddle press to cut power to the smart bulbs). A repeat ON call waits for the active run to finish, and a third call is dropped silently. The OFF hook has no unlock window so it keeps `mode: restart`. Every lock step (power-cycle end, ON ensure-locked, OFF ensure-locked) runs `switch.turn_on` immediately before selecting `smart_switch_mode_locked_option`, so no path can lock the relay while off (if the OFF hook runs during an ON cycle, its ensure-locked step simply ends the dark period early and re-locks).
+- **Group availability & `check_lights`:** A ZHA/HA light group stays available (`'on'`/`'off'`) as long as **any** member bulb is reachable, so checking only the group entity hides a single dropped bulb. Set `check_lights` to the individual member bulbs whenever `lights` is a light group: every availability, missing-bulb recovery, verify, recheck, and notification decision uses `check_lights` (falling back to the resolved `lights` when empty), so **any single missing bulb** triggers recovery and notifications while normal ON/OFF commands still target the resolved `lights` (the group).
 
 ## Payload Contract (`fields:`)
 
@@ -42,9 +42,10 @@ Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3
 
 ### Core (ON & OFF)
 
-- `zen71_switch` (required, `zwave_js` `switch` entity, e.g., `switch.example_light_switch`): ZEN71 switch entity used for power-cycle `switch.turn_on` calls (ON hook), availability checks, and reset event attribution (`switch_entity`).
+- `zen71_switch` (required, `zwave_js` `switch` entity, e.g., `switch.example_light_switch`): ZEN71 switch entity used for power-cycle `switch.turn_off`/`switch.turn_on` commands (ON hook), lock-before-select `switch.turn_on` calls (both hooks), availability checks, and reset event attribution (`switch_entity`).
 - `smart_switch_mode_select` (required, `select` entity, e.g., `select.example_light_switch_smart_switch_mode`): Z-Wave JS "Smart switch mode" select entity.
 - `lights` (default `[]`): fallback `light` entity list when caller `lights` is empty/omitted.
+- `check_lights` (default `[]`): optional list of individual `light` entities used for all availability, missing-bulb recovery, verify, recheck, and notification decisions. Set to member bulbs when `lights` is a ZHA/HA light group so any single missing bulb triggers recovery/verify/notify. Falls back to the resolved `lights` when empty. Normal commands still target the resolved `lights` (recheck retries for missing bulbs may target the individual recovered bulbs).
 - `transition` (default `0`): fallback transition in seconds.
 
 ### Brightness — inputs mode (ON only)
@@ -61,15 +62,16 @@ Used when the `brightness_pct` payload field is omitted:
 ### Smart Switch Mode & Power-Cycle
 
 - Both hooks:
-  - `ensure_smart_switch_mode` (default `true`): selects `smart_switch_mode_locked_option` when the select entity is available and not already on that option.
+  - `ensure_smart_switch_mode` (default `true`): runs `switch.turn_on` immediately before selecting `smart_switch_mode_locked_option` when the ZEN71 node/entities are OK and the select entity is not already on that option.
   - `smart_switch_mode_locked_option` (default `'Local and Z-Wave control disabled'`)
 - ON hook only:
   - `smart_switch_mode_unlocked_option` (default `'Local and Z-Wave control enabled'`)
-  - `reset_power_if_unavailable` (default `true`): enables power-cycle recovery when any bulb is `unavailable`/`unknown`.
+  - `reset_power_if_unavailable` (default `true`): enables power-cycle recovery when any bulb in `check_lights` (or resolved `lights`) is `unavailable`/`unknown`.
   - `sbm_last_reset_helper` (default `''`): optional `input_datetime.*` or template timestamp sensor used to enforce cooldown.
   - `sbm_reset_event_type` (default `witb_switch_light_profile_sbm_reset`): event fired on power-cycle with `switch_entity: <zen71_switch>`.
   - `sbm_reset_cooldown_s` (default `600`), `sbm_reset_cooldown_helper` (optional `input_number` override).
-  - `sbm_toggle_delay_ms` (default `300`): delay after selecting the unlocked option before `switch.turn_on`.
+  - `sbm_toggle_delay_ms` (default `300`): delay after selecting the unlocked option before `switch.turn_off`.
+  - `power_off_duration_ms` (default `3000`): dark period duration (ms) between `switch.turn_off` and `switch.turn_on` (~3 s default so smart bulbs cleanly reboot).
   - `sbm_skip_if_recovered` (default `true`): skips power-cycle if missing bulbs recovered before the cycle starts.
 
 ### Reliability
@@ -87,14 +89,16 @@ Used when the `brightness_pct` payload field is omitted:
 
 ## Power-Cycle Behaviour (ON Hook)
 
-When `reset_power_if_unavailable` is enabled, at least one target bulb is `unavailable` or `unknown`, the ZEN71 device is reachable (checked via `zen71_node_status != 'dead'` and availability of `zen71_switch` + `smart_switch_mode_select`, after Z-Wave ping if needed), and the reset cooldown has elapsed:
+When `reset_power_if_unavailable` is enabled, at least one bulb in `check_lights` (or resolved `lights` when `check_lights` is empty) is `unavailable` or `unknown`, the ZEN71 device is OK (checked before and after Z-Wave ping: `zen71_node_status == 'alive'` when configured, plus `zen71_switch` and `smart_switch_mode_select` available — no cooldown record, reset event, or unlock occurs unless OK), and the reset cooldown has elapsed:
 
 1. Records reset bookkeeping (`input_datetime.set_datetime` if `sbm_last_reset_helper` is an `input_datetime.*`, and fires `sbm_reset_event_type` — default `witb_switch_light_profile_sbm_reset` — with `event_data.switch_entity = zen71_switch`).
-2. Calls `switch.turn_on` on `zen71_switch` to sync the reported state so unlocking Smart Switch Mode cannot drop the relay.
+2. Calls `switch.turn_on` on `zen71_switch` to sync the reported state so unlocking Smart Switch Mode cannot drop the relay prematurely.
 3. Selects `smart_switch_mode_unlocked_option` on `smart_switch_mode_select`.
-4. Waits `sbm_toggle_delay_ms`, calls `switch.turn_on` on `zen71_switch`, and waits `power_on_delay_ms`.
-5. **Always** re-selects `smart_switch_mode_locked_option` on `smart_switch_mode_select` (`continue_on_error: true` on all middle steps ensures the re-lock step always runs even if an earlier step failed).
-6. Checks `occupancy_entity` (if provided, an in-progress cycle finishes re-locking before stopping), then waits up to `availability_timeout_s` for missing bulbs to rejoin plus `settle_after_rejoin_ms`, before running `light.turn_on`, verify retries, recheck loop, and notifications.
+4. Waits `sbm_toggle_delay_ms`, then calls `switch.turn_off` on `zen71_switch` to cut power to the bulbs.
+5. Waits `power_off_duration_ms` (default `3000` ms, ~3 s dark period so smart bulbs cleanly reboot).
+6. Calls `switch.turn_on` on `zen71_switch` to restore power, and waits `power_on_delay_ms`.
+7. **Always** locks Smart Switch Mode (`switch.turn_on` immediately before selecting `smart_switch_mode_locked_option` on `smart_switch_mode_select`; `continue_on_error: true` on all cycle steps and no early `stop` in between ensure the final lock always runs and never locks the relay while off).
+8. Checks `occupancy_entity` (if provided, an in-progress cycle finishes re-locking before stopping), then waits up to `availability_timeout_s` for missing bulbs to rejoin plus `settle_after_rejoin_ms`, before running `light.turn_on` on the resolved `lights`, verify retries, recheck loop, and notifications.
 
 ## Cooldown Package Pattern
 

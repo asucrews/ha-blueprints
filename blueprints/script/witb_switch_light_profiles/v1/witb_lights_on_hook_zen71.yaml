@@ -9,15 +9,15 @@ blueprint:
     state reports paddle state rather than bulb power, so this script never gates on it.
 
     Execution order:
-    - Z-Wave health check: checks node status and switch/select entity availability (never the switch's on/off state). If unreachable, pings via the Z-Wave JS Ping button before proceeding. Notifies if ping fails.
-    - Power-cycle reset: if any bulb is unavailable/unknown, the node is alive, and cooldown has passed, fires the reset event (with switch_entity = the ZEN71 switch) and runs the ZEN71 power-cycle sequence: switch.turn_on (sync reported state) -> select unlocked Smart Switch Mode -> toggle delay -> switch.turn_on (relay on) -> power-on delay -> ALWAYS re-select locked Smart Switch Mode -> wait for bulbs available -> settle delay. Skips if bulbs recovered on their own (sbm_skip_if_recovered). Enforces a configurable cooldown between resets.
+    - Z-Wave health check: checks node status (when zen71_node_status is configured, OK only when state == 'alive') and switch/select entity availability (never the switch's on/off state). If unreachable, pings via the Z-Wave JS Ping button before proceeding. Notifies if ping fails.
+    - Power-cycle reset: if any bulb in check_lights (or resolved lights when check_lights is empty) is unavailable/unknown, the node is OK, and cooldown has passed, records the reset cooldown and fires the reset event (with switch_entity = the ZEN71 switch), then runs the ZEN71 power-cycle sequence: switch.turn_on (sync reported state) -> select unlocked Smart Switch Mode -> toggle delay -> switch.turn_off (cut power) -> power-off duration (default 3000 ms) -> switch.turn_on (restore power) -> power-on delay -> lock (switch.turn_on immediately before selecting locked Smart Switch Mode) -> wait for bulbs available -> settle delay. Skips if bulbs recovered on their own (sbm_skip_if_recovered). Enforces a configurable cooldown between resets.
     - Concurrency (mode: queued, max: 2, max_exceeded: silent): avoids interrupting an in-progress power-cycle between unlocking Smart Switch Mode and re-locking it, which would leave the ZEN71 unlocked and let a paddle press cut bulb power. A repeat ON call waits for the active run; a third is dropped silently.
-    - Ensure Smart Switch Mode locked: optionally selects the locked Smart Switch Mode option when the select entity is available and not already on that option.
-    - Turn on available bulbs: sends light.turn_on with resolved brightness and transition to all reachable bulbs.
+    - Ensure Smart Switch Mode locked: optionally runs switch.turn_on immediately before selecting the locked Smart Switch Mode option when the node is OK and the select entity is not already on that option.
+    - Turn on available bulbs: sends light.turn_on with resolved brightness and transition to the resolved lights.
     - Brightness resolution: fixed mode uses the configured brightness %; day/night mode switches between day and night brightness based on time window or the is_night variable passed by WITB. Both values can be overridden by input_number helpers at runtime.
-    - Verify and retry: re-sends the ON command to any bulb that didn't respond, up to verify_attempts times. Exits early when all confirm on.
-    - Recheck loop: polls unavailable bulbs on a configurable interval for up to recheck_attempts cycles and turns them on as they come back. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
-    - Notifications: reports unavailable bulbs, Z-Wave issues, power-cycle cooldown skips, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
+    - Verify and retry: checks check_lights (or resolved lights) and re-sends the ON command to the resolved lights if any bulb didn't respond, up to verify_attempts times. Exits early when all confirm on.
+    - Recheck loop: polls unavailable bulbs from check_lights (or resolved lights) on a configurable interval for up to recheck_attempts cycles and turns them on as they come back. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
+    - Notifications: reports unavailable bulbs, Z-Wave issues, power-cycle cooldown skips, verify failures, and persistent missing bulbs (evaluated against check_lights when set). All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
     Optional script fields (override the corresponding blueprint inputs when passed):
     - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
@@ -60,6 +60,18 @@ blueprint:
         lights:
           name: Lights to control
           description: List of light entity_ids to turn on. (Passed by WITB+ Actions)
+          selector:
+            entity:
+              domain: light
+              multiple: true
+          default: []
+        check_lights:
+          name: Lights to check for health/verify (optional)
+          description: >
+            Optional list of individual light entity_ids used for availability, recovery, verify, recheck, and
+            notification checks. Set this to member bulbs when "Lights to control" is a light group (because a
+            ZHA/HA group stays available while any member is). Falls back to the resolved lights when empty.
+            Commands still target the resolved lights.
           selector:
             entity:
               domain: light
@@ -174,8 +186,8 @@ blueprint:
         ensure_smart_switch_mode:
           name: Ensure Smart Switch Mode locked
           description: >
-            If enabled, selects the locked Smart Switch Mode option when the select entity is available and not
-            already on that option.
+            If enabled, runs switch.turn_on immediately before selecting the locked Smart Switch Mode option when
+            the device is reachable and not already on that option.
           default: true
           selector:
             boolean: {}
@@ -229,7 +241,7 @@ blueprint:
               unit_of_measurement: s
         sbm_toggle_delay_ms:
           name: Smart Switch Mode unlock delay (ms)
-          description: Delay after unlocking Smart Switch Mode before commanding switch.turn_on.
+          description: Delay after unlocking Smart Switch Mode before commanding switch.turn_off.
           default: 300
           selector:
             number:
@@ -237,6 +249,17 @@ blueprint:
               max: 5000
               mode: slider
               step: 50
+              unit_of_measurement: ms
+        power_off_duration_ms:
+          name: Power-off duration (ms)
+          description: How long to hold the ZEN71 relay OFF during a power-cycle so smart bulbs reboot (~3 s default).
+          default: 3000
+          selector:
+            number:
+              min: 0
+              max: 15000
+              mode: slider
+              step: 100
               unit_of_measurement: ms
         sbm_reset_cooldown_helper:
           name: Reset cooldown helper (optional)
@@ -261,7 +284,7 @@ blueprint:
           name: ZEN71 node status sensor (optional)
           description: >
             Optional: The Z-Wave JS "Node status" sensor for this device (often disabled by default). When provided,
-            we'll treat state "dead" as not reachable.
+            the node is considered reachable only when its state is exactly "alive".
           default: ''
           selector:
             entity:
@@ -515,6 +538,7 @@ sequence:
       zen71_switch: !input zen71_switch
       smart_switch_mode_select: !input smart_switch_mode_select
       cfg_lights: !input lights
+      cfg_check_lights: !input check_lights
       cfg_transition: !input transition
       cfg_brightness_fixed_pct: !input brightness_pct
       brightness_mode: !input brightness_mode
@@ -534,6 +558,7 @@ sequence:
       sbm_reset_event_type: !input sbm_reset_event_type
       sbm_reset_cooldown_s: !input sbm_reset_cooldown_s
       sbm_toggle_delay_ms: !input sbm_toggle_delay_ms
+      power_off_duration_ms: !input power_off_duration_ms
       sbm_reset_cooldown_helper: !input sbm_reset_cooldown_helper
       sbm_skip_if_recovered: !input sbm_skip_if_recovered
       zen71_node_status: !input zen71_node_status
@@ -576,7 +601,8 @@ sequence:
       _ssm_locked_option: '{{ smart_switch_mode_locked_option | default(''Local and Z-Wave control disabled'', true) }}'
       _ssm_unlocked_option: '{{ smart_switch_mode_unlocked_option | default(''Local and Z-Wave control enabled'', true) }}'
       _sbm_toggle_delay_ms: '{{ sbm_toggle_delay_ms | default(300) | int(300) }}'
-      _node_status_entity: '{{ zen71_node_status | default('''') }}'
+      _power_off_duration_ms: '{{ power_off_duration_ms | default(3000) | int(3000) }}'
+      _node_status_entity: '{{ zen71_node_status | default('''', true) }}'
       _ping_button: '{{ zen71_ping_button | default('''') }}'
       _ping_attempts: '{{ ping_attempts | default(2) | int(2) }}'
       _ping_timeout_s: '{{ ping_timeout_s | default(8) | int(8) }}'
@@ -605,9 +631,20 @@ sequence:
         {% else %}
           {{ [cfg_lights] if cfg_lights is string else (cfg_lights | default([], true)) }}
         {% endif %}
+      _check_lights_raw: >-
+        {% set cl = [cfg_check_lights] if cfg_check_lights is string else (cfg_check_lights | default([], true)) %}
+        {% set ns = namespace(items=[]) %}
+        {% for e in cl %}
+          {% if e is string and (e | trim) != '' and (e | trim | lower) != 'none' %}
+            {% set ns.items = ns.items + [e | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.items }}
+      _using_check_lights: '{{ _check_lights_raw | length > 0 }}'
+      _check_lights: '{{ _check_lights_raw if _using_check_lights else _lights }}'
       _lights_bad_initial: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -616,13 +653,13 @@ sequence:
       _zen71_switch_ok: '{{ states(zen71_switch) not in [''unavailable'',''unknown'',''''] }}'
       _ssm_select_ok: '{{ states(smart_switch_mode_select) not in [''unavailable'',''unknown'',''''] }}'
       _zen71_entity_ok: '{{ _zen71_switch_ok and _ssm_select_ok }}'
-      _node_dead: >-
+      _node_ok: >-
         {% if _node_status_entity | length > 0 %}
-          {{ states(_node_status_entity) == 'dead' }}
+          {{ states(_node_status_entity) == 'alive' }}
         {% else %}
-          {{ false }}
+          {{ true }}
         {% endif %}
-      _zen71_ok: '{{ _zen71_entity_ok and (not _node_dead) }}'
+      _zen71_ok: '{{ _zen71_entity_ok and _node_ok }}'
       _last_reset_ts: >-
         {% if _last_reset_entity | length > 0 and states(_last_reset_entity) not in ['unknown','unavailable',''] %}
           {{ as_datetime(states(_last_reset_entity)) }}
@@ -786,7 +823,7 @@ sequence:
                     {% set select_ok = states(smart_switch_mode_select) not in ['unavailable','unknown',''] %}
                     {% set node_ok = true %}
                     {% if _node_status_entity | length > 0 %}
-                      {% set node_ok = (states(_node_status_entity) != 'dead') %}
+                      {% set node_ok = (states(_node_status_entity) == 'alive') %}
                     {% endif %}
                     {{ switch_ok and select_ok and node_ok }}
                   timeout:
@@ -804,13 +841,13 @@ sequence:
               _zen71_switch_ok: '{{ states(zen71_switch) not in [''unavailable'',''unknown'',''''] }}'
               _ssm_select_ok: '{{ states(smart_switch_mode_select) not in [''unavailable'',''unknown'',''''] }}'
               _zen71_entity_ok: '{{ _zen71_switch_ok and _ssm_select_ok }}'
-              _node_dead: >-
+              _node_ok: >-
                 {% if _node_status_entity | length > 0 %}
-                  {{ states(_node_status_entity) == 'dead' }}
+                  {{ states(_node_status_entity) == 'alive' }}
                 {% else %}
-                  {{ false }}
+                  {{ true }}
                 {% endif %}
-              _zen71_ok: '{{ _zen71_entity_ok and (not _node_dead) }}'
+              _zen71_ok: '{{ _zen71_entity_ok and _node_ok }}'
           - choose:
               - conditions:
                   - condition: template
@@ -890,7 +927,7 @@ sequence:
           - variables:
               _lights_bad_now: >-
                 {% set ns = namespace(bad=[]) %}
-                {% for e in _lights | default([]) %}
+                {% for e in _check_lights | default([]) %}
                   {% if states(e) in ['unavailable','unknown',''] %}
                     {% set ns.bad = ns.bad + [e] %}
                   {% endif %}
@@ -950,12 +987,22 @@ sequence:
                     continue_on_error: true
                   - delay:
                       milliseconds: '{{ _sbm_toggle_delay_ms }}'
+                  - action: switch.turn_off
+                    target:
+                      entity_id: '{{ zen71_switch }}'
+                    continue_on_error: true
+                  - delay:
+                      milliseconds: '{{ _power_off_duration_ms }}'
                   - action: switch.turn_on
                     target:
                       entity_id: '{{ zen71_switch }}'
                     continue_on_error: true
                   - delay:
                       milliseconds: '{{ _power_on_delay_ms }}'
+                  - action: switch.turn_on
+                    target:
+                      entity_id: '{{ zen71_switch }}'
+                    continue_on_error: true
                   - action: select.select_option
                     target:
                       entity_id: '{{ smart_switch_mode_select }}'
@@ -1036,11 +1083,14 @@ sequence:
           - condition: template
             value_template: >-
               {{ _ensure_ssm
-                 and _ssm_select_ok
-                 and (not _node_dead)
+                 and _zen71_ok
                  and (_ssm_locked_option | length > 0)
                  and (states(smart_switch_mode_select) != _ssm_locked_option) }}
         sequence:
+          - action: switch.turn_on
+            target:
+              entity_id: '{{ zen71_switch }}'
+            continue_on_error: true
           - action: select.select_option
             target:
               entity_id: '{{ smart_switch_mode_select }}'
@@ -1057,9 +1107,17 @@ sequence:
           {% endif %}
         {% endfor %}
         {{ ns.ok }}
+      _check_lights_available_now: >-
+        {% set ns = namespace(ok=[]) %}
+        {% for e in _check_lights | default([]) %}
+          {% if states(e) not in ['unavailable','unknown',''] %}
+            {% set ns.ok = ns.ok + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.ok }}
       _lights_still_missing: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -1087,14 +1145,14 @@ sequence:
   - choose:
       - conditions:
           - condition: template
-            value_template: '{{ _verify_enabled and (_verify_attempts > 0) and (_lights_available_now | length > 0) }}'
+            value_template: '{{ _verify_enabled and (_verify_attempts > 0) and (_check_lights_available_now | length > 0) and (_lights_available_now | length > 0) }}'
         sequence:
           - repeat:
               while:
                 - condition: template
                   value_template: >-
                     {% set ns = namespace(still_off=false) %}
-                    {% for e in _lights_available_now | default([]) %}
+                    {% for e in _check_lights_available_now | default([]) %}
                       {% if states(e) != 'on' %}
                         {% set ns.still_off = true %}
                       {% endif %}
@@ -1104,7 +1162,7 @@ sequence:
                 - variables:
                     _still_off: >-
                       {% set ns = namespace(bad=[]) %}
-                      {% for e in _lights_available_now | default([]) %}
+                      {% for e in _check_lights_available_now | default([]) %}
                         {% if states(e) != 'on' %}
                           {% set ns.bad = ns.bad + [e] %}
                         {% endif %}
@@ -1119,7 +1177,7 @@ sequence:
                   default: []
                 - action: light.turn_on
                   target:
-                    entity_id: '{{ _still_off }}'
+                    entity_id: '{{ _lights_available_now if _using_check_lights else _still_off }}'
                   data:
                     brightness_pct: '{{ _brightness_pct }}'
                     transition: '{{ _transition }}'
@@ -1185,7 +1243,7 @@ sequence:
   - variables:
       _final_missing: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -1224,7 +1282,7 @@ sequence:
   - variables:
       _final_still_off: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) not in ['unavailable','unknown',''] and states(e) != 'on' %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
