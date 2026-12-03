@@ -45,12 +45,15 @@ blueprint:
            per device) to the deduplicated union (preserving order) of
            `mobile_app` devices carrying `notify_label` and devices in
            `notify_device`. Non-`mobile_app` devices on `notify_label` are
-           skipped. Only use devices that receive Companion app notifications; a
-           device without push support stops the remaining sends for that alert.
-           Uses `notify_title` or falls back to the monitored entity's
-           `friendly_name`, with `tag: announce-<entity object_id>`, `group:
-           state-announcements`, `channel: State announcements`, `clickAction:
-           entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+           skipped. Companion device names must be unique after `slugify`: any
+           recipient whose slug is shared by more than one `mobile_app` device
+           is skipped while other recipients continue. Only use devices that
+           receive Companion app notifications; a device without push support
+           stops the remaining sends for that alert. Uses `notify_title` or
+           falls back to the monitored entity's `friendly_name` (or entity ID),
+           with `tag: announce-<entity_id>`, `group: state-announcements`,
+           `channel: State announcements`, `clickAction: entityId:<entity>`,
+           and `url: /?more-info-entity-id=<entity>`.
       • Channel switches (`speaker_switch`, `notify_switch`) are optional:
         empty means always enabled, and a channel is skipped only when its
         switch state is `off` (`unknown` or `unavailable` still runs).
@@ -151,9 +154,13 @@ blueprint:
           description: >
             Optional label whose mobile_app devices receive notifications.
             Non-mobile_app devices with this label are skipped. Combined with
-            Notify Devices and deduplicated. Only use devices that receive
-            Companion app notifications; a device without push support stops
-            the remaining sends for that alert.
+            Notify Devices and deduplicated. Companion device names must be
+            unique after slugify: recipients whose slug is shared by more than
+            one mobile_app device are skipped (other recipients still receive
+            the alert); rename the device in the Companion app (Settings >
+            Companion app > device name) and restart the app. Only use devices
+            that receive Companion app notifications; a device without push
+            support stops the remaining sends for that alert.
           default: ""
           selector:
             label: {}
@@ -162,9 +169,14 @@ blueprint:
           name: Notify Devices (optional)
           description: >
             Optional devices running the Home Assistant Companion app to
-            notify. Combined with Notify Label and deduplicated. Only use
-            devices that receive Companion app notifications; a device without
-            push support stops the remaining sends for that alert.
+            notify. Combined with Notify Label and deduplicated. Companion
+            device names must be unique after slugify: recipients whose slug is
+            shared by more than one mobile_app device are skipped (other
+            recipients still receive the alert); rename the device in the
+            Companion app (Settings > Companion app > device name) and restart
+            the app. Only use devices that receive Companion app notifications;
+            a device without push support stops the remaining sends for that
+            alert.
           default: []
           selector:
             device:
@@ -175,7 +187,7 @@ blueprint:
           name: Notification Title (optional)
           description: >
             Optional title for phone notifications. Leave empty to use the
-            monitored entity's friendly name.
+            monitored entity's friendly name (or entity ID).
           default: ""
           selector:
             text: {}
@@ -390,31 +402,57 @@ actions:
         alias: Phone notifications enabled and at least one recipient resolved
         value_template: "{{ (notify_enabled | bool) and (notify_devices | length > 0) }}"
     then:
+      - variables:
+          ambiguous_notify_slugs: >-
+            {%- set ns = namespace(seen=[], ambiguous=[]) -%}
+            {%- for d in (integration_entities('mobile_app') | map('device_id') | reject('none') | unique) -%}
+              {%- set n = device_attr(d, 'name') -%}
+              {%- if n is string and (n | trim | length > 0) -%}
+                {%- set s = n | slugify -%}
+                {%- if s | length > 0 -%}
+                  {%- if s in ns.seen -%}
+                    {%- if s not in ns.ambiguous -%}
+                      {%- set ns.ambiguous = ns.ambiguous + [s] -%}
+                    {%- endif -%}
+                  {%- else -%}
+                    {%- set ns.seen = ns.seen + [s] -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.ambiguous }}
       - repeat:
           for_each: "{{ notify_devices }}"
           sequence:
-            - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
-              continue_on_error: true
-              data: >-
-                {%- set entity_id = '' if monitored_entity is none else (monitored_entity | string) -%}
-                {%- set object_id = entity_id.split('.', 1)[-1] -%}
-                {%- set raw_title = '' if notify_title_raw is none else (notify_title_raw | string) -%}
-                {%- set friendly = state_attr(entity_id, 'friendly_name') -%}
-                {%- set friendly_str = '' if friendly is none else (friendly | string) -%}
-                {%- set title = (raw_title | trim) if (raw_title | trim | length > 0)
-                    else (friendly_str if (friendly_str | trim | length > 0) else entity_id) -%}
-                {%- set raw_msg = message_a_val if branch == 'a' else message_b_val -%}
-                {%- set msg = '' if raw_msg is none else (raw_msg | string) -%}
-                {{
-                  {
-                    'title': title,
-                    'message': msg,
-                    'data': {
-                      'tag': 'announce-' ~ object_id,
-                      'group': 'state-announcements',
-                      'channel': 'State announcements',
-                      'clickAction': 'entityId:' ~ entity_id,
-                      'url': '/?more-info-entity-id=' ~ entity_id,
-                    }
-                  }
-                }}
+            - if:
+                - condition: template
+                  alias: Recipient has a non-empty unique mobile_app device name slug
+                  value_template: >-
+                    {%- set n = device_attr(repeat.item, 'name') -%}
+                    {%- set s = (n | slugify) if (n is string and (n | trim | length > 0)) else '' -%}
+                    {{ (s | length > 0) and (s not in ambiguous_notify_slugs) }}
+              then:
+                - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+                  continue_on_error: true
+                  data: >-
+                    {%- set entity_id = '' if monitored_entity is none else (monitored_entity | string) -%}
+                    {%- set raw_title = '' if notify_title_raw is none else (notify_title_raw | string) -%}
+                    {%- set friendly = state_attr(entity_id, 'friendly_name') -%}
+                    {%- set friendly_str = '' if friendly is none else (friendly | string) -%}
+                    {%- set title = (raw_title | trim) if (raw_title | trim | length > 0)
+                        else (friendly_str if (friendly_str | trim | length > 0) else entity_id) -%}
+                    {%- set raw_msg = message_a_val if branch == 'a' else message_b_val -%}
+                    {%- set msg = '' if raw_msg is none else (raw_msg | string) -%}
+                    {{
+                      {
+                        'title': title,
+                        'message': msg,
+                        'data': {
+                          'tag': 'announce-' ~ entity_id,
+                          'group': 'state-announcements',
+                          'channel': 'State announcements',
+                          'clickAction': 'entityId:' ~ entity_id,
+                          'url': '/?more-info-entity-id=' ~ entity_id,
+                        }
+                      }
+                    }}

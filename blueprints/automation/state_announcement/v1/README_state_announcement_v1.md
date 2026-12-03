@@ -22,7 +22,8 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
     - Uses `choose` on `branch` to call `tts.speak` (`continue_on_error: true`) with `message_a` or `message_b`. Running speakers first ensures a missing phone notify action cannot abort the run before TTS, while `continue_on_error: true` ensures a TTS error does not block phone notifications.
   - **Phone notifications second (when `notify_switch` is not `off` and at least one recipient resolves):**
     - Resolves recipients as the deduplicated union (preserving order) of `mobile_app` devices carrying `notify_label` and devices in `notify_device` (non-`mobile_app` devices on `notify_label` are skipped).
-    - Sends `announcement_message` as a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (or the monitored entity's `friendly_name`), `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+    - Computes the list of ambiguous `mobile_app` device-name slugs across all `mobile_app` devices (`integration_entities('mobile_app') | map('device_id') | reject('none') | unique`) and skips any recipient whose slug appears more than once (other recipients still receive the alert). Companion device names must be unique after `slugify` because duplicate slugs share one `notify.mobile_app_<slug>` action; to fix a collision, rename the device in the Companion app (**Settings > Companion app > device name**) and restart the app.
+    - Sends the selected message input (`message_a` or `message_b`, rendered as a string directly inside the single `data:` mapping template rather than via `announcement_message`) as a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (falling back to the monitored entity's `friendly_name`, or its entity ID if `friendly_name` is missing/empty), `tag: announce-<entity_id>` (for example `announce-lock.front_door`), `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
     - Only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert.
   - **Channel switches:** Leaving `speaker_switch` or `notify_switch` empty keeps that channel always enabled. A channel is skipped only when its switch state is `off` (`unknown` or `unavailable` still runs).
 - **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a run is actively executing is dropped rather than queued.
@@ -45,9 +46,9 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
 | `tts_entity` | `entity` (`tts`) | required | TTS engine entity (e.g. `tts.piper`) |
 | `media_player` | `entity` (`media_player`, multiple) | required | Media player(s) or speaker group |
 | `cache` | `boolean` | `true` | Whether to cache generated TTS audio |
-| `notify_label` | `label` | `""` | Optional label whose `mobile_app` devices receive notifications |
-| `notify_device` | `device` (`mobile_app`, multiple) | `[]` | Optional Companion app devices to notify (combined with `notify_label`) |
-| `notify_title` | `text` | `""` | Optional notification title (defaults to entity's `friendly_name`) |
+| `notify_label` | `label` | `""` | Optional label whose `mobile_app` devices receive notifications (names must be unique after `slugify`) |
+| `notify_device` | `device` (`mobile_app`, multiple) | `[]` | Optional Companion app devices to notify (combined with `notify_label`; names must be unique after `slugify`) |
+| `notify_title` | `text` | `""` | Optional notification title (falls back to entity's `friendly_name`, or entity ID) |
 | `speaker_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable speakers |
 | `notify_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable phone notifications |
 | `extra_conditions` | `condition` | `[]` | Optional gating conditions (e.g. quiet hours) |
