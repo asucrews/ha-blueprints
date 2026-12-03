@@ -30,7 +30,7 @@
 
       # --- Optional entities ---
 
-      # Person entity used as a confirmation gate (leave "" to disable).
+      # Optional person entity (leave "" to disable).
       # Used for Wi-Fi backup arriving check and close-timer gating.
       person_entity: person.resident
 

@@ -14,8 +14,10 @@
 - Cover entity must not be `unavailable` (checked separately via `garage_door_cover`)
 
 ## Person Gate
-- Confirms presence before acting
-- Used in WiFi backup arriving case (UC5)
+- Optional (leave empty to disable)
+- Close timer (UC3) starts only when the person is empty or `home`
+- Wi-Fi backup arriving case (UC5) uses `not_home`
+- The BLE open (UC1/UC2) has no presence check
 
 ## Time Window
 - `open_after` / `open_before` gate
