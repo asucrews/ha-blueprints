@@ -28,19 +28,27 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `auto_tag_lights` off. Allows re-entry after a manual off to re-enable
   automatic lighting sooner than `lights_off_delay`.
 - **`blocker_released` trigger** watching `blocking_entities` (`to: "off"`,
-  gated with `enabled:` when `blocking_entities` is non-empty). Runs the
-  existing `VACANT -> LIGHTS OFF` branch (`trigger.id in ['lights_off',
-  'blocker_released']`) with existing `override_ok`, `force_ok`, and tag checks
-  (if multiple blockers are configured, `force_ok` waits until all are off),
-  so releasing a blocking entity while already vacant past `lights_off_delay`
-  turns lights off immediately via the configured path (soft-off / OFF hook /
-  verify / fan run-on).
+  gated with `enabled:` when `blocking_entities` is non-empty). Evaluates
+  vacancy duration `vacant_for_s` (`now() - last_changed` of
+  `occupied_effective`, `0` when not `'off'`):
+  - When `vacant_for_s >= lights_off_delay_s`, runs the existing `VACANT -> LIGHTS
+    OFF` branch (`override_ok`, `force_ok`, and tag checks; if multiple blockers
+    are configured, `force_ok` waits until all are off), so releasing a blocking
+    entity while already vacant past `lights_off_delay` turns lights off
+    immediately via the configured path (soft-off / OFF hook / verify / fan
+    run-on).
+  - When `manual_off_hold_release` is enabled (`manual_off_hold_release_s > 0`)
+    and `manual_off_hold_release_s <= vacant_for_s < lights_off_delay_s`, runs
+    the `manual_hold_release` branch instead (all its guards apply; if lights
+    are still on, the release branch does nothing and the pending `lights_off`
+    trigger handles turn-off at `lights_off_delay`). The two branches are
+    mutually exclusive.
 - **Top-level `conditions:` guard** so `mode: restart` cannot cancel in-flight
   runs on early blocker releases or boundary races: passes all other triggers
   unchanged, passes `blocker_released` only when `occupied_effective` is `'off'`
-  and has been `'off'` for at least `lights_off_delay_s` (`now() -
-  last_changed`), and passes `manual_hold_release` only when
-  `occupied_effective` is `'off'`.
+  and `vacant_for_s >= min(manual_off_hold_release_s, lights_off_delay_s)` when
+  `manual_off_hold_release` is enabled (otherwise `>= lights_off_delay_s`), and
+  passes `manual_hold_release` only when `occupied_effective` is `'off'`.
 
 ## [3.3.0] — 2026-12-01 — Pass occupancy_entity to the OFF hook
 

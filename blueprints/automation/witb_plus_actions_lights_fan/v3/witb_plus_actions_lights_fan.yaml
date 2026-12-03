@@ -39,7 +39,9 @@ blueprint:
     GATING
       • blocking_entities: if a blocking entity turns OFF while the room is
         already vacant past lights_off_delay and all blockers are now clear,
-        the normal vacancy-off path runs immediately.
+        the normal vacancy-off path runs immediately; if manual_off_hold_release
+        is enabled and the room is vacant between manual_off_hold_release and
+        lights_off_delay, it runs the manual-off hold release check instead.
       • light_gating_entity: external binary sensor controlling whether lights
         may turn ON. Compute lux, sun, curtains, season etc. externally.
       • fan_vacancy_gate_entity: external binary sensor controlling whether the
@@ -841,7 +843,65 @@ variables:
       0.0
     {%- endif -%}
 
+  manual_off_hold_release_raw: !input manual_off_hold_release
+  manual_off_hold_release_s: >-
+    {%- if manual_off_hold_release_raw is mapping -%}
+      {%- set total = (manual_off_hold_release_raw.get('days', 0) | float(0) * 86400)
+         + (manual_off_hold_release_raw.get('hours', 0) | float(0) * 3600)
+         + (manual_off_hold_release_raw.get('minutes', 0) | float(0) * 60)
+         + (manual_off_hold_release_raw.get('seconds', 0) | float(0))
+         + (manual_off_hold_release_raw.get('milliseconds', 0) | float(0) / 1000) -%}
+      {{ total if total > 0 else 0.0 }}
+    {%- elif manual_off_hold_release_raw is string -%}
+      {%- set s = manual_off_hold_release_raw | trim -%}
+      {%- set neg = s.startswith('-') -%}
+      {%- set body = s[1:] if neg else s -%}
+      {%- set parts = body.split(':') -%}
+      {%- if neg or ('inf' in body | lower) or ('nan' in body | lower) -%}
+        0.0
+      {%- elif parts | length == 3 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- set sec = parts[2] | float(none) -%}
+        {%- if h is not none and m is not none and sec is not none and h >= 0 and m >= 0 and sec >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) + sec -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 2 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- if h is not none and m is not none and h >= 0 and m >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 1 -%}
+        {%- set sec = parts[0] | float(none) -%}
+        {%- if sec is not none and sec > 0 -%}
+          {{ sec }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- else -%}
+        0.0
+      {%- endif -%}
+    {%- elif manual_off_hold_release_raw is number and manual_off_hold_release_raw is not boolean -%}
+      {%- set total = manual_off_hold_release_raw | float(0) -%}
+      {{ total if total > 0 else 0.0 }}
+    {%- else -%}
+      0.0
+    {%- endif -%}
+
   occ: !input occupied_effective
+  vacant_for_s: >-
+    {% if is_state(occ, 'off') and states[occ] is not none %}
+      {{ (now() - states[occ].last_changed).total_seconds() }}
+    {% else %}
+      0.0
+    {% endif %}
 
   lights: !input lights
   lights_on_script: !input lights_on_script
@@ -1034,12 +1094,14 @@ variables:
 
 conditions:
   - condition: template
-    alias: Gate blocker_released and manual_hold_release by vacancy state and elapsed off-delay
+    alias: Gate blocker_released and manual_hold_release by vacancy state and elapsed time
     value_template: >-
       {% set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' %}
       {% if tid == 'blocker_released' %}
-        {{ is_state(occ, 'off')
-           and (now() - states[occ].last_changed).total_seconds() >= (lights_off_delay_s | float(0)) }}
+        {% set delay_s = lights_off_delay_s | float(0) %}
+        {% set release_s = manual_off_hold_release_s | float(0) %}
+        {% set min_s = [release_s, delay_s] | min if release_s > 0 else delay_s %}
+        {{ is_state(occ, 'off') and (vacant_for_s | float(0)) >= min_s }}
       {% elif tid == 'manual_hold_release' %}
         {{ is_state(occ, 'off') }}
       {% else %}
@@ -1390,7 +1452,20 @@ actions:
       # ==========================================================================
       - conditions:
           - condition: trigger
-            id: manual_hold_release
+            id:
+              - manual_hold_release
+              - blocker_released
+          - condition: template
+            value_template: >-
+              {% set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' %}
+              {% if tid == 'blocker_released' %}
+                {% set release_s = manual_off_hold_release_s | float(0) %}
+                {% set delay_s = lights_off_delay_s | float(0) %}
+                {% set vf = vacant_for_s | float(0) %}
+                {{ release_s > 0 and release_s <= vf and vf < delay_s }}
+              {% else %}
+                true
+              {% endif %}
           - condition: template
             value_template: "{{ override_ok }}"
           - condition: template
@@ -1445,6 +1520,14 @@ actions:
             id:
               - lights_off
               - blocker_released
+          - condition: template
+            value_template: >-
+              {% set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' %}
+              {% if tid == 'blocker_released' %}
+                {{ (vacant_for_s | float(0)) >= (lights_off_delay_s | float(0)) }}
+              {% else %}
+                true
+              {% endif %}
           - condition: template
             value_template: "{{ override_ok }}"
           - condition: template

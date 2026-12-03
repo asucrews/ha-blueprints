@@ -41,7 +41,11 @@ Controls lights and fan for a single room based on occupancy state changes from
 - **Blocking entities** — optional `blocking_entities` hold off vacancy-off
   actions while any blocker is ON. When a blocker turns OFF after the room has
   already been vacant for at least `lights_off_delay` (and all blockers are now
-  OFF), the normal vacancy-off path runs immediately.
+  OFF), the normal vacancy-off path runs immediately. When
+  `manual_off_hold_release` is enabled and a blocker turns OFF while vacant
+  between `manual_off_hold_release` and `lights_off_delay`, the manual-off hold
+  release check runs immediately (clearing `auto_tag_lights` if lights are off,
+  or leaving lights ON for `lights_off` at `lights_off_delay`).
 - **Bed suppress** — if a bed sensor is configured and someone is in bed, occupancy
   re-assertion does not turn lights back on.
 - **Light gating** — wire an external `binary_sensor` computed from lux, sun
