@@ -1,0 +1,12 @@
+- id: auto_lock_side_door
+  alias: Side Door Auto Lock When Closed
+  description: >
+    Example auto-lock automation that locks the door 5 seconds after unlock
+    when closed, or delays via a timer while the door is open.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/lock_management_new.yaml
+    input:
+      door_lock: lock.side_door
+      door_sensor: binary_sensor.side_door
+      lock_timer: timer.side_door_auto_lock
