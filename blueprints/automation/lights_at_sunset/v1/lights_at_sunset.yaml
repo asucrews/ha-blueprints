@@ -1,0 +1,163 @@
+blueprint:
+  name: Lights Based on Sun (Offset Restore) (1.1.0)
+  description: |
+    Version: 1.1.0 — see CHANGELOG_lights_at_sunset.md for full version history.
+
+    Turns lights ON 45 minutes before sunset (and at an optional fixed daily
+    time) and OFF 45 minutes after sunrise. Restores lights if they are
+    manually turned OFF during the night phase.
+  homeassistant:
+    min_version: 2025.6.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/lights_at_sunset/v1/lights_at_sunset.yaml
+  author: asucrews
+
+  input:
+    front_lights:
+      name: Primary Lights
+      description: Primary lights to turn on before sunset, off after sunrise, and restore if turned off at night.
+      selector:
+        entity:
+          filter:
+            - domain: light
+          multiple: true
+    garage_lights:
+      name: Secondary Lights
+      description: Secondary lights to turn on before sunset, off after sunrise, and restore independently if turned off at night.
+      selector:
+        entity:
+          filter:
+            - domain: light
+          multiple: true
+    string_lights:
+      name: Accent Lights (Optional)
+      description: Optional accent lights turned on with the primary lights and turned off after sunrise.
+      default: []
+      selector:
+        entity:
+          filter:
+            - domain: light
+          multiple: true
+    sun_phase_sensor:
+      name: Sun Phase Sensor
+      description: Sensor reporting the current sun phase; manual-off restore runs when this sensor is in state "night".
+      selector:
+        entity:
+          filter:
+            - domain: sensor
+    fixed_on_time:
+      name: Fixed Turn-On Time (Optional)
+      description: Optional fixed daily time (HH:MM:SS) to also turn all configured lights on. Leave empty to disable.
+      default: ""
+      selector:
+        time: {}
+
+trigger_variables:
+  fixed_on_time: !input fixed_on_time
+
+trigger:
+  - trigger: sun
+    event: sunset
+    offset: "-00:45:00"
+    id: sunset_offset
+  - trigger: sun
+    event: sunrise
+    offset: "00:45:00"
+    id: sunrise_offset
+  - trigger: state
+    entity_id: !input front_lights
+    to: "off"
+    id: front_door_manual_off
+  - trigger: state
+    entity_id: !input garage_lights
+    to: "off"
+    id: garage_door_manual_off
+  - trigger: template
+    value_template: >-
+      {% set t = fixed_on_time | default('', true) | string | trim %}
+      {% if t != '' %}
+        {% set target = today_at(t) %}
+        {{ now().hour == target.hour and now().minute == target.minute }}
+      {% else %}
+        {{ false }}
+      {% endif %}
+    id: now
+
+action:
+  - choose:
+      - conditions:
+          - condition: or
+            conditions:
+              - condition: trigger
+                id: sunset_offset
+              - condition: trigger
+                id: now
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: !input front_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+          - action: light.turn_on
+            target:
+              entity_id: !input string_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+          - action: light.turn_on
+            target:
+              entity_id: !input garage_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+
+      - conditions:
+          - condition: trigger
+            id: sunrise_offset
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: !input front_lights
+          - action: light.turn_off
+            target:
+              entity_id: !input string_lights
+          - action: light.turn_off
+            target:
+              entity_id: !input garage_lights
+
+      - conditions:
+          - condition: trigger
+            id: front_door_manual_off
+          - condition: state
+            entity_id: !input sun_phase_sensor
+            state: "night"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: !input front_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+          - action: light.turn_on
+            target:
+              entity_id: !input string_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+
+      - conditions:
+          - condition: trigger
+            id: garage_door_manual_off
+          - condition: state
+            entity_id: !input sun_phase_sensor
+            state: "night"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: !input garage_lights
+            data:
+              brightness_pct: 100
+              color_temp_kelvin: 6500
+
+mode: single

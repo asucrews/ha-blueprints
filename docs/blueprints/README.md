@@ -19,6 +19,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `smart_dimmer.yaml` | automation | `v1.0.0` | `2025.6.0` | `smart_dimmer.md` |
 | `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
 | `6_speed_fan.yaml` | automation | `v1.1.0` | `2025.6.0` | `6_speed_fan.md` |
+| `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -80,6 +81,10 @@ This folder contains implementation-focused documentation for the active bluepri
 13. [6 Speed Ceiling Fan Remote](./6_speed_fan.md)
     - Source: `blueprints/automation/6_speed_fan/v1/6_speed_fan.yaml`
     - Example: `examples/6_speed_fan/living_room_automation.yaml`
+
+14. [Lights Based on Sun (Offset Restore)](./lights_at_sunset.md)
+    - Source: `blueprints/automation/lights_at_sunset/v1/lights_at_sunset.yaml`
+    - Example: `examples/lights_at_sunset/exterior_lights_automation.yaml`
 
 ## Script Blueprints
 
