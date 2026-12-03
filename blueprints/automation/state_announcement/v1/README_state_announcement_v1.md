@@ -17,13 +17,13 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
   3. Evaluates optional `extra_conditions` (default `[]`), which gate both phone and speaker channels.
 - **Actions:**
   - Repeats the safe transition guard first (`if` missing `trigger`/`to_state`/`from_state`, prior `unavailable`/`unknown`, or `from_state.state == to_state.state` → `stop`), so manual runs (including UI "Run" with `skip_condition: true`) do nothing cleanly without errors.
-  - Selects `announcement_message` once (`message_a` when `trigger.to_state.state == state_a` and `message_a` is non-empty, or `message_b` when `state_b` is non-empty, `trigger.to_state.state == state_b`, and `message_b` is non-empty; otherwise stops cleanly).
-  - **Phone notifications first (when `notify_switch` is not `off` and at least one recipient resolves):**
+  - Evaluates `branch` (`a`, `b`, or empty) in a single template comparing original state strings (`state_a`, or non-empty `state_b`, with a non-empty corresponding message) and resolves `announcement_message`; stops cleanly if `branch` or `announcement_message` is empty.
+  - **Speaker announcement first (when `speaker_switch` is not `off`):**
+    - Uses `choose` on `branch` to call `tts.speak` (`continue_on_error: true`) with `message_a` or `message_b`. Running speakers first ensures a missing phone notify action cannot abort the run before TTS, while `continue_on_error: true` ensures a TTS error does not block phone notifications.
+  - **Phone notifications second (when `notify_switch` is not `off` and at least one recipient resolves):**
     - Resolves recipients as the deduplicated union (preserving order) of `mobile_app` devices carrying `notify_label` and devices in `notify_device` (non-`mobile_app` devices on `notify_label` are skipped).
-    - Sends a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (or the monitored entity's `friendly_name`), `announcement_message`, `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+    - Sends `announcement_message` as a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (or the monitored entity's `friendly_name`), `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
     - Only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert.
-  - **Speaker announcement second (when `speaker_switch` is not `off`):**
-    - Calls `tts.speak` with `announcement_message`. Running phone notifications first ensures a slow or failing speaker never delays or blocks phone alerts.
   - **Channel switches:** Leaving `speaker_switch` or `notify_switch` empty keeps that channel always enabled. A channel is skipped only when its switch state is `off` (`unknown` or `unavailable` still runs).
 - **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a run is actively executing is dropped rather than queued.
 

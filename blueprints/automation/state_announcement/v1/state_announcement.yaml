@@ -29,23 +29,28 @@ blueprint:
         update `last_triggered`.
       • Evaluates optional `extra_conditions` (for example quiet-hours or
         presence checks) before sending to either channel.
-      • Computes the selected message (`message_a` for `state_a`, `message_b`
-        for non-empty `state_b`) once in `actions`, then runs enabled channels:
-        1. Phone notifications (when `notify_switch` is not `off` and at least
-           one recipient resolves): sends a normal-priority Companion app
-           notification (`continue_on_error: true` per device) to the
-           deduplicated union (preserving order) of `mobile_app` devices
-           carrying `notify_label` and devices in `notify_device`. Non-`mobile_app`
-           devices on `notify_label` are skipped. Only use devices that receive
-           Companion app notifications; a device without push support stops the
-           remaining sends for that alert. Uses `notify_title` or falls back to
-           the monitored entity's `friendly_name`, with `tag:
-           announce-<entity object_id>`, `group: state-announcements`,
-           `channel: State announcements`, `clickAction: entityId:<entity>`,
-           and `url: /?more-info-entity-id=<entity>`.
-        2. Speaker announcement (when `speaker_switch` is not `off`): calls
-           `tts.speak` with the selected message. Running phones first ensures a
-           slow or failing speaker never delays or blocks phone alerts.
+      • Evaluates `branch` (`a`, `b`, or empty) in a single template comparing
+        the original state strings (preventing per-variable type coercion) and
+        stops cleanly if `branch` or the selected message is empty, then runs
+        enabled channels in order:
+        1. Speaker announcement (when `speaker_switch` is not `off`): uses
+           `choose` on `branch` to call `tts.speak` (`continue_on_error: true`)
+           with `message_a` or `message_b`. Running speakers first ensures a
+           missing phone notify action cannot abort the run before TTS, while
+           `continue_on_error: true` ensures a TTS error does not block phone
+           notifications.
+        2. Phone notifications (when `notify_switch` is not `off` and at least
+           one recipient resolves): sends the selected message as a
+           normal-priority Companion app notification (`continue_on_error: true`
+           per device) to the deduplicated union (preserving order) of
+           `mobile_app` devices carrying `notify_label` and devices in
+           `notify_device`. Non-`mobile_app` devices on `notify_label` are
+           skipped. Only use devices that receive Companion app notifications; a
+           device without push support stops the remaining sends for that alert.
+           Uses `notify_title` or falls back to the monitored entity's
+           `friendly_name`, with `tag: announce-<entity object_id>`, `group:
+           state-announcements`, `channel: State announcements`, `clickAction:
+           entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
       • Channel switches (`speaker_switch`, `notify_switch`) are optional:
         empty means always enabled, and a channel is skipped only when its
         switch state is `off` (`unknown` or `unavailable` still runs).
@@ -316,16 +321,24 @@ actions:
       - stop: No valid state transition to announce.
 
   - variables:
-      to_state_val: "{{ trigger.to_state.state }}"
-      a_state: "{{ '' if state_a_val is none else (state_a_val | string) }}"
-      b_state: "{{ '' if state_b_val is none else (state_b_val | string) }}"
-      a_msg: "{{ '' if message_a_val is none else (message_a_val | string) }}"
-      b_msg: "{{ '' if message_b_val is none else (message_b_val | string) }}"
+      branch: >-
+        {%- set a = '' if state_a_val is none else (state_a_val | string) -%}
+        {%- set b = '' if state_b_val is none else (state_b_val | string) -%}
+        {%- set a_msg = '' if message_a_val is none else (message_a_val | string) -%}
+        {%- set b_msg = '' if message_b_val is none else (message_b_val | string) -%}
+        {%- set to_state = trigger.to_state.state | string -%}
+        {%- if (a | trim | length > 0) and to_state == a and (a_msg | trim | length > 0) -%}
+          a
+        {%- elif (b | trim | length > 0) and to_state == b and (b_msg | trim | length > 0) -%}
+          b
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
       announcement_message: >-
-        {%- if (a_state | trim | length > 0) and to_state_val == a_state and (a_msg | trim | length > 0) -%}
-          {{ a_msg }}
-        {%- elif (b_state | trim | length > 0) and to_state_val == b_state and (b_msg | trim | length > 0) -%}
-          {{ b_msg }}
+        {%- if branch == 'a' -%}
+          {{ '' if message_a_val is none else (message_a_val | string) }}
+        {%- elif branch == 'b' -%}
+          {{ '' if message_b_val is none else (message_b_val | string) }}
         {%- else -%}
           {{ '' }}
         {%- endif -%}
@@ -338,11 +351,45 @@ actions:
   - if:
       - condition: template
         alias: Stop cleanly when state or message does not match
-        value_template: "{{ announcement_message | trim | length == 0 }}"
+        value_template: "{{ (branch not in ['a', 'b']) or (announcement_message | string | trim | length == 0) }}"
     then:
       - stop: No matching state or non-empty message to announce.
 
-  # Send phone notifications before TTS so a slow or failing speaker never blocks phone alerts.
+  # Speak first so a missing phone notify action cannot abort the run before TTS.
+  - if:
+      - condition: template
+        alias: Speaker announcements enabled
+        value_template: "{{ speaker_enabled | bool }}"
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                alias: Entered State A
+                value_template: "{{ branch == 'a' }}"
+            sequence:
+              - action: tts.speak
+                continue_on_error: true
+                target:
+                  entity_id: !input tts_entity
+                data:
+                  cache: !input cache
+                  media_player_entity_id: !input media_player
+                  message: !input message_a
+
+          - conditions:
+              - condition: template
+                alias: Entered State B
+                value_template: "{{ branch == 'b' }}"
+            sequence:
+              - action: tts.speak
+                continue_on_error: true
+                target:
+                  entity_id: !input tts_entity
+                data:
+                  cache: !input cache
+                  media_player_entity_id: !input media_player
+                  message: !input message_b
+
   - if:
       - condition: template
         alias: Phone notifications enabled and at least one recipient resolved
@@ -362,16 +409,3 @@ actions:
                   channel: State announcements
                   clickAction: "entityId:{{ monitored_entity }}"
                   url: "/?more-info-entity-id={{ monitored_entity }}"
-
-  - if:
-      - condition: template
-        alias: Speaker announcements enabled
-        value_template: "{{ speaker_enabled | bool }}"
-    then:
-      - action: tts.speak
-        target:
-          entity_id: !input tts_entity
-        data:
-          cache: !input cache
-          media_player_entity_id: !input media_player
-          message: "{{ announcement_message }}"

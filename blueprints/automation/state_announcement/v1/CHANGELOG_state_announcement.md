@@ -11,8 +11,8 @@ Add optional Companion app phone notifications and independent per-channel switc
   - Sets normal-priority notification metadata: `tag: announce-<entity object_id>`, `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
 - Added **Channel switches** section (`speaker_switch`, `notify_switch`, optional `input_boolean` selectors defaulting to `""`):
   - Empty means always enabled; a channel is skipped only when its switch state is `off` (`unknown`/`unavailable` still runs so a broken helper does not silence announcements).
-- Runs phone notifications before `tts.speak` so a slow or failing speaker does not delay or block phone alerts; `extra_conditions` still gate both channels and `mode: single` is preserved.
-- Computes the selected `announcement_message` once in `actions` after the manual-run/transition `stop` guard instead of duplicating channel steps across branches.
+- Runs speaker announcement (`tts.speak` via `choose` on `branch`, with `continue_on_error: true`) first, followed by phone notifications, so a missing phone notify action cannot abort the run before TTS and a TTS error does not block phone alerts; `extra_conditions` still gate both channels and `mode: single` is preserved.
+- Computes `branch` (`a` / `b` / empty) in a single template comparing original state strings (preventing per-variable type coercion) and `announcement_message` once in `actions` after the manual-run/transition `stop` guard, then speaks `!input message_a` / `!input message_b` via `choose` on `branch` and sends `announcement_message` to phones.
 
 ## v1.0.0
 
