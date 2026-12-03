@@ -1,0 +1,111 @@
+# WITB Lights Hook Scripts (Zooz ZEN71 Profile)
+
+This folder includes script blueprints used as ON/OFF hook implementations for WITB / WITB+ Actions when smart bulbs sit behind a Zooz ZEN71 Z-Wave switch configured in Smart Switch Mode (`Local and Z-Wave control disabled`, so the relay stays locked ON and paddles send scene events).
+
+## Files
+
+- `witb_lights_on_hook_zen71.yaml` (`v1.0.0`, min HA `2025.4.0`)
+- `witb_lights_off_hook_zen71.yaml` (`v1.0.0`, min HA `2025.4.0`)
+- `CHANGELOG_witb_lights_hooks_zen71.md`
+- `witb_profile_package_template.yaml` (optional helper package template for per-room power-cycle cooldown/last-reset tracking)
+
+## Purpose & Hardware Notes
+
+- **No raw parameter writes:** Smart Switch Mode is managed solely through the Z-Wave JS `select` entity (`select.select_option`), using option labels rather than raw Z-Wave configuration parameter numbers.
+- **Switch on/off state is never a power indicator:** On a ZEN71 with Smart Switch Mode locked, `switch.example_light_switch` reports paddle state (for example `'off'` while bulbs are powered). Health checks evaluate Z-Wave node status (`!= 'dead'`) and entity availability (`not in ['unavailable', 'unknown', '']`), and never gate on the switch's `'on'`/`'off'` state.
+- **ON hook power-cycle recovery:** When bulbs are unavailable/unknown, the ON hook can automatically power-cycle the relay (bounded by cooldown and ping recovery).
+- **OFF hook never power-cycles:** Unreachable bulbs are already dark and the relay never cuts bulb power, so the OFF hook only ensures Smart Switch Mode is locked, pings Z-Wave if needed, turns off reachable bulbs, and verifies/rechecks.
+
+## Payload Contract (`fields:`)
+
+Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can pass per-call overrides via `fields:`. When a field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs so the hooks also work stand-alone (for example from a paddle scene automation).
+
+- **ON hook (`witb_lights_on_hook_zen71.yaml`, v1.0.0):**
+  - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
+  - `brightness_pct` (optional, integer percent `0`–`100`): skips `fixed` / `day_night` computation. Applies `| int(100)`, so fractions are truncated and non-numeric values fall back to `100`.
+  - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
+  - `is_night` (optional, boolean): overrides the configured night time-window check (`day_night` mode when `brightness_pct` is omitted) and notification context.
+  - `reason` (optional, text): caller branch label included in power-event notifications.
+  - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`): when set, every bulb `light.turn_on` command (and starting a new power-cycle) is skipped and the script stops if the entity's state is not `'on'`. An in-progress power-cycle finishes re-locking Smart Switch Mode before stopping subsequent light commands.
+
+- **OFF hook (`witb_lights_off_hook_zen71.yaml`, v1.0.0):**
+  - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
+  - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
+  - `reason` (optional, text): caller branch label included in power-event notifications.
+  - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`): when set, every bulb `light.turn_off` command is skipped and the script stops if the entity's state is `'on'`.
+
+> **WITB+ Actions note:** When called from WITB+ Actions, list the room's lights in WITB's `lights` input as well as the hook's fallback `lights` input, because WITB's initial vacancy-off decision checks `any_light_on` from that list.
+
+## Blueprint Inputs
+
+### Core (ON & OFF)
+
+- `zen71_switch` (required, `zwave_js` `switch` entity, e.g., `switch.example_light_switch`): ZEN71 switch entity used for power-cycle `switch.turn_on` calls (ON hook), availability checks, and reset event attribution (`switch_entity`).
+- `smart_switch_mode_select` (required, `select` entity, e.g., `select.example_light_switch_smart_switch_mode`): Z-Wave JS "Smart switch mode" select entity.
+- `lights` (default `[]`): fallback `light` entity list when caller `lights` is empty/omitted.
+- `transition` (default `0`): fallback transition in seconds.
+
+### Brightness — inputs mode (ON only)
+
+Used when the `brightness_pct` payload field is omitted:
+
+- `brightness_mode` (`fixed` | `day_night`, default `fixed`)
+- `brightness_pct` (default `100`): used in `fixed` mode.
+- `brightness_day_pct` (default `100`), `brightness_night_pct` (default `10`)
+- `brightness_day_helper`, `brightness_night_helper` (optional `input_number` overrides)
+- `night_start_time` (default `'22:00:00'`), `night_end_time` (default `'06:00:00'`)
+- `night_start_helper`, `night_end_helper` (optional `input_datetime` overrides)
+
+### Smart Switch Mode & Power-Cycle
+
+- Both hooks:
+  - `ensure_smart_switch_mode` (default `true`): selects `smart_switch_mode_locked_option` when the select entity is available and not already on that option.
+  - `smart_switch_mode_locked_option` (default `'Local and Z-Wave control disabled'`)
+- ON hook only:
+  - `smart_switch_mode_unlocked_option` (default `'Local and Z-Wave control enabled'`)
+  - `reset_power_if_unavailable` (default `true`): enables power-cycle recovery when any bulb is `unavailable`/`unknown`.
+  - `sbm_last_reset_helper` (default `''`): optional `input_datetime.*` or template timestamp sensor used to enforce cooldown.
+  - `sbm_reset_event_type` (default `witb_switch_light_profile_sbm_reset`): event fired on power-cycle with `switch_entity: <zen71_switch>`.
+  - `sbm_reset_cooldown_s` (default `600`), `sbm_reset_cooldown_helper` (optional `input_number` override).
+  - `sbm_toggle_delay_ms` (default `300`): delay after selecting the unlocked option before `switch.turn_on`.
+  - `sbm_skip_if_recovered` (default `true`): skips power-cycle if missing bulbs recovered before the cycle starts.
+
+### Reliability
+
+- `zen71_node_status` (optional `zwave_js` `sensor`), `zen71_ping_button` (optional `zwave_js` `button`)
+- `ping_attempts` (default `2`), `ping_timeout_s` (default `8`), `ping_retry_delay_s` (default `1`)
+- ON hook only: `power_on_delay_ms` (default `250`), `availability_timeout_s` (default `10`), `settle_after_rejoin_ms` (default `750`)
+- `recheck_enabled` (default `true`), `recheck_interval_s` (default `10`), `recheck_attempts` (default `6`), `recheck_only_if_any_missing` (default `true`)
+- `verify_enabled` (default `true`), `verify_attempts` (default `3`), `verify_delay_ms` (default `600`)
+
+### Notifications
+
+- `notify_enabled` (default `true`), `notify_mode` (`persistent` | `notify` | `both`, default `persistent`), `notify_service` (default `''`), `notify_prefix` (default `WITB`)
+- `notify_notification_id` (default `witb_zen71_switch_bulb_on` / `witb_zen71_switch_bulb_off`), `clear_status_notifications_on_success` (default `true`)
+
+## Power-Cycle Behaviour (ON Hook)
+
+When `reset_power_if_unavailable` is enabled, at least one target bulb is `unavailable` or `unknown`, the ZEN71 device is reachable (checked via `zen71_node_status != 'dead'` and availability of `zen71_switch` + `smart_switch_mode_select`, after Z-Wave ping if needed), and the reset cooldown has elapsed:
+
+1. Records reset bookkeeping (`input_datetime.set_datetime` if `sbm_last_reset_helper` is an `input_datetime.*`, and fires `sbm_reset_event_type` — default `witb_switch_light_profile_sbm_reset` — with `event_data.switch_entity = zen71_switch`).
+2. Calls `switch.turn_on` on `zen71_switch` to sync the reported state so unlocking Smart Switch Mode cannot drop the relay.
+3. Selects `smart_switch_mode_unlocked_option` on `smart_switch_mode_select`.
+4. Waits `sbm_toggle_delay_ms`, calls `switch.turn_on` on `zen71_switch`, and waits `power_on_delay_ms`.
+5. **Always** re-selects `smart_switch_mode_locked_option` on `smart_switch_mode_select` (`continue_on_error: true` on all middle steps ensures the re-lock step always runs even if an earlier step failed).
+6. Checks `occupancy_entity` (if provided, an in-progress cycle finishes re-locking before stopping), then waits up to `availability_timeout_s` for missing bulbs to rejoin plus `settle_after_rejoin_ms`, before running `light.turn_on`, verify retries, recheck loop, and notifications.
+
+## Cooldown Package Pattern
+
+To enforce the 10-minute (600 s) power-cycle cooldown across runs using a template timestamp sensor, reuse [`witb_profile_package_template.yaml`](./witb_profile_package_template.yaml) for each ZEN71 room:
+
+- Set the `witb_switch_light_profile_sbm_reset` event trigger's `event_data.switch_entity` filter to the room's ZEN71 `switch` entity (for example `switch.example_light_switch`) so resets in one room do not update other rooms' cooldown sensors on the shared Home Assistant event bus:
+
+```yaml
+- trigger:
+    - platform: event
+      event_type: witb_switch_light_profile_sbm_reset
+      event_data:
+        switch_entity: switch.example_light_switch
+```
+
+- Point the ON hook script's `sbm_last_reset_helper` to that room's last-reset timestamp sensor and `sbm_reset_cooldown_helper` to its `input_number` cooldown helper. (The OFF hook never power-cycles, so it does not require reset/cooldown helpers.)

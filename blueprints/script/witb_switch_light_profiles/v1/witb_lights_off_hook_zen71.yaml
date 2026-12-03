@@ -1,0 +1,818 @@
+blueprint:
+  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.0'
+  description: |
+    Version: 1.0.0 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+
+    Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind a
+    Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
+    where the relay stays locked ON and paddles only send scene events). The switch's on/off
+    state reports paddle state rather than bulb power, so this script never gates on it and
+    never power-cycles the relay (unreachable bulbs are already dark and the relay never cuts
+    bulb power).
+
+    Execution order:
+    - Z-Wave health check: checks node status and switch/select entity availability (never the switch's on/off state). If unreachable and ensure_smart_switch_mode is enabled, pings via the Z-Wave JS Ping button before proceeding. Notifies if ping fails.
+    - Ensure Smart Switch Mode locked: optionally selects the locked Smart Switch Mode option when the select entity is available and not already on that option.
+    - Turn off available bulbs: sends light.turn_off with the configured transition to all reachable bulbs.
+    - Verify and retry: re-sends the OFF command to any bulb that didn't respond, up to verify_attempts times. Exits early when all confirm off.
+    - Recheck loop: polls unavailable bulbs on a configurable interval for up to recheck_attempts cycles and turns off any that come back ON. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
+    - Notifications: reports unavailable bulbs, Z-Wave issues, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
+
+    Optional script fields (override the corresponding blueprint inputs when passed):
+    - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
+    - transition (float, seconds): replaces configured transition input.
+    - reason (string): passed through for notification context.
+    - occupancy_entity (entity, binary_sensor or input_boolean): when set, every bulb light.turn_off command is skipped and the script stops if this entity's state is 'on'.
+
+    See CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_zen71.yaml
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    core:
+      name: Core
+      icon: mdi:lightbulb-off
+      input:
+        zen71_switch:
+          name: ZEN71 switch entity
+          description: >
+            Select the switch entity belonging to the Zooz ZEN71 device (e.g. switch.example_light_switch).
+            Used for availability checks and diagnostics; its on/off state is never gated on.
+          selector:
+            entity:
+              domain: switch
+              integration: zwave_js
+              multiple: false
+        smart_switch_mode_select:
+          name: Smart Switch Mode select entity
+          description: >
+            Select the Z-Wave JS "Smart switch mode" select entity for the ZEN71 (e.g.
+            select.example_light_switch_smart_switch_mode).
+          selector:
+            entity:
+              domain: select
+              multiple: false
+        lights:
+          name: Lights to control
+          description: List of light entity_ids to turn off. (Passed by WITB+ Actions)
+          selector:
+            entity:
+              domain: light
+              multiple: true
+          default: []
+        transition:
+          name: Transition (seconds)
+          description: Transition time in seconds. Optional; defaults to 0.
+          selector:
+            number:
+              min: 0
+              max: 60
+              mode: slider
+              step: 0.5
+          default: 0
+    sbm:
+      name: Smart Switch Mode
+      icon: mdi:toggle-switch
+      input:
+        ensure_smart_switch_mode:
+          name: Ensure Smart Switch Mode locked
+          description: >
+            If enabled, selects the locked Smart Switch Mode option when the select entity is available and not
+            already on that option.
+          default: true
+          selector:
+            boolean: {}
+        smart_switch_mode_locked_option:
+          name: Smart Switch Mode locked option
+          description: Option label that keeps the ZEN71 relay locked ON (paddles send scenes only).
+          default: 'Local and Z-Wave control disabled'
+          selector:
+            text: {}
+    reliability:
+      name: Reliability
+      icon: mdi:shield-check
+      collapsed: true
+      input:
+        zen71_node_status:
+          name: ZEN71 node status sensor (optional)
+          description: >
+            Optional: The Z-Wave JS "Node status" sensor for this device (often disabled by default). When provided,
+            we'll treat state "dead" as not reachable.
+          default: ''
+          selector:
+            entity:
+              domain: sensor
+              integration: zwave_js
+              multiple: false
+        zen71_ping_button:
+          name: ZEN71 ping button (optional)
+          description: >
+            Optional: The Z-Wave JS "Ping" button entity for this device. This is the modern replacement for the
+            deprecated zwave_js.ping service.
+          default: ''
+          selector:
+            entity:
+              domain: button
+              integration: zwave_js
+              multiple: false
+        ping_attempts:
+          name: Ping attempts
+          description: How many times to press the ping button (harmless if already reachable).
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 10
+              mode: slider
+              step: 1
+        ping_timeout_s:
+          name: Ping wait timeout (seconds)
+          description: How long to wait after each ping for the device to become reachable.
+          default: 8
+          selector:
+            number:
+              min: 1
+              max: 60
+              mode: slider
+              step: 1
+              unit_of_measurement: s
+        ping_retry_delay_s:
+          name: Delay between pings (seconds)
+          description: Pause between ping attempts.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 10
+              mode: slider
+              step: 1
+              unit_of_measurement: s
+        recheck_enabled:
+          name: Recheck loop enabled
+          description: If enabled, re-check bulbs after the initial attempt and turn off any that recover ON.
+          default: true
+          selector:
+            boolean: {}
+        recheck_interval_s:
+          name: Recheck interval (seconds)
+          description: Time between rechecks.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              mode: slider
+              step: 1
+              unit_of_measurement: s
+        recheck_attempts:
+          name: Recheck attempts
+          description: How many times to recheck (total window = interval * attempts). Set 0 to disable.
+          default: 6
+          selector:
+            number:
+              min: 0
+              max: 60
+              mode: slider
+              step: 1
+        recheck_only_if_any_missing:
+          name: Recheck only if any missing
+          description: >
+            If enabled, the recheck loop will only run when at least one bulb is still unavailable/unknown after the
+            initial OFF attempt.
+          default: true
+          selector:
+            boolean: {}
+        verify_enabled:
+          name: Verify & retry enabled
+          description: If enabled, verify lights reached the desired state and retry a few times.
+          default: true
+          selector:
+            boolean: {}
+        verify_attempts:
+          name: Verify attempts
+          description: How many verification retries to run after the initial command.
+          default: 3
+          selector:
+            number:
+              min: 0
+              max: 10
+              mode: slider
+              step: 1
+        verify_delay_ms:
+          name: Verify delay (ms)
+          description: Delay between verification retries.
+          default: 600
+          selector:
+            number:
+              min: 0
+              max: 5000
+              mode: slider
+              step: 50
+              unit_of_measurement: ms
+    notifications:
+      name: Notifications
+      icon: mdi:bell
+      collapsed: true
+      input:
+        notify_enabled:
+          name: Enable notifications
+          default: true
+          selector:
+            boolean: {}
+        notify_mode:
+          name: Notification mode
+          default: persistent
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Persistent notification
+                  value: persistent
+                - label: Notify service
+                  value: notify
+                - label: Both
+                  value: both
+        notify_service:
+          name: Notify service (optional)
+          description: Full service name like notify.mobile_app_your_phone. Used when notify_mode=notify/both.
+          default: ''
+          selector:
+            text: {}
+        notify_prefix:
+          name: Notification title prefix
+          default: WITB
+          selector:
+            text: {}
+        notify_notification_id:
+          name: Persistent notification id
+          description: >
+            Used for persistent notifications so updates replace prior messages instead of creating spam. Set
+            a unique value per room/script if you don't want rooms to overwrite each other.
+          default: witb_zen71_switch_bulb_off
+          selector:
+            text: {}
+        clear_status_notifications_on_success:
+          name: Clear status notification on success
+          default: true
+          selector:
+            boolean: {}
+          description: Dismiss *_status persistent notification when healthy.
+mode: restart
+fields:
+  lights:
+    name: Lights
+    description: Optional light entity IDs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
+    required: false
+    selector:
+      entity:
+        domain: light
+        multiple: true
+  transition:
+    name: Transition (seconds)
+    description: Optional transition time in seconds. Replaces the configured transition input when passed.
+    required: false
+    selector:
+      number:
+        min: 0
+        max: 60
+        mode: slider
+        step: 0.5
+  reason:
+    name: Reason
+    description: Optional caller reason string for notification context.
+    required: false
+    selector:
+      text: {}
+  occupancy_entity:
+    name: Occupancy entity
+    description: Optional occupancy entity (binary_sensor or input_boolean). When set, every bulb light.turn_off command is skipped and the script stops if this entity is 'on'.
+    required: false
+    selector:
+      entity:
+        domain:
+          - binary_sensor
+          - input_boolean
+        multiple: false
+sequence:
+  - variables:
+      zen71_switch: !input zen71_switch
+      smart_switch_mode_select: !input smart_switch_mode_select
+      cfg_lights: !input lights
+      cfg_transition: !input transition
+      ensure_smart_switch_mode: !input ensure_smart_switch_mode
+      smart_switch_mode_locked_option: !input smart_switch_mode_locked_option
+      zen71_node_status: !input zen71_node_status
+      zen71_ping_button: !input zen71_ping_button
+      ping_attempts: !input ping_attempts
+      ping_timeout_s: !input ping_timeout_s
+      ping_retry_delay_s: !input ping_retry_delay_s
+      recheck_enabled: !input recheck_enabled
+      recheck_interval_s: !input recheck_interval_s
+      recheck_attempts: !input recheck_attempts
+      recheck_only_if_any_missing: !input recheck_only_if_any_missing
+      verify_enabled: !input verify_enabled
+      verify_attempts: !input verify_attempts
+      verify_delay_ms: !input verify_delay_ms
+      notify_enabled: !input notify_enabled
+      notify_mode: !input notify_mode
+      notify_service: !input notify_service
+      notify_prefix: !input notify_prefix
+      notify_notification_id: !input notify_notification_id
+      clear_status_notifications_on_success: !input clear_status_notifications_on_success
+  - variables:
+      _transition: >-
+        {% if transition is defined and transition is not none and transition != '' %}
+          {{ transition | float(0) }}
+        {% else %}
+          {{ cfg_transition | default(0, true) | float(0) }}
+        {% endif %}
+      _recheck_enabled: '{{ recheck_enabled | default(true) }}'
+      _recheck_interval_s: '{{ recheck_interval_s | default(10) | int(10) }}'
+      _recheck_attempts: '{{ recheck_attempts | default(6) | int(6) }}'
+      _recheck_only_if_any_missing: '{{ recheck_only_if_any_missing | default(true) }}'
+      _ensure_ssm: '{{ ensure_smart_switch_mode | default(true) }}'
+      _ssm_locked_option: '{{ smart_switch_mode_locked_option | default(''Local and Z-Wave control disabled'', true) }}'
+      _node_status_entity: '{{ zen71_node_status | default('''') }}'
+      _ping_button: '{{ zen71_ping_button | default('''') }}'
+      _ping_attempts: '{{ ping_attempts | default(2) | int(2) }}'
+      _ping_timeout_s: '{{ ping_timeout_s | default(8) | int(8) }}'
+      _ping_retry_delay_s: '{{ ping_retry_delay_s | default(1) | int(1) }}'
+      _notify_enabled: '{{ notify_enabled | default(true) }}'
+      _notify_mode: '{{ notify_mode | default(''persistent'') }}'
+      _notify_service: '{{ notify_service | default('''') }}'
+      _notify_prefix: '{{ notify_prefix | default(''WITB'') }}'
+      _notify_id_power: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_power'' }}'
+      _notify_id_device: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_device'' }}'
+      _notify_id_status: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_status'' }}'
+      _verify_enabled: '{{ verify_enabled | default(true) }}'
+      _verify_attempts: '{{ verify_attempts | default(3) | int(3) }}'
+      _verify_delay_ms: '{{ verify_delay_ms | default(600) | int(600) }}'
+      _lights: >-
+        {% if lights is defined and lights is not none and lights != '' and (lights | length > 0) %}
+          {{ [lights] if lights is string else lights }}
+        {% else %}
+          {{ [cfg_lights] if cfg_lights is string else (cfg_lights | default([], true)) }}
+        {% endif %}
+      _lights_bad_initial: >-
+        {% set ns = namespace(bad=[]) %}
+        {% for e in _lights | default([]) %}
+          {% if states(e) in ['unavailable','unknown',''] %}
+            {% set ns.bad = ns.bad + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.bad }}
+      _zen71_switch_ok: '{{ states(zen71_switch) not in [''unavailable'',''unknown'',''''] }}'
+      _ssm_select_ok: '{{ states(smart_switch_mode_select) not in [''unavailable'',''unknown'',''''] }}'
+      _zen71_entity_ok: '{{ _zen71_switch_ok and _ssm_select_ok }}'
+      _node_dead: >-
+        {% if _node_status_entity | length > 0 %}
+          {{ states(_node_status_entity) == 'dead' }}
+        {% else %}
+          {{ false }}
+        {% endif %}
+      _zen71_ok: '{{ _zen71_entity_ok and (not _node_dead) }}'
+      _occupancy_entity: >-
+        {% if occupancy_entity is defined and occupancy_entity is string and (occupancy_entity | trim) != '' and (occupancy_entity | trim | lower) != 'none' %}
+          {{ occupancy_entity | trim }}
+        {% else %}
+          {{ '' }}
+        {% endif %}
+  - condition: template
+    value_template: '{{ _lights is defined and (_lights | length > 0) }}'
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _notify_enabled and (_lights_bad_initial | length > 0) }}'
+        sequence:
+          - variables:
+              _n_title: '{{ _notify_prefix }}: Lights OFF (ZEN71)'
+              _n_msg: >-
+                POWER_EVENT: Bulbs unavailable/unknown at OFF request. Missing: {{ _lights_bad_initial | join(', ') }}
+                reason={{ reason | default('', true) }}
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                sequence:
+                  - action: persistent_notification.create
+                    data:
+                      notification_id: '{{ _notify_id_power }}'
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                sequence:
+                  - action: '{{ _notify_service }}'
+                    data:
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ _ensure_ssm
+                 and (not _zen71_ok)
+                 and (_ping_button | length > 0)
+                 and (_ping_attempts > 0) }}
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_enabled }}'
+                sequence:
+                  - variables:
+                      _n_title: '{{ _notify_prefix }}: Z-Wave ping (ZEN71)'
+                      _n_msg: >-
+                        DEVICE_ISSUE: ZEN71 not reachable (node_status={{ states(_node_status_entity) if _node_status_entity | length > 0 else 'n/a' }},
+                        switch_state={{ states(zen71_switch) }}, select_state={{ states(smart_switch_mode_select) }}). Trying ping...
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                        sequence:
+                          - action: persistent_notification.create
+                            data:
+                              notification_id: '{{ _notify_id_device }}'
+                              title: '{{ _n_title }}'
+                              message: '{{ _n_msg }}'
+                    default: []
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                        sequence:
+                          - action: '{{ _notify_service }}'
+                            data:
+                              title: '{{ _n_title }}'
+                              message: '{{ _n_msg }}'
+                    default: []
+            default: []
+          - repeat:
+              count: '{{ _ping_attempts }}'
+              sequence:
+                - action: button.press
+                  target:
+                    entity_id: '{{ _ping_button }}'
+                  continue_on_error: true
+                - wait_template: >-
+                    {% set switch_ok = states(zen71_switch) not in ['unavailable','unknown',''] %}
+                    {% set select_ok = states(smart_switch_mode_select) not in ['unavailable','unknown',''] %}
+                    {% set node_ok = true %}
+                    {% if _node_status_entity | length > 0 %}
+                      {% set node_ok = (states(_node_status_entity) != 'dead') %}
+                    {% endif %}
+                    {{ switch_ok and select_ok and node_ok }}
+                  timeout:
+                    seconds: '{{ _ping_timeout_s }}'
+                  continue_on_timeout: true
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ _ping_retry_delay_s > 0 }}'
+                      sequence:
+                        - delay:
+                            seconds: '{{ _ping_retry_delay_s }}'
+                  default: []
+          - variables:
+              _zen71_switch_ok: '{{ states(zen71_switch) not in [''unavailable'',''unknown'',''''] }}'
+              _ssm_select_ok: '{{ states(smart_switch_mode_select) not in [''unavailable'',''unknown'',''''] }}'
+              _zen71_entity_ok: '{{ _zen71_switch_ok and _ssm_select_ok }}'
+              _node_dead: >-
+                {% if _node_status_entity | length > 0 %}
+                  {{ states(_node_status_entity) == 'dead' }}
+                {% else %}
+                  {{ false }}
+                {% endif %}
+              _zen71_ok: '{{ _zen71_entity_ok and (not _node_dead) }}'
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_enabled and (not _zen71_ok) }}'
+                sequence:
+                  - variables:
+                      _n_title: '{{ _notify_prefix }}: Z-Wave ping failed (ZEN71)'
+                      _n_msg: >-
+                        DEVICE_ISSUE: Still not reachable after ping attempts. node_status={{ states(_node_status_entity) if _node_status_entity | length > 0 else 'n/a' }}
+                        switch_state={{ states(zen71_switch) }} select_state={{ states(smart_switch_mode_select) }}
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                        sequence:
+                          - action: persistent_notification.create
+                            data:
+                              notification_id: '{{ _notify_id_device }}'
+                              title: '{{ _n_title }}'
+                              message: '{{ _n_msg }}'
+                    default: []
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                        sequence:
+                          - action: '{{ _notify_service }}'
+                            data:
+                              title: '{{ _n_title }}'
+                              message: '{{ _n_msg }}'
+                    default: []
+            default: []
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ _notify_enabled
+                 and _ensure_ssm
+                 and (not _zen71_ok)
+                 and (_ping_button | length == 0) }}
+        sequence:
+          - variables:
+              _n_title: '{{ _notify_prefix }}: Z-Wave unreachable (ZEN71)'
+              _n_msg: >-
+                DEVICE_ISSUE: ZEN71 not reachable and no ping button configured. Skipping Smart Switch Mode lock check.
+                node_status={{ states(_node_status_entity) if _node_status_entity | length > 0 else 'n/a' }}
+                switch_state={{ states(zen71_switch) }} select_state={{ states(smart_switch_mode_select) }}
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                sequence:
+                  - action: persistent_notification.create
+                    data:
+                      notification_id: '{{ _notify_id_device }}'
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                sequence:
+                  - action: '{{ _notify_service }}'
+                    data:
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {{ _ensure_ssm
+                 and _ssm_select_ok
+                 and (not _node_dead)
+                 and (_ssm_locked_option | length > 0)
+                 and (states(smart_switch_mode_select) != _ssm_locked_option) }}
+        sequence:
+          - action: select.select_option
+            target:
+              entity_id: '{{ smart_switch_mode_select }}'
+            data:
+              option: '{{ _ssm_locked_option }}'
+            continue_on_error: true
+    default: []
+  - variables:
+      _lights_available_now: >-
+        {% set ns = namespace(ok=[]) %}
+        {% for e in _lights | default([]) %}
+          {% if states(e) not in ['unavailable','unknown',''] %}
+            {% set ns.ok = ns.ok + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.ok }}
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _lights_available_now | length > 0 }}'
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                sequence:
+                  - stop: Occupancy entity is on
+            default: []
+          - action: light.turn_off
+            target:
+              entity_id: '{{ _lights_available_now }}'
+            data:
+              transition: '{{ _transition }}'
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _verify_enabled and (_verify_attempts > 0) and (_lights_available_now | length > 0) }}'
+        sequence:
+          - repeat:
+              while:
+                - condition: template
+                  value_template: >-
+                    {% set ns = namespace(still_on=false) %}
+                    {% for e in _lights_available_now | default([]) %}
+                      {% if states(e) == 'on' %}
+                        {% set ns.still_on = true %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ repeat.index <= _verify_attempts and ns.still_on }}
+              sequence:
+                - variables:
+                    _still_on: >-
+                      {% set ns = namespace(bad=[]) %}
+                      {% for e in _lights_available_now | default([]) %}
+                        {% if states(e) == 'on' %}
+                          {% set ns.bad = ns.bad + [e] %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ ns.bad }}
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                      sequence:
+                        - stop: Occupancy entity is on
+                  default: []
+                - action: light.turn_off
+                  target:
+                    entity_id: '{{ _still_on }}'
+                  data:
+                    transition: '{{ _transition }}'
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ _verify_delay_ms > 0 }}'
+                      sequence:
+                        - delay:
+                            milliseconds: '{{ _verify_delay_ms }}'
+                  default: []
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: >-
+              {% set ns = namespace(bad=[]) %}
+              {% for e in _lights | default([]) %}
+                {% if states(e) in ['unavailable','unknown',''] %}
+                  {% set ns.bad = ns.bad + [e] %}
+                {% endif %}
+              {% endfor %}
+              {{ _recheck_enabled and (_recheck_attempts > 0) and ((not _recheck_only_if_any_missing) or (ns.bad | length > 0)) }}
+        sequence:
+          - variables:
+              _lights_to_recover: >-
+                {% set ns = namespace(bad=[]) %}
+                {% for e in _lights | default([]) %}
+                  {% if states(e) in ['unavailable','unknown',''] %}
+                    {% set ns.bad = ns.bad + [e] %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.bad }}
+          - repeat:
+              while:
+                - condition: template
+                  value_template: >-
+                    {% set ns = namespace(needs_work=false) %}
+                    {% for e in _lights_to_recover | default([]) %}
+                      {% if states(e) in ['unavailable','unknown',''] or states(e) == 'on' %}
+                        {% set ns.needs_work = true %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ repeat.index <= _recheck_attempts and ns.needs_work }}
+              sequence:
+                - delay:
+                    seconds: '{{ _recheck_interval_s }}'
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ (_occupancy_entity | length > 0) and (states(_occupancy_entity) == ''on'') }}'
+                      sequence:
+                        - stop: Occupancy entity is on
+                  default: []
+                - variables:
+                    _recovered_now: >-
+                      {% set ns = namespace(ok=[]) %}
+                      {% for e in _lights_to_recover | default([]) %}
+                        {% if states(e) not in ['unavailable','unknown',''] and states(e) == 'on' %}
+                          {% set ns.ok = ns.ok + [e] %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ ns.ok }}
+                - choose:
+                    - conditions:
+                        - condition: template
+                          value_template: '{{ _recovered_now | length > 0 }}'
+                      sequence:
+                        - action: light.turn_off
+                          target:
+                            entity_id: '{{ _recovered_now }}'
+                          data:
+                            transition: '{{ _transition }}'
+                  default: []
+    default: []
+  - variables:
+      _final_missing: >-
+        {% set ns = namespace(bad=[]) %}
+        {% for e in _lights | default([]) %}
+          {% if states(e) in ['unavailable','unknown',''] %}
+            {% set ns.bad = ns.bad + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.bad }}
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _notify_enabled and (_final_missing | length > 0) }}'
+        sequence:
+          - variables:
+              _n_title: '{{ _notify_prefix }}: Lights OFF incomplete (ZEN71)'
+              _n_msg: 'DEVICE_ISSUE: Some bulbs still unavailable after retries (OFF enforced when they return). Missing: {{ _final_missing | join('', '') }}'
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                sequence:
+                  - action: persistent_notification.create
+                    data:
+                      notification_id: '{{ _notify_id_status }}'
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                sequence:
+                  - action: '{{ _notify_service }}'
+                    data:
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+    default: []
+  - variables:
+      _final_still_on: >-
+        {% set ns = namespace(bad=[]) %}
+        {% for e in _lights | default([]) %}
+          {% if states(e) not in ['unavailable','unknown',''] and states(e) == 'on' %}
+            {% set ns.bad = ns.bad + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.bad }}
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _notify_enabled and (_final_still_on | length > 0) }}'
+        sequence:
+          - variables:
+              _n_title: '{{ _notify_prefix }}: Lights OFF verify failed (ZEN71)'
+              _n_msg: 'DEVICE_ISSUE: Some lights are available but still ON after verification retries. Still on: {{ _final_still_on | join('', '') }}'
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''persistent'',''both''] }}'
+                sequence:
+                  - action: persistent_notification.create
+                    data:
+                      notification_id: '{{ _notify_id_status }}'
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ _notify_mode in [''notify'',''both''] and (_notify_service | length > 0) }}'
+                sequence:
+                  - action: '{{ _notify_service }}'
+                    data:
+                      title: '{{ _n_title }}'
+                      message: '{{ _n_msg }}'
+            default: []
+    default: []
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: '{{ _notify_enabled and (clear_status_notifications_on_success | default(true)) }}'
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: '{{ (_final_missing | length == 0) and (_final_still_on | length == 0) }}'
+                sequence:
+                  - action: persistent_notification.dismiss
+                    data:
+                      notification_id: '{{ _notify_id_status }}'
+                    continue_on_error: true
+                  - action: persistent_notification.dismiss
+                    data:
+                      notification_id: '{{ _notify_id_power }}'
+                    continue_on_error: true
+                  - action: persistent_notification.dismiss
+                    data:
+                      notification_id: '{{ _notify_id_device }}'
+                    continue_on_error: true
+            default: []
+    default: []
