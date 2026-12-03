@@ -12,7 +12,7 @@ Add optional Companion app phone notifications and independent per-channel switc
 - Added **Channel switches** section (`speaker_switch`, `notify_switch`, optional `input_boolean` selectors defaulting to `""`):
   - Empty means always enabled; a channel is skipped only when its switch state is `off` (`unknown`/`unavailable` still runs so a broken helper does not silence announcements).
 - Runs speaker announcement (`tts.speak` via `choose` on `branch`, with `continue_on_error: true`) first, followed by phone notifications, so a missing phone notify action cannot abort the run before TTS and a TTS error does not block phone alerts; `extra_conditions` still gate both channels and `mode: single` is preserved.
-- Computes `branch` (`a` / `b` / empty) in a single template comparing original state strings (preventing per-variable type coercion) and `announcement_message` once in `actions` after the manual-run/transition `stop` guard, then speaks `!input message_a` / `!input message_b` via `choose` on `branch` and sends `announcement_message` to phones.
+- Computes `branch` (`a` / `b` / empty) in a single template comparing original state strings (preventing per-variable type coercion) and `announcement_message` (for the empty-message stop guard) once in `actions` after the manual-run/transition `stop` guard, then speaks `!input message_a` / `!input message_b` via `choose` on `branch` and builds the phone notify `data` payload as a single mapping template from `message_a_val`/`message_b_val` (`| string`) so literal strings such as `"None"` or `"1.00"` are not coerced by scalar template parsing.
 
 ## v1.0.0
 

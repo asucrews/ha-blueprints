@@ -400,12 +400,17 @@ actions:
           sequence:
             - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
               continue_on_error: true
-              data:
-                title: "{{ notification_title }}"
-                message: "{{ announcement_message }}"
-                data:
-                  tag: "announce-{{ entity_object_id }}"
-                  group: state-announcements
-                  channel: State announcements
-                  clickAction: "entityId:{{ monitored_entity }}"
-                  url: "/?more-info-entity-id={{ monitored_entity }}"
+              data: >-
+                {{
+                  {
+                    'title': notification_title | string,
+                    'message': (message_a_val if branch == 'a' else message_b_val) | string,
+                    'data': {
+                      'tag': 'announce-' ~ entity_object_id,
+                      'group': 'state-announcements',
+                      'channel': 'State announcements',
+                      'clickAction': 'entityId:' ~ monitored_entity,
+                      'url': '/?more-info-entity-id=' ~ monitored_entity,
+                    }
+                  }
+                }}
