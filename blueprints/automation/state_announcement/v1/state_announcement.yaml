@@ -342,11 +342,6 @@ actions:
         {%- else -%}
           {{ '' }}
         {%- endif -%}
-      entity_object_id: "{{ monitored_entity.split('.', 1)[-1] }}"
-      notification_title: >-
-        {{ notify_title_raw | trim
-           if notify_title_raw is string and (notify_title_raw | trim | length > 0)
-           else (state_attr(monitored_entity, 'friendly_name') or monitored_entity) }}
 
   - if:
       - condition: template
@@ -401,16 +396,25 @@ actions:
             - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
               continue_on_error: true
               data: >-
+                {%- set entity_id = '' if monitored_entity is none else (monitored_entity | string) -%}
+                {%- set object_id = entity_id.split('.', 1)[-1] -%}
+                {%- set raw_title = '' if notify_title_raw is none else (notify_title_raw | string) -%}
+                {%- set friendly = state_attr(entity_id, 'friendly_name') -%}
+                {%- set friendly_str = '' if friendly is none else (friendly | string) -%}
+                {%- set title = (raw_title | trim) if (raw_title | trim | length > 0)
+                    else (friendly_str if (friendly_str | trim | length > 0) else entity_id) -%}
+                {%- set raw_msg = message_a_val if branch == 'a' else message_b_val -%}
+                {%- set msg = '' if raw_msg is none else (raw_msg | string) -%}
                 {{
                   {
-                    'title': notification_title | string,
-                    'message': (message_a_val if branch == 'a' else message_b_val) | string,
+                    'title': title,
+                    'message': msg,
                     'data': {
-                      'tag': 'announce-' ~ entity_object_id,
+                      'tag': 'announce-' ~ object_id,
                       'group': 'state-announcements',
                       'channel': 'State announcements',
-                      'clickAction': 'entityId:' ~ monitored_entity,
-                      'url': '/?more-info-entity-id=' ~ monitored_entity,
+                      'clickAction': 'entityId:' ~ entity_id,
+                      'url': '/?more-info-entity-id=' ~ entity_id,
                     }
                   }
                 }}
