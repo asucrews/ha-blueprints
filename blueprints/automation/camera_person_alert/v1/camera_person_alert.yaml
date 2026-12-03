@@ -45,7 +45,7 @@ blueprint:
 
     1.1.0: person sensor picker limited to Reolink; Notify Devices accepts multiple phones
     1.2.0: add alert_always and daily alert_time_start/alert_time_end gating options
-    1.3.0: add notify_label, camera_name, snapshot_camera, iOS live-view/time-sensitive keys, and early stop when no recipients resolve
+    1.3.0: add notify_label, camera_name, snapshot_camera, iOS live-view/time-sensitive keys, and early stop when no recipients resolve (only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert)
 
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
@@ -104,7 +104,9 @@ blueprint:
           description: >
             Optional label whose mobile_app devices receive notifications.
             Non-mobile_app devices with this label are skipped. Combined with
-            Notify Devices and deduplicated.
+            Notify Devices and deduplicated. Only use devices that receive
+            Companion app notifications; a device without push support stops
+            the remaining sends for that alert.
           default: ""
           selector:
             label: {}
@@ -112,7 +114,9 @@ blueprint:
           name: Notify Devices (optional)
           description: >
             Optional devices running the Home Assistant Companion app to
-            notify. Combined with Notify Label and deduplicated.
+            notify. Combined with Notify Label and deduplicated. Only use
+            devices that receive Companion app notifications; a device without
+            push support stops the remaining sends for that alert.
           default: []
           selector:
             device:
@@ -332,7 +336,7 @@ actions:
             data:
               image: "{{ snapshot_url }}"
               clickAction: "entityId:{{ camera_entity }}"
-              url: "entityId:{{ camera_entity }}"
+              url: "/?more-info-entity-id={{ camera_entity }}"
               entity_id: "{{ camera_entity }}"
               tag: "person-{{ camera_object_id }}"
               group: camera-person-alerts
