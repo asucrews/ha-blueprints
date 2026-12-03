@@ -2,9 +2,10 @@
   alias: Car Tag - Garage Door
   description: >
     BLE-based automatic garage door opener/closer.
-    Opens the door when the car's BLE tag is detected and closes it after
-    the tag is lost. Uses a person entity as a confirmation gate so the
-    door only acts when the resident is actually leaving or arriving.
+    Opens the door when the car's BLE tag is detected and starts a close timer
+    after the tag is lost. The optional person entity gates the close timer
+    (only when the person is home) and the Wi-Fi backup arriving case; the BLE
+    open itself has no presence check.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
     path: YOUR_NAMESPACE/car_tag/v1/car_tag.yaml
