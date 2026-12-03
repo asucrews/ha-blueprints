@@ -34,9 +34,9 @@ Controls lights and fan for a single room based on occupancy state changes from
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
   vacancy clears `auto_tag_lights`, then re-arm next occupancy. Optional
   `manual_off_hold_release` (default `00:00:00`, disabled) clears `auto_tag_lights`
-  earlier after vacancy when all lights are off and none are
-  `unavailable`/`unknown`, cancelling any active soft-off/verify timers and
-  starting `fan_runon_timer` under the same conditions as the vacancy
+  earlier after vacancy only when no blocking entity is on, all lights are off,
+  and none are `unavailable`/`unknown`, cancelling any active soft-off/verify
+  timers and starting `fan_runon_timer` under the same conditions as the vacancy
   lights-already-off path (without turning lights off).
 - **Blocking entities** — optional `blocking_entities` hold off vacancy-off
   actions while any blocker is ON. When a blocker turns OFF after the room has

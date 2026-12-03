@@ -1394,6 +1394,8 @@ actions:
           - condition: template
             value_template: "{{ override_ok }}"
           - condition: template
+            value_template: "{{ force_ok }}"
+          - condition: template
             value_template: "{{ auto_tag_lights != '' and is_state(auto_tag_lights, 'on') }}"
           - condition: template
             value_template: "{{ not any_light_on and not any_light_unavailable }}"

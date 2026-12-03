@@ -17,10 +17,11 @@ Format: `[version] — date — summary`, followed by itemized changes.
   default `00:00:00` = disabled = 3.3.0 behavior). Parsed to float seconds in
   `trigger_variables` (`manual_off_hold_release_s`). When `> 0`, enables a
   `manual_hold_release` state trigger on `occupied_effective` (`to: "off"`,
-  `for: !input manual_off_hold_release`) that clears `auto_tag_lights` if all
-  lights in `lights` are off and none are `unavailable`/`unknown`
-  (`override_ok`, `auto_tag_lights` set and `'on'`, `not any_light_on and not
-  any_light_unavailable`), then mirrors the vacancy lights-already-off cleanup
+  `for: !input manual_off_hold_release`) that clears `auto_tag_lights` only when
+  no blocking entity is on, all lights in `lights` are off, and none are
+  `unavailable`/`unknown` (`override_ok`, `force_ok`, `auto_tag_lights` set and
+  `'on'`, `not any_light_on and not any_light_unavailable`), then mirrors the
+  vacancy lights-already-off cleanup
   (cancels `soft_off_timer` and `lights_verify_timer` if configured, and starts
   `fan_runon_timer` when `fan_runon_starts_after_lights_off` and the fan-off
   conditions hold) so fan run-on is not skipped when `lights_off` later sees
