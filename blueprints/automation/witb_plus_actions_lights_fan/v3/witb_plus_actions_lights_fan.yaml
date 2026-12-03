@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.3.0)
+  name: V3 WITB+ Actions - Lights + Fan (3.4.0)
   description: |
-    Version: 3.3.0 — see CHANGELOG.md for full version history.
+    Version: 3.4.0 — see CHANGELOG.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -25,7 +25,8 @@ blueprint:
       • Soft-Off warning: dims to 10% then starts soft_off_timer before full off.
       • Verify: starts lights_verify_timer after turn-off; retries up to N times.
       • Manual-off hold: if you turn lights off while occupied, they stay off until
-        the room goes vacant — no re-assertion from continued motion.
+        the room goes vacant (at lights_off_delay, or optionally sooner after
+        manual_off_hold_release) — no re-assertion from continued motion.
       • Bed suppress: if a bed sensor is configured and someone is in bed, lights
         will not auto-turn ON from occupancy re-assertion.
 
@@ -36,6 +37,9 @@ blueprint:
       • Vacancy gate: delays fan-off while fan_vacancy_gate_entity is OFF.
 
     GATING
+      • blocking_entities: if a blocking entity turns OFF while the room is
+        already vacant past lights_off_delay and all blockers are now clear,
+        the normal vacancy-off path runs immediately.
       • light_gating_entity: external binary sensor controlling whether lights
         may turn ON. Compute lux, sun, curtains, season etc. externally.
       • fan_vacancy_gate_entity: external binary sensor controlling whether the
@@ -250,6 +254,18 @@ blueprint:
         lights_off_delay:
           name: 'Lights: off-delay after vacancy'
           default: 00:02:00
+          selector:
+            duration: null
+
+        manual_off_hold_release:
+          name: 'Lights: manual-off hold release after vacancy'
+          description: >
+            Optional duration after vacancy before clearing a manual-off hold
+            (auto_tag_lights ON while all lights are OFF), allowing re-entry to
+            turn lights back on sooner than lights_off_delay. Default 00:00:00
+            disables early release (keeps 3.3.0 behavior: hold until
+            lights_off_delay).
+          default: 00:00:00
           selector:
             duration: null
 
@@ -652,6 +668,60 @@ trigger_variables:
       0.0
     {%- endif -%}
 
+  manual_off_hold_release_raw: !input manual_off_hold_release
+  manual_off_hold_release_s: >-
+    {%- if manual_off_hold_release_raw is mapping -%}
+      {%- set total = (manual_off_hold_release_raw.get('days', 0) | float(0) * 86400)
+         + (manual_off_hold_release_raw.get('hours', 0) | float(0) * 3600)
+         + (manual_off_hold_release_raw.get('minutes', 0) | float(0) * 60)
+         + (manual_off_hold_release_raw.get('seconds', 0) | float(0))
+         + (manual_off_hold_release_raw.get('milliseconds', 0) | float(0) / 1000) -%}
+      {{ total if total > 0 else 0.0 }}
+    {%- elif manual_off_hold_release_raw is string -%}
+      {%- set s = manual_off_hold_release_raw | trim -%}
+      {%- set neg = s.startswith('-') -%}
+      {%- set body = s[1:] if neg else s -%}
+      {%- set parts = body.split(':') -%}
+      {%- if neg or ('inf' in body | lower) or ('nan' in body | lower) -%}
+        0.0
+      {%- elif parts | length == 3 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- set sec = parts[2] | float(none) -%}
+        {%- if h is not none and m is not none and sec is not none and h >= 0 and m >= 0 and sec >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) + sec -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 2 -%}
+        {%- set h = parts[0] | float(none) -%}
+        {%- set m = parts[1] | float(none) -%}
+        {%- if h is not none and m is not none and h >= 0 and m >= 0 -%}
+          {%- set total = (h * 3600) + (m * 60) -%}
+          {{ total if total > 0 else 0.0 }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- elif parts | length == 1 -%}
+        {%- set sec = parts[0] | float(none) -%}
+        {%- if sec is not none and sec > 0 -%}
+          {{ sec }}
+        {%- else -%}
+          0.0
+        {%- endif -%}
+      {%- else -%}
+        0.0
+      {%- endif -%}
+    {%- elif manual_off_hold_release_raw is number and manual_off_hold_release_raw is not boolean -%}
+      {%- set total = manual_off_hold_release_raw | float(0) -%}
+      {{ total if total > 0 else 0.0 }}
+    {%- else -%}
+      0.0
+    {%- endif -%}
+
+  blocking_entities_raw: !input blocking_entities
+
 triggers:
   - trigger: state
     entity_id: !input occupied_effective
@@ -670,6 +740,13 @@ triggers:
     to: "off"
     id: vacancy_began
     enabled: "{{ lights_off_delay_s | float(0) > 0 }}"
+
+  - trigger: state
+    entity_id: !input occupied_effective
+    to: "off"
+    for: !input manual_off_hold_release
+    id: manual_hold_release
+    enabled: "{{ manual_off_hold_release_s | float(0) > 0 }}"
 
   - trigger: event
     event_type: timer.finished
@@ -699,6 +776,12 @@ triggers:
     entity_id: !input fan_vacancy_gate_entity
     to: "on"
     id: fan_gate_cleared
+
+  - trigger: state
+    entity_id: !input blocking_entities
+    to: "off"
+    id: blocker_released
+    enabled: "{{ blocking_entities_raw is iterable and (blocking_entities_raw | length > 0) }}"
 
   - trigger: homeassistant
     event: start
@@ -939,6 +1022,20 @@ variables:
 
   tag_fan_ok_to_off: >-
     {{ auto_tag_fan == '' or is_state(auto_tag_fan, 'on') }}
+
+conditions:
+  - condition: template
+    alias: Gate blocker_released and manual_hold_release by vacancy state and elapsed off-delay
+    value_template: >-
+      {% set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' %}
+      {% if tid == 'blocker_released' %}
+        {{ is_state(occ, 'off')
+           and (now() - states[occ].last_changed).total_seconds() >= (lights_off_delay_s | float(0)) }}
+      {% elif tid == 'manual_hold_release' %}
+        {{ is_state(occ, 'off') }}
+      {% else %}
+        true
+      {% endif %}
 
 actions:
   # When lights_off_delay is 0, vacancy_began is disabled, so lights_off runs its
@@ -1280,11 +1377,30 @@ actions:
             default: []
 
       # ==========================================================================
+      # VACANT (manual_off_hold_release) -> CLEAR MANUAL-OFF HOLD TAG
+      # ==========================================================================
+      - conditions:
+          - condition: trigger
+            id: manual_hold_release
+          - condition: template
+            value_template: "{{ override_ok }}"
+          - condition: template
+            value_template: "{{ auto_tag_lights != '' and is_state(auto_tag_lights, 'on') }}"
+          - condition: template
+            value_template: "{{ not any_light_on }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ auto_tag_lights }}"
+
+      # ==========================================================================
       # VACANT -> LIGHTS OFF
       # ==========================================================================
       - conditions:
           - condition: trigger
-            id: lights_off
+            id:
+              - lights_off
+              - blocker_released
           - condition: template
             value_template: "{{ override_ok }}"
           - condition: template

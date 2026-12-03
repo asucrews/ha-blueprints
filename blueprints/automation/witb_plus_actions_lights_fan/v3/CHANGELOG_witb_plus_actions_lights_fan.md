@@ -9,6 +9,34 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 - source_url fixed (metadata only; no behaviour or version change).
 
+## [3.4.0] — 2026-12-03 — Early manual-off hold release and blocker release evaluation
+
+### Added
+
+- **Optional `manual_off_hold_release` input** (duration selector in Lights,
+  default `00:00:00` = disabled = 3.3.0 behavior). Parsed to float seconds in
+  `trigger_variables` (`manual_off_hold_release_s`). When `> 0`, enables a
+  `manual_hold_release` state trigger on `occupied_effective` (`to: "off"`,
+  `for: !input manual_off_hold_release`) that clears `auto_tag_lights` if no
+  light in `lights` is on (`override_ok`, `auto_tag_lights` set and `'on'`,
+  `not any_light_on`), leaving lights, fan, and timers untouched. Allows
+  re-entry after a manual off to re-enable automatic lighting sooner than
+  `lights_off_delay`.
+- **`blocker_released` trigger** watching `blocking_entities` (`to: "off"`,
+  gated with `enabled:` when `blocking_entities` is non-empty). Runs the
+  existing `VACANT -> LIGHTS OFF` branch (`trigger.id in ['lights_off',
+  'blocker_released']`) with existing `override_ok`, `force_ok`, and tag checks
+  (if multiple blockers are configured, `force_ok` waits until all are off),
+  so releasing a blocking entity while already vacant past `lights_off_delay`
+  turns lights off immediately via the configured path (soft-off / OFF hook /
+  verify / fan run-on).
+- **Top-level `conditions:` guard** so `mode: restart` cannot cancel in-flight
+  runs on early blocker releases or boundary races: passes all other triggers
+  unchanged, passes `blocker_released` only when `occupied_effective` is `'off'`
+  and has been `'off'` for at least `lights_off_delay_s` (`now() -
+  last_changed`), and passes `manual_hold_release` only when
+  `occupied_effective` is `'off'`.
+
 ## [3.3.0] — 2026-12-01 — Pass occupancy_entity to the OFF hook
 
 ### Added
