@@ -21,6 +21,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `6_speed_fan.yaml` | automation | `v1.1.0` | `2025.6.0` | `6_speed_fan.md` |
 | `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
 | `lux_sensor.yaml` | automation | `v1.1.0` | `2026.1.0` | `lux_sensor.md` |
+| `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -90,6 +91,10 @@ This folder contains implementation-focused documentation for the active bluepri
 15. [LUX Sensor Stable](./lux_sensor.md)
     - Source: `blueprints/automation/lux_sensor/v1/lux_sensor.yaml`
     - Example: `examples/lux_sensor/living_room_automation.yaml`
+
+16. [Car Tag](./car_tag.md)
+    - Source: `blueprints/automation/car_tag/v1/car_tag.yaml`
+    - Example: `examples/car_tag/car_tag_automation.yaml`
 
 ## Script Blueprints
 

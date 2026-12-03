@@ -1,5 +1,14 @@
 # Car Tag Automation Changelog
 
+## [1.7.0] - 2026-12-03
+
+### Changed
+- `WiFi Backup Online` trigger now matches `to: "on"` only (dropped `"home"`, which a `binary_sensor` never reports).
+- Made `wifi_backup_entity` optional with `default: []` (leave empty to disable the Wi-Fi backup and run on BLE alone).
+- Added `Version: 1.7.0` description line and `author: asucrews` metadata.
+
+---
+
 ## [1.6.0] - 2026-03-16
 
 ### Added

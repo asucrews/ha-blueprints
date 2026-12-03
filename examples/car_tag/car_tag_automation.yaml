@@ -19,22 +19,23 @@
       # The cover entity for the garage door (provided by your integration).
       garage_door_cover: cover.garage_door
 
-      # --- Optional entities ---
+      # Binary sensor representing door state cleanly: on = open, off = closed.
+      garage_door_status_entity: binary_sensor.garage_door_status
 
       # Timer that controls the auto-close delay.
-      # When BLE is lost long enough, this timer fires and a companion
-      # automation should close the door. Leave empty to disable auto-close.
+      # When BLE is lost long enough, this timer starts and a companion
+      # automation should close the door.
       garage_door_timer_helper: timer.garage_door_close_delay
 
-      # Person/device-tracker used as a confirmation gate.
-      # Door opens only when this person is 'not_home'; close timer only
-      # starts when they are 'home'. Also required for the WiFi backup trigger.
+      # --- Optional entities ---
+
+      # Person entity used as a confirmation gate (leave "" to disable).
+      # Used for Wi-Fi backup arriving check and close-timer gating.
       person_entity: person.resident
 
-      # ESPHome node connectivity sensor (WiFi backup open trigger).
-      # When the node reconnects to WiFi and BLE hasn't fired yet, this
-      # provides a fallback open. Requires person_entity to be set.
-      esphome_node_status: binary_sensor.garage_ble_scanner_status
+      # ESPHome node connectivity sensor (optional; leave empty [] to disable
+      # the Wi-Fi backup and run on BLE alone).
+      wifi_backup_entity: binary_sensor.garage_ble_scanner_status
 
       # Notification service to call on door events.
       # Leave blank ("") to disable notifications.
