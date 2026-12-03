@@ -1,12 +1,21 @@
 # Changelog — WITB Zooz ZEN71 Switch + Bulb Hook Profiles
 
 Covers both hook scripts:
-- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.0`) — turns smart bulbs **ON**
-- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.0`) — turns smart bulbs **OFF**
+- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.1`) — turns smart bulbs **ON**
+- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.1`) — turns smart bulbs **OFF**
 
 ---
 
-## v1.0.0 — 2026-12-03 (unreleased) — Initial Zooz ZEN71 switch + smart-bulb hook pair
+## v1.0.1 — 2026-12-03 — Per-switch mobile notification tag
+
+### Changed
+
+- **Both hooks (`witb_lights_on_hook_zen71.yaml`, `witb_lights_off_hook_zen71.yaml`)**:
+  - Added `data.tag: "witb-hook-<zen71_switch>"` (for example `witb-hook-switch.example_light_switch`) to every `notify_service` call so newer phone notifications replace older ones for the same switch instead of stacking during a persistent fault.
+  - Persistent notifications (`persistent_notification.create` / `dismiss`) are unchanged.
+  - Note: `notify.mobile_app_*` services accept `data.tag`; a non-mobile `notify.*` service that rejects unknown `data` keys may error if `notify_mode` is `notify` or `both`.
+
+## v1.0.0 — 2026-12-03 — Initial Zooz ZEN71 switch + smart-bulb hook pair
 
 Derived from the VZW31-SN hook pair (`witb_lights_on_hook_vzw31sn.yaml` v2.3.1 and `witb_lights_off_hook_vzw31sn.yaml` v2.3.0), adapted for Zooz ZEN71 Z-Wave switches running in Smart Switch Mode (`Local and Z-Wave control disabled`) where the relay remains locked ON and wall paddles send scene events.
 

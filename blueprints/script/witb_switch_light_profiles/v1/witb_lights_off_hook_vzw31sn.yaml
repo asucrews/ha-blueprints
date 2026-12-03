@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0'
+  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.0'
   description: |
-    Version: 2.3.0 — see CHANGELOG.md for full version history.
+    Version: 2.4.0 — see CHANGELOG.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -12,11 +12,11 @@ blueprint:
     - Local protection: optionally sets the VZW31-SN local protection select to prevent the paddle from cutting power or changing level.
     - Z-Wave health check: if the dimmer is unreachable, pings it via the Z-Wave JS Ping button before proceeding. Notifies if ping fails.
     - Idempotent SBM enable: optionally ensures Parameter 52 is set to enabled on every run. Skipped automatically when an SBM reset is about to run.
-    - Turn off available bulbs: sends light.turn_off with the configured transition to all reachable bulbs.
-    - Verify and retry: re-sends the OFF command to any bulb that didn't respond, up to verify_attempts times. Exits early when all confirm off.
-    - Smart Bulb Mode reset: if any bulb is still unavailable/unknown after the initial OFF attempt, power-cycles it by toggling Parameter 52 OFF then ON. Skips if bulbs recovered on their own (sbm_skip_if_recovered). Enforces a configurable cooldown between resets. Turns off any bulbs that come back after the reset.
-    - Recheck loop: polls unavailable bulbs on a configurable interval for up to recheck_attempts cycles and turns them on as they come back. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
-    - Notifications: reports unavailable bulbs, Z-Wave issues, SBM cooldown skips, verify failures, and persistent missing bulbs. All three notification IDs (power, device, status) are dismissed automatically on a clean success.
+    - Turn off available bulbs: sends light.turn_off with the configured transition to the resolved lights.
+    - Verify and retry: checks check_lights (or resolved lights) and re-sends the OFF command to the resolved lights if any bulb didn't respond, up to verify_attempts times. Exits early when all confirm off.
+    - Smart Bulb Mode reset: if any bulb in check_lights (or resolved lights when check_lights is empty) is still unavailable/unknown after the initial OFF attempt, power-cycles it by toggling Parameter 52 OFF then ON. Skips if bulbs recovered on their own (sbm_skip_if_recovered). Enforces a configurable cooldown between resets. Turns off any bulbs that come back after the reset.
+    - Recheck loop: polls unavailable bulbs from check_lights (or resolved lights) on a configurable interval for up to recheck_attempts cycles. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
+    - Notifications: reports unavailable bulbs, Z-Wave issues, SBM cooldown skips, verify failures, and persistent missing bulbs (evaluated against check_lights when set), and tags notify_service calls with data.tag = "witb-hook-<vzw31_entity>". All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
     Optional script fields (override the corresponding blueprint inputs when passed):
     - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
@@ -46,6 +46,18 @@ blueprint:
         lights:
           name: Lights to control
           description: List of light entity_ids to turn off. (Passed by WITB+ Actions)
+          selector:
+            entity:
+              domain: light
+              multiple: true
+          default: []
+        check_lights:
+          name: Lights to check for health/verify (optional)
+          description: >
+            Optional list of individual light entity_ids used for availability, recovery, verify, recheck, and
+            notification checks. Set this to member bulbs when "Lights to control" is a light group (because a
+            ZHA/HA group stays available while any member is). Falls back to the resolved lights when empty.
+            Commands still target the resolved lights.
           selector:
             entity:
               domain: light
@@ -444,6 +456,7 @@ sequence:
   - variables:
       vzw31_entity: !input vzw31_entity
       cfg_lights: !input lights
+      cfg_check_lights: !input check_lights
       cfg_transition: !input transition
       reset_power_if_unavailable: !input reset_power_if_unavailable
       ensure_smart_bulb_mode_enabled: !input ensure_smart_bulb_mode_enabled
@@ -513,6 +526,7 @@ sequence:
       _notify_id_power: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_off'')) ~ ''_power'' }}'
       _notify_id_device: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_off'')) ~ ''_device'' }}'
       _notify_id_status: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_off'')) ~ ''_status'' }}'
+      _notify_tag: '{{ ''witb-hook-'' ~ (vzw31_entity | default('''', true)) }}'
       _verify_enabled: '{{ verify_enabled | default(true) }}'
       _verify_attempts: '{{ verify_attempts | default(3) | int(3) }}'
       _verify_delay_ms: '{{ verify_delay_ms | default(600) | int(600) }}'
@@ -530,9 +544,20 @@ sequence:
         {% else %}
           {{ [cfg_lights] if cfg_lights is string else (cfg_lights | default([], true)) }}
         {% endif %}
+      _check_lights_raw: >-
+        {% set cl = [cfg_check_lights] if cfg_check_lights is string else (cfg_check_lights | default([], true)) %}
+        {% set ns = namespace(items=[]) %}
+        {% for e in cl %}
+          {% if e is string and (e | trim) != '' and (e | trim | lower) != 'none' %}
+            {% set ns.items = ns.items + [e | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.items }}
+      _using_check_lights: '{{ _check_lights_raw | length > 0 }}'
+      _check_lights: '{{ _check_lights_raw if _using_check_lights else _lights }}'
       _lights_bad_initial: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -611,6 +636,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:
@@ -652,6 +679,8 @@ sequence:
                             data:
                               title: '{{ _n_title }}'
                               message: '{{ _n_msg }}'
+                              data:
+                                tag: '{{ _notify_tag }}'
                     default: []
             default: []
           - repeat:
@@ -718,6 +747,8 @@ sequence:
                             data:
                               title: '{{ _n_title }}'
                               message: '{{ _n_msg }}'
+                              data:
+                                tag: '{{ _notify_tag }}'
                     default: []
             default: []
     default: []
@@ -756,6 +787,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:
@@ -783,9 +816,17 @@ sequence:
           {% endif %}
         {% endfor %}
         {{ ns.ok }}
+      _check_lights_available_now: >-
+        {% set ns = namespace(ok=[]) %}
+        {% for e in _check_lights | default([]) %}
+          {% if states(e) not in ['unavailable','unknown',''] %}
+            {% set ns.ok = ns.ok + [e] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.ok }}
       _lights_still_missing: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -812,14 +853,14 @@ sequence:
   - choose:
       - conditions:
           - condition: template
-            value_template: '{{ _verify_enabled and (_verify_attempts > 0) and (_lights_available_now | length > 0) }}'
+            value_template: '{{ _verify_enabled and (_verify_attempts > 0) and (_check_lights_available_now | length > 0) and (_lights_available_now | length > 0) }}'
         sequence:
           - repeat:
               while:
                 - condition: template
                   value_template: >-
                     {% set ns = namespace(still_on=false) %}
-                    {% for e in _lights_available_now | default([]) %}
+                    {% for e in _check_lights_available_now | default([]) %}
                       {% if states(e) == 'on' %}
                         {% set ns.still_on = true %}
                       {% endif %}
@@ -829,7 +870,7 @@ sequence:
                 - variables:
                     _still_on: >-
                       {% set ns = namespace(bad=[]) %}
-                      {% for e in _lights_available_now | default([]) %}
+                      {% for e in _check_lights_available_now | default([]) %}
                         {% if states(e) == 'on' %}
                           {% set ns.bad = ns.bad + [e] %}
                         {% endif %}
@@ -844,7 +885,7 @@ sequence:
                   default: []
                 - action: light.turn_off
                   target:
-                    entity_id: '{{ _still_on }}'
+                    entity_id: '{{ _lights_available_now if _using_check_lights else _still_on }}'
                   data:
                     transition: '{{ _transition }}'
                 - choose:
@@ -865,7 +906,7 @@ sequence:
           - variables:
               _lights_bad_now: >-
                 {% set ns = namespace(bad=[]) %}
-                {% for e in _lights | default([]) %}
+                {% for e in _check_lights | default([]) %}
                   {% if states(e) in ['unavailable','unknown',''] %}
                     {% set ns.bad = ns.bad + [e] %}
                   {% endif %}
@@ -1051,6 +1092,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:
@@ -1058,7 +1101,7 @@ sequence:
           - condition: template
             value_template: >-
               {% set ns = namespace(bad=[]) %}
-              {% for e in _lights | default([]) %}
+              {% for e in _check_lights | default([]) %}
                 {% if states(e) in ['unavailable','unknown',''] %}
                   {% set ns.bad = ns.bad + [e] %}
                 {% endif %}
@@ -1068,7 +1111,7 @@ sequence:
           - variables:
               _lights_to_recover: >-
                 {% set ns = namespace(bad=[]) %}
-                {% for e in _lights | default([]) %}
+                {% for e in _check_lights | default([]) %}
                   {% if states(e) in ['unavailable','unknown',''] %}
                     {% set ns.bad = ns.bad + [e] %}
                   {% endif %}
@@ -1119,7 +1162,7 @@ sequence:
   - variables:
       _final_missing: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) in ['unavailable','unknown',''] %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -1153,12 +1196,14 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - variables:
       _final_still_on: >-
         {% set ns = namespace(bad=[]) %}
-        {% for e in _lights | default([]) %}
+        {% for e in _check_lights | default([]) %}
           {% if states(e) not in ['unavailable','unknown',''] and states(e) == 'on' %}
             {% set ns.bad = ns.bad + [e] %}
           {% endif %}
@@ -1192,6 +1237,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:

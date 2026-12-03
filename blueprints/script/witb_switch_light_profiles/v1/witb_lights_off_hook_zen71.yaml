@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.0'
+  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.1'
   description: |
-    Version: 1.0.0 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind a
     Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
@@ -16,7 +16,7 @@ blueprint:
     - Turn off available bulbs: sends light.turn_off with the configured transition to the resolved lights.
     - Verify and retry: checks check_lights (or resolved lights) and re-sends the OFF command to the resolved lights if any bulb didn't respond, up to verify_attempts times. Exits early when all confirm off.
     - Recheck loop: polls unavailable bulbs from check_lights (or resolved lights) on a configurable interval for up to recheck_attempts cycles and turns off any that come back ON. Exits early when all recover. Optionally limited to only run when bulbs are actually missing (recheck_only_if_any_missing).
-    - Notifications: reports unavailable bulbs, Z-Wave issues, verify failures, and persistent missing bulbs (evaluated against check_lights when set). All three notification IDs (power, device, status) are dismissed automatically on a clean success.
+    - Notifications: reports unavailable bulbs, Z-Wave issues, verify failures, and persistent missing bulbs (evaluated against check_lights when set), and tags notify_service calls with data.tag = "witb-hook-<zen71_switch>". All three notification IDs (power, device, status) are dismissed automatically on a clean success.
 
     Optional script fields (override the corresponding blueprint inputs when passed):
     - lights (list): entity IDs of bulbs to control. A non-empty list wins over the configured lights input; an empty list ([]), none, or '' counts as not supplied, so the hook uses its configured lights.
@@ -358,6 +358,7 @@ sequence:
       _notify_id_power: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_power'' }}'
       _notify_id_device: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_device'' }}'
       _notify_id_status: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_status'' }}'
+      _notify_tag: '{{ ''witb-hook-'' ~ (zen71_switch | default('''', true)) }}'
       _verify_enabled: '{{ verify_enabled | default(true) }}'
       _verify_attempts: '{{ verify_attempts | default(3) | int(3) }}'
       _verify_delay_ms: '{{ verify_delay_ms | default(600) | int(600) }}'
@@ -434,6 +435,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:
@@ -475,6 +478,8 @@ sequence:
                             data:
                               title: '{{ _n_title }}'
                               message: '{{ _n_msg }}'
+                              data:
+                                tag: '{{ _notify_tag }}'
                     default: []
             default: []
           - repeat:
@@ -544,6 +549,8 @@ sequence:
                             data:
                               title: '{{ _n_title }}'
                               message: '{{ _n_msg }}'
+                              data:
+                                tag: '{{ _notify_tag }}'
                     default: []
             default: []
     default: []
@@ -582,6 +589,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:
@@ -786,6 +795,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - variables:
@@ -825,6 +836,8 @@ sequence:
                     data:
                       title: '{{ _n_title }}'
                       message: '{{ _n_msg }}'
+                      data:
+                        tag: '{{ _notify_tag }}'
             default: []
     default: []
   - choose:

@@ -13,6 +13,14 @@ Covers both hook scripts:
   filter to the `witb_switch_light_profile_sbm_reset` event trigger so one room's SBM reset does not update other rooms'
   cooldown/last-reset sensors on the shared Home Assistant event bus.
 
+## v2.4.0 (ON & OFF hooks) — 2026-12-03 — `check_lights` support and per-switch mobile notification tag
+
+### Added
+
+- **Both hooks (`witb_lights_on_hook_vzw31sn.yaml`, `witb_lights_off_hook_vzw31sn.yaml`)**:
+  - New optional `check_lights` input (`entity` list, `light` domain, `multiple: true`, default `[]`): individual bulbs used for every availability, missing-bulb recovery / SBM reset, verify, recheck, and notification decision, falling back to the resolved `lights` when empty (backward-compatible). Set `check_lights` to the member bulbs whenever `lights` is a ZHA/HA light group (since a group stays available while any member is reachable), so any single missing or unverified bulb triggers recovery and alerts while commands still target the resolved `lights` (recheck retries for missing bulbs may target the individual recovered bulbs).
+  - Added `data.tag: "witb-hook-<vzw31_entity>"` (for example `witb-hook-light.example_light_switch`) to every `notify_service` call so newer phone notifications replace older ones for the same switch instead of stacking during a persistent fault. Persistent notifications (`persistent_notification.create` / `dismiss`) are unchanged. (`notify.mobile_app_*` accepts `data.tag`; a non-mobile `notify.*` service that rejects unknown `data` keys may error if `notify_mode` is `notify` or `both`.)
+
 ## v2.3.1 (ON hook) — 2026-12-01 — ON hook: unconditional occupancy guards, drop `_had_wait`
 
 ### Changed
