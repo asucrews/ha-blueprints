@@ -102,11 +102,14 @@ then corrects the `light_boolean` against current delta:
   consuming automation's own failsafe handles it).
 - **Repairing a baseline stuck at `0` from the zero-helper bug** — `0.0 lx` is a
   valid dark-room baseline, so v1.2 does not reset a `0` baseline when lux
-  rises. An install that already has a baseline stuck at `0` from uninitialized
-  helpers (`clamp_max = 0`) can repair it once by setting the baseline entity's
-  state to the current lux reading in **Developer Tools > States** (the next
-  update uses it as `prev`); otherwise it recovers slowly through gradual
-  changes.
+  rises. On an install with a baseline already stuck at `0` from uninitialized
+  helpers (`clamp_max = 0`), **after** loading v1.2 with the old tuning helpers
+  removed or set to their defaults, repair it once by setting the baseline
+  entity's state to the current lux reading in **Developer Tools > States** (the
+  next update uses it as `prev`). Without that manual seed, a `0` baseline
+  while the room sits at a steady reading more than `settle_band` (default
+  `10.0 lx`) above `0` stays at `0` indefinitely — automatic recovery only
+  happens through small gradual changes within the settle band.
 - **Sensor reconnect may delay infer-ON** (`suppress_infer_on_after_sensor_restore: true`)
   — if the sensor drops to unavailable mid-session and reconnects with delta
   above threshold, the first trigger fire is suppressed. Infer-ON proceeds
