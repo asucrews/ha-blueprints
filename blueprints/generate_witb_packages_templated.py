@@ -13,7 +13,7 @@ Template-driven generator for Home Assistant merge_named packages for:
 
 Supports per-room configuration overrides via config file.
 
-Current version: v4.3
+Current version: v4.4
 See CHANGELOG_generate_witb_packages_templated.md for full change history.
 """
 

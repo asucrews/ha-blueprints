@@ -1,5 +1,17 @@
 # CHANGELOG — generate_witb_packages_templated.py
 
+## v4.4 — Opt-in tuning helpers for humidity and lux templates
+
+- Moved `tuning_helpers` from `_STATIC_FEATURES` to `_STATIC_OPT_IN_FEATURES` so
+  `humidity_controled_fan_package_template.yaml` and `lux_sensor_sync_package_template.yaml`
+  omit the `input_boolean` and `input_number` tuning helpers by default and rely on
+  built-in fallback defaults unless opted in (`--tuning-helpers` on the CLI,
+  `tuning_helpers: true` per room, or `emit_tuning_helpers: true` in config).
+- Kept `--no-tuning-helpers` as a deprecated no-op CLI flag when `tuning_helpers` is
+  opt-in (or absent from the template) for backward compatibility with existing scripts.
+- Updated `README_generate_witb_packages_templated.md`, `rooms.md`, and static registry
+  comments for `--tuning-helpers` and `tuning_helpers: true`.
+
 ## v4.3 — Opt-in feature blocks
 
 - Added support for opt-in feature blocks marked `# --- BEGIN <name> (opt-in) ---` /

@@ -74,16 +74,18 @@ bottom of this file.
   baseline at `0`.
 
 #### Fixed
-- **Added baseline seed guard.** Because `0` lx is a valid reading, `prev`
-  reads `this.state | float(none)` and seeds to `cur` when `this.state` is not
-  a number, `< 0`, `== 0` while `cur > 0`, or `> cmax` (effective clamp max);
-  otherwise keeps `prev`.
+- **Added baseline seed guard.** Because `0` lx is a valid dark-room reading,
+  `prev` reads `this.state | float(none)` and seeds to `cur` only when
+  `this.state` is not a number, `< 0`, or `> cmax` (effective clamp max);
+  otherwise keeps `prev` (including `0`).
 - **Added clamp guard.** If `clamp_max <= clamp_min`, both fall back to the
   built-in clamp defaults (`0` and `10000`).
 
 #### Documentation
 - Documented the post-reload helper initialization requirement if opting in to
-  `tuning_helpers`, plus the sustained-rise freeze known limitation.
+  `tuning_helpers`, the sustained-rise freeze known limitation, and the one-time
+  **Developer Tools > States** repair note for baselines already stuck at `0`
+  from the zero-helper bug.
 
 ### v1.0 — 2026-03-09
 

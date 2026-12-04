@@ -103,11 +103,17 @@ for features not present in the template are silently ignored.
 | `no_humidity: true` | Removes humidity_high/low input_numbers |
 | `no_night: true` | Removes night_start/end input_datetimes |
 
-### room_humidity_baseline_delta_package_template.yaml
+### humidity_controled_fan_package_template.yaml
 
 | Flag | What it controls |
 |---|---|
-| `no_tuning_helpers: true` | Removes the freeze/band/alpha/clamp input_boolean and input_number tuning helpers — leaves only the template sensors |
+| `tuning_helpers: true` | Opt-in: adds the freeze/band/alpha/clamp/delta-floor `input_boolean` and `input_number` tuning helpers (omitted by default so the template uses its built-in defaults) |
+
+### lux_sensor_sync_package_template.yaml
+
+| Flag | What it controls |
+|---|---|
+| `tuning_helpers: true` | Opt-in: adds the freeze/band/alpha/clamp/delta-floor `input_boolean` and `input_number` tuning helpers (omitted by default so the template uses its built-in defaults) |
 
 ---
 

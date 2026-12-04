@@ -100,6 +100,13 @@ then corrects the `light_boolean` against current delta:
   and never falls back down, the baseline stays frozen and the delta remains
   elevated (the inferred light boolean stays `on` until ambient drops or the
   consuming automation's own failsafe handles it).
+- **Repairing a baseline stuck at `0` from the zero-helper bug** — `0.0 lx` is a
+  valid dark-room baseline, so v1.2 does not reset a `0` baseline when lux
+  rises. An install that already has a baseline stuck at `0` from uninitialized
+  helpers (`clamp_max = 0`) can repair it once by setting the baseline entity's
+  state to the current lux reading in **Developer Tools > States** (the next
+  update uses it as `prev`); otherwise it recovers slowly through gradual
+  changes.
 - **Sensor reconnect may delay infer-ON** (`suppress_infer_on_after_sensor_restore: true`)
   — if the sensor drops to unavailable mid-session and reconnects with delta
   above threshold, the first trigger fire is suppressed. Infer-ON proceeds

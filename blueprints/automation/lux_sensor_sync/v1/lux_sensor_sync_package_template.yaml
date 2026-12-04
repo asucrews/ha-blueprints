@@ -120,7 +120,7 @@ template:
 
             {% set cur = [cmax, [cmin, cur_raw] | max] | min %}
             {% set p = this.state | float(none) %}
-            {% set prev = cur if (p is none or p < 0 or (p == 0 and cur > 0) or p > cmax) else p %}
+            {% set prev = cur if (p is none or p < 0 or p > cmax) else p %}
             {% set light_on = (freeze_light and is_state(light, 'on')) %}
             {% set rise = cur - prev %}
 
