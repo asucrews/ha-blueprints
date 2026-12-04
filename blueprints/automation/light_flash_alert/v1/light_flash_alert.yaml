@@ -2,6 +2,7 @@ blueprint:
   homeassistant:
     min_version: 2024.10.0
   domain: automation
+  author: asucrews
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
   name: Light Flash Alert (1.1.0)
   description: |
@@ -60,8 +61,11 @@ blueprint:
         by the clear or confirm-off step.
       • If another automation (e.g. smart_night_light) has a turn_on in flight
         that Home Assistant does not yet show as on, the alert may still treat
-        that light as off and flash it. A motion cycle is protected once Home
-        Assistant shows the light on in 'color_temp'.
+        that light as off and flash it, and confirm-off retries can send off to
+        such a light until Home Assistant shows it on in 'color_temp' (the
+        motion cycle then ends early; the next motion starts it again). Once
+        Home Assistant shows the light on in 'color_temp', the motion cycle is
+        protected.
       • An off light that is flashed may remember the alert colour for a later
         plain turn_on, so pass brightness and colour when turning it on
         elsewhere.
