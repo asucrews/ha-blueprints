@@ -107,6 +107,12 @@ then corrects fan state:
 
 ## Known limitations
 
+- **Sustained rise above `big_rise_freeze` keeps baseline frozen** — in
+  `humidity_controled_fan_package_template.yaml`, a humidity jump
+  `>= big_rise_freeze` (default `3.0%`) freezes the baseline. If ambient
+  humidity rises by that amount and never falls back down, the baseline stays
+  frozen and the delta remains elevated (the fan runs once and stops via
+  `max_run_seconds`, with no new crossing until delta drops and rises again).
 - **Sensor reconnect mid-shower may delay turn-on (`suppress_turn_on_after_sensor_restore: true`)** —
   if the sensor drops to unavailable during a shower then reconnects, the first
   trigger fire after reconnect is suppressed. Turn-on proceeds normally after
@@ -136,8 +142,30 @@ python blueprints/generate_witb_packages_templated.py \
   --out blueprints/automation/humidity_controled_fan/v1/packages
 ```
 
-Use `--no-tuning-helpers` to omit the `input_boolean` and `input_number`
-tuning entities if you prefer hardcoded defaults.
+By default, the `tuning_helpers` block is omitted and the baseline/delta
+templates use built-in defaults (tune by editing the YAML fallbacks). Pass
+`--tuning-helpers` to include the `input_boolean` and `input_number` tuning
+entities (deprecated `--no-tuning-helpers` is accepted as a no-op).
+
+#### Baseline package tuning defaults
+
+The template uses these built-in fallback defaults when `tuning_helpers` is
+omitted. If you opt in with `--tuning-helpers`, `initial` is intentionally not
+set (so HA restores user-tuned values across restarts), which causes newly
+created helpers to start at `off` / `0`. **After the first reload, set every
+helper to its listed default** so `clamp_max = 0` and `alpha = 0` do not freeze
+the baseline at `0`.
+
+| Helper | Default | Purpose |
+|---|---|---|
+| `room_slug_humidity_freeze_while_fan_on` | `on` | Hold baseline while the fan is on |
+| `room_slug_humidity_big_rise_freeze` | `3.0 %` | Rise ≥ this freezes the baseline for one cycle |
+| `room_slug_humidity_settle_band` | `1.0 %` | Small rise within this band follows at `alpha_up` |
+| `room_slug_humidity_alpha_up` | `0.05` | How fast baseline tracks upward ambient drift |
+| `room_slug_humidity_alpha_down` | `0.25` | How fast baseline tracks downward ambient drift |
+| `room_slug_humidity_clamp_min` | `0 %` | Clamp raw humidity below this to this value |
+| `room_slug_humidity_clamp_max` | `100 %` | Clamp raw humidity above this to this value |
+| `room_slug_humidity_delta_floor` | `0 %` | Minimum reported delta (prevents negative values) |
 
 ---
 

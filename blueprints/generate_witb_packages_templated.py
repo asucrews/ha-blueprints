@@ -55,11 +55,11 @@ from typing import Any
 #   humidity      - humidity_high/low (input_number)
 #   night         - night_start/end (input_datetime)
 #
-# room_humidity_baseline_delta_package_template.yaml blocks:
-#   tuning_helpers - input_boolean + input_number tuning entities
+# humidity_controled_fan_package_template.yaml blocks:
+#   tuning_helpers - (opt-in) input_boolean + input_number tuning entities
 #
-# room_lux_baseline_delta_package_template.yaml blocks:
-#   tuning_helpers - input_boolean + input_number tuning entities
+# lux_sensor_sync_package_template.yaml blocks:
+#   tuning_helpers - (opt-in) input_boolean + input_number tuning entities
 #
 # witb_transit_room v2 witb_transit_room_package_template.yaml blocks:
 #   helpers       - occupied (input_boolean) + last_motion (input_datetime) +
@@ -83,8 +83,6 @@ _STATIC_FEATURES: list[str] = [
     "helpers", "controls", "latched", "exit_close", "failsafe", "entry_gating",
     # witb_actions template
     "lights", "fan", "lux", "humidity", "night",
-    # humidity / lux templates
-    "tuning_helpers",
     # witb_profile sbm helpers template
     "sbm",
 ]
@@ -93,6 +91,7 @@ _STATIC_FEATURES: list[str] = [
 # or globally via `--<name>` (never exposed as `--no-<name>`).
 _STATIC_OPT_IN_FEATURES: list[str] = [
     "door_entry",
+    "tuning_helpers",
 ]
 
 # All HA platform section keys that may become empty after block stripping.
@@ -920,6 +919,15 @@ Per-room tokens example (rooms.yaml for lux template):
             dest=f,
             action="store_true",
             help=f"Enable the opt-in '{f}' block globally for all rooms",
+        )
+
+    # Deprecated no-op back-compat flag when tuning_helpers is opt-in (or absent).
+    if "tuning_helpers" not in all_features:
+        ap.add_argument(
+            "--no-tuning-helpers",
+            dest="no_tuning_helpers_noop",
+            action="store_true",
+            help="Deprecated (no effect): tuning_helpers is now opt-in via --tuning-helpers",
         )
 
     args = ap.parse_args()

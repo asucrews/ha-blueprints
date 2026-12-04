@@ -62,6 +62,29 @@ bottom of this file.
 
 ## lux_sensor_sync_package_template.yaml
 
+### v1.2 — 2026-12-03
+
+#### Changed
+- **Made `tuning_helpers` opt-in (`# --- BEGIN tuning_helpers (opt-in) ---`).**
+  The generator now omits the `input_boolean` and `input_number` tuning helpers
+  by default so rooms use the built-in template defaults (`--tuning-helpers`
+  opts in; `--no-tuning-helpers` is kept as a deprecated no-op). Because helpers
+  in this repo do not set `initial`, newly created helpers start at `off` / `0`,
+  which previously set `clamp_max = 0` and `alpha_up/down = 0` and froze the
+  baseline at `0`.
+
+#### Fixed
+- **Added baseline seed guard.** Because `0` lx is a valid reading, `prev`
+  reads `this.state | float(none)` and seeds to `cur` when `this.state` is not
+  a number, `< 0`, `== 0` while `cur > 0`, or `> cmax` (effective clamp max);
+  otherwise keeps `prev`.
+- **Added clamp guard.** If `clamp_max <= clamp_min`, both fall back to the
+  built-in clamp defaults (`0` and `10000`).
+
+#### Documentation
+- Documented the post-reload helper initialization requirement if opting in to
+  `tuning_helpers`, plus the sustained-rise freeze known limitation.
+
 ### v1.0 — 2026-03-09
 
 #### Initial release

@@ -94,6 +94,12 @@ then corrects the `light_boolean` against current delta:
 
 ## Known limitations
 
+- **Sustained lux rise above `big_rise_freeze` keeps baseline frozen** — in
+  `lux_sensor_sync_package_template.yaml`, a lux jump `>= big_rise_freeze`
+  (default `50.0 lx`) freezes the baseline. If ambient lux rises by that amount
+  and never falls back down, the baseline stays frozen and the delta remains
+  elevated (the inferred light boolean stays `on` until ambient drops or the
+  consuming automation's own failsafe handles it).
 - **Sensor reconnect may delay infer-ON** (`suppress_infer_on_after_sensor_restore: true`)
   — if the sensor drops to unavailable mid-session and reconnects with delta
   above threshold, the first trigger fire is suppressed. Infer-ON proceeds
@@ -131,9 +137,10 @@ and `Room Friendly Name` — set these in `rooms.yaml` under `tokens:`:
 | `__LUX_SENSOR__` | `sensor.master_bedroom_motion_illuminance` | Physical lux sensor entity ID |
 | `__LIGHT_BOOLEAN__` | `input_boolean.master_bedroom_fan_light_inferred` | Inferred light boolean entity ID |
 
-Use `--no-tuning-helpers` to omit the `input_boolean` and `input_number`
-tuning entities. Baseline logic falls back to hardcoded defaults when helpers
-are absent.
+By default, the `tuning_helpers` block is omitted and the baseline/delta
+templates use built-in defaults (tune by editing the YAML fallbacks). Pass
+`--tuning-helpers` to include the `input_boolean` and `input_number` tuning
+entities (deprecated `--no-tuning-helpers` is accepted as a no-op).
 
 ### Deployment note on `template:` syntax
 
@@ -147,16 +154,23 @@ If you encounter issues, move the `template:` block into your main
 
 ## Baseline package tuning helpers
 
+The template uses these built-in fallback defaults when `tuning_helpers` is
+omitted. If you opt in with `--tuning-helpers`, `initial` is intentionally not
+set (so HA restores user-tuned values across restarts), which causes newly
+created helpers to start at `off` / `0`. **After the first reload, set every
+helper to its listed default** so `clamp_max = 0` and `alpha = 0` do not freeze
+the baseline at `0`.
+
 | Helper | Default | Purpose |
 |---|---|---|
-| `freeze_while_light_on` boolean | `on` | Hold baseline when light is inferred on |
-| `lux_big_rise_freeze` | 50 lx | Rise ≥ this freezes the baseline for one cycle |
-| `lux_settle_band` | 10 lx | Small creep within this band follows at `alpha_up` |
-| `lux_alpha_up` | 0.01 | How fast baseline tracks upward ambient changes |
-| `lux_alpha_down` | 0.15 | How fast baseline tracks downward ambient changes |
-| `lux_clamp_min` | 0 lx | Clamp raw lux below this to this value |
-| `lux_clamp_max` | 10000 lx | Clamp raw lux above this to this value |
-| `lux_delta_floor` | 0 lx | Minimum reported delta (prevents negative values) |
+| `room_slug_lux_freeze_while_light_on` | `on` | Hold baseline when light is inferred on |
+| `room_slug_lux_big_rise_freeze` | `50.0 lx` | Rise ≥ this freezes the baseline for one cycle |
+| `room_slug_lux_settle_band` | `10.0 lx` | Small creep within this band follows at `alpha_up` |
+| `room_slug_lux_alpha_up` | `0.01` | How fast baseline tracks upward ambient changes |
+| `room_slug_lux_alpha_down` | `0.15` | How fast baseline tracks downward ambient changes |
+| `room_slug_lux_clamp_min` | `0 lx` | Clamp raw lux below this to this value |
+| `room_slug_lux_clamp_max` | `10000 lx` | Clamp raw lux above this to this value |
+| `room_slug_lux_delta_floor` | `0 lx` | Minimum reported delta (prevents negative values) |
 
 ---
 

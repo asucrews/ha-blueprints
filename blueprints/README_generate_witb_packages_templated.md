@@ -97,8 +97,8 @@ usage: generate_witb_packages_templated.py
        [--no-helpers] [--no-controls] [--no-latched] [--no-exit-close]
        [--no-failsafe] [--no-entry-gating]
        [--no-lights] [--no-fan] [--no-lux] [--no-humidity] [--no-night]
-       [--no-tuning-helpers] [--no-sbm]
-       [--door-entry]
+       [--no-sbm]
+       [--door-entry] [--tuning-helpers] [--no-tuning-helpers]
 ```
 
 | Flag | Description |
@@ -111,7 +111,8 @@ usage: generate_witb_packages_templated.py
 | `--file-suffix EXT` | File extension for output files (default: `.yaml`) |
 | `--dry-run` | Preview output without writing any files |
 | `--no-X` | Disable feature block `X` for all rooms in this run |
-| `--<name>` | Enable opt-in feature block `<name>` (e.g. `--door-entry`) for all rooms in this run |
+| `--<name>` | Enable opt-in feature block `<name>` (e.g. `--door-entry`, `--tuning-helpers`) for all rooms in this run |
+| `--no-tuning-helpers` | Deprecated (no effect): `tuning_helpers` is now opt-in via `--tuning-helpers` |
 
 CLI flags always take priority over values in the config file.
 
@@ -264,7 +265,8 @@ For opt-in blocks, passing `--<name>` on the CLI overrides a per-room
 |---|---|---|
 | `witb_plus_package_template.yaml` | `_witb_plus` | helpers, controls, latched, exit_close, failsafe, entry_gating, door_entry (opt-in) |
 | `witb_plus_actions_lights_fan_package_template.yaml` | `_witb_actions` | lights, fan, lux, humidity, night |
-| `humidity_controled_fan_package_template.yaml` | `_humidity` | tuning_helpers |
+| `humidity_controled_fan_package_template.yaml` | `_humidity` | tuning_helpers (opt-in) |
+| `lux_sensor_sync_package_template.yaml` | `_lux_delta` | tuning_helpers (opt-in) |
 | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | `_witb` | helpers, controls, failsafe |
 | `witb_transit_room/v1/witb_transit_room_package_template.yaml` (legacy) | `_transit` | *(flat — no feature blocks)* |
 | `vacuum_job_manager_package_template.yaml` | `_vacuum` | *(flat — no feature blocks)* |

@@ -1,9 +1,10 @@
-# Humidity baseline + delta (package template) v1.1
+# Humidity baseline + delta (package template) v1.2
+# v1.2: opt-in tuning_helpers, clamp guard, baseline seed guard
 # Block markers supported:
-#   tuning_helpers — input_boolean + input_number tuning entities
-#                    omit with --no-tuning-helpers in the generator
+#   tuning_helpers — (opt-in) input_boolean + input_number tuning entities;
+#                    omitted by default (include with --tuning-helpers)
 
-# --- BEGIN tuning_helpers ---
+# --- BEGIN tuning_helpers (opt-in) ---
 input_boolean:
   room_slug_humidity_freeze_while_fan_on:
     name: "Room Friendly Name Freeze baseline while fan on"
@@ -91,9 +92,14 @@ template:
             {% set a_dn = states('input_number.room_slug_humidity_alpha_down') | float(0.25) %}
             {% set cmin = states('input_number.room_slug_humidity_clamp_min') | float(0) %}
             {% set cmax = states('input_number.room_slug_humidity_clamp_max') | float(100) %}
+            {% if cmax <= cmin %}
+              {% set cmin = 0 %}
+              {% set cmax = 100 %}
+            {% endif %}
 
             {% set cur = [cmax, [cmin, cur_raw]|max] | min %}
-            {% set prev = this.state | float(cur) %}
+            {% set p = this.state | float(none) %}
+            {% set prev = p if (p is not none and 0 < p <= 100) else cur %}
             {% set fan_on = (freeze_fan and is_state(fan, 'on')) %}
             {% set rise = cur - prev %}
 
