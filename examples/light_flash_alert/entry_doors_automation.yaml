@@ -35,3 +35,8 @@
         minutes: 0
         seconds: 0
         milliseconds: 500
+      confirm_off_retries: 2
+      confirm_off_delay:
+        hours: 0
+        minutes: 0
+        seconds: 2

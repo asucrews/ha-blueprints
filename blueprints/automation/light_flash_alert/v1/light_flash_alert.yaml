@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.10.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
-  name: Light Flash Alert (1.0.0)
+  name: Light Flash Alert (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_light_flash_alert.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_light_flash_alert.md for full version history.
 
     Flashes colour-capable lights that are off when any selected binary sensor
     transitions from 'off' to 'on', choosing the flash colour from an optional
@@ -31,14 +31,19 @@ blueprint:
         (candidates currently 'on' whose color_mode is not 'color_temp') and
         turns them off with transition 0 (if non-empty); and waits flash_gap
         before the next flash (skipped after the last flash). All light calls
-        tolerate errors (continue_on_error) so a failure on one light never
-        stops cleanup.
+        tolerate errors (continue_on_error) so cleanup proceeds after handled
+        light errors; config errors can still stop the run.
       • Waits 1 s after the loop, then recomputes clear_set once more and turns
         off any remaining alert-lit lights (catching lights whose 'on' state
         was reported late). Because flash_set only turns on 'off' lights and
         clear_set skips 'color_temp' lights, a motion cycle that starts during
         a gap drops out automatically once Home Assistant shows the light on
         in 'color_temp'.
+      • After the final check, repeats confirm_off_retries times (default 2;
+        0 disables): waits confirm_off_delay (default 2 s) and sends
+        light.turn_off (transition 0, continue_on_error) to candidates
+        currently 'off', or 'on' in a non-'color_temp' mode, to recover any
+        dropped off command without touching lights now on in 'color_temp'.
 
     COMPATIBILITY & REQUIREMENTS
       • Colour mode: rgb_color requires colour-capable lights (for example RGB,
@@ -51,7 +56,8 @@ blueprint:
 
     KNOWN LIMITS
       • A candidate light that someone switches into a colour mode (xy, hs, or
-        rgb) during the ~3 s alert is turned off by the clear step.
+        rgb) during the alert (including the confirm-off window) is turned off
+        by the clear or confirm-off step.
       • If another automation (e.g. smart_night_light) has a turn_on in flight
         that Home Assistant does not yet show as on, the alert may still treat
         that light as off and flash it. A motion cycle is protected once Home
@@ -62,10 +68,14 @@ blueprint:
       • Motion detected by smart_night_light while a flashed light is lit is
         ignored, because that blueprint only starts when the light is off. A
         motion sensor that stays on will not retrigger it.
-      • If an integration reports state late (more than about 0.5 s plus the
-        1 s final check), a flashed light can stay on in the alert colour until
-        it is turned off. That also blocks smart_night_light, which needs the
-        light off to start.
+      • Confirm-off adds about confirm_off_retries × confirm_off_delay
+        (default ~4 s) to the run time; because the automation runs in single
+        mode, another sensor opening during that time is ignored.
+      • If a light's off command is lost on every confirm-off retry (or its
+        state report arrives after the confirm-off window), the light can later
+        appear on in the alert colour and is not flashed by subsequent alerts
+        until turned off by hand. That also blocks smart_night_light, which
+        needs the light off to start.
   input:
     entities:
       name: Triggers, Lights & Alarm Panel
@@ -150,7 +160,7 @@ blueprint:
     timing:
       name: Flash Timing & Count
       icon: mdi:timer-outline
-      description: Number of flashes, pulse duration, and gap between flashes.
+      description: Number of flashes, pulse duration, gap between flashes, and post-alert off confirmation.
       collapsed: false
       input:
         flash_count:
@@ -188,6 +198,30 @@ blueprint:
             duration:
               enable_millisecond: true
 
+        confirm_off_retries:
+          name: Confirm-off retries
+          description: >
+            How many extra off commands to send after the final cleanup to
+            recover any dropped command (0 disables).
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 10
+              step: 1
+              mode: box
+
+        confirm_off_delay:
+          name: Confirm-off delay
+          description: >
+            Delay before each confirm-off retry after the final cleanup.
+          default:
+            hours: 0
+            minutes: 0
+            seconds: 2
+          selector:
+            duration: {}
+
 mode: single
 max_exceeded: silent
 
@@ -197,6 +231,7 @@ variables:
   disarmed_color: !input disarmed_color
   armed_color: !input armed_color
   flash_count: !input flash_count
+  confirm_off_retries: !input confirm_off_retries
 
 triggers:
   - trigger: state
@@ -293,3 +328,26 @@ actions:
           entity_id: "{{ clear_set }}"
         data:
           transition: 0
+
+  # Re-send off to catch dropped commands without touching lights now on in color_temp.
+  - repeat:
+      count: "{{ [confirm_off_retries | int(2), 0] | max }}"
+      sequence:
+        - delay: !input confirm_off_delay
+        - variables:
+            confirm_off_set: >-
+              {{ (candidates | select('is_state', 'off') | list)
+                 + (candidates
+                    | select('is_state', 'on')
+                    | reject('is_state_attr', 'color_mode', 'color_temp')
+                    | list) }}
+        - if:
+            - condition: template
+              value_template: "{{ (confirm_off_set | length) > 0 }}"
+          then:
+            - action: light.turn_off
+              continue_on_error: true
+              target:
+                entity_id: "{{ confirm_off_set }}"
+              data:
+                transition: 0
