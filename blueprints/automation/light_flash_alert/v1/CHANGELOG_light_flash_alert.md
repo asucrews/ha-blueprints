@@ -5,7 +5,7 @@
 Post-alert confirm-off retries for dropped off commands.
 
 - Added optional `confirm_off_retries` (number, default `2`, min `0`) and `confirm_off_delay` (duration, default `2 s`) inputs.
-- After the `1 s` post-loop cleanup check, repeats `confirm_off_retries` times (skipped when `0`): waits `confirm_off_delay`, then filters `candidates` to lights currently `off` or `on` in a non-`color_temp` mode and calls `light.turn_off` (`transition: 0`, `continue_on_error: true`) when non-empty. Re-sending `off` is harmless to lights that are already off, recovers dropped off commands, and never touches lights shown `on` in `color_temp`.
+- After the `1 s` post-loop cleanup check, repeats `confirm_off_retries` times (skipped when `0`): waits `confirm_off_delay`, then filters `candidates` to lights currently `off` or `on` in a non-`color_temp` mode and calls `light.turn_off` (`transition: 0`, `continue_on_error: true`) when non-empty. Re-sending `off` leaves an already-off light off (while sending another device command, adding extra traffic and service-call time), recovers dropped off commands, and never touches lights shown `on` in `color_temp`.
 - Clarified error-handling wording: cleanup proceeds after handled light errors; config errors can still stop the run.
 
 ## v1.0.0
