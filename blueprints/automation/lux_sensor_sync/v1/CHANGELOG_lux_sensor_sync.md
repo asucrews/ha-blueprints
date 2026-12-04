@@ -62,6 +62,12 @@ bottom of this file.
 
 ## lux_sensor_sync_package_template.yaml
 
+### v1.3 — 2026-12-03
+
+#### Changed
+- **Moved tuning helper entity IDs into opt-in `variables:` blocks (`t_freeze`, `t_big_rise`, `t_band`, `t_a_up`, `t_a_dn`, `t_cmin`, `t_cmax`, `t_floor`).**
+  Each sensor template now guards those lookups with `is defined` and falls back directly to the built-in default when the variable is absent. An omitted `tuning_helpers` block (the default) now leaves no `input_number.*` or freeze `input_boolean.*` references anywhere in the generated package, so unknown-entity checks stay clean.
+
 ### v1.2 — 2026-12-03
 
 #### Changed

@@ -143,9 +143,12 @@ python blueprints/generate_witb_packages_templated.py \
 ```
 
 By default, the `tuning_helpers` block is omitted and the baseline/delta
-templates use built-in defaults (tune by editing the YAML fallbacks). Pass
-`--tuning-helpers` to include the `input_boolean` and `input_number` tuning
-entities (deprecated `--no-tuning-helpers` is accepted as a no-op).
+templates use built-in defaults (tune by editing the YAML fallbacks). Since
+v1.3, helper entity IDs live in opt-in `variables:` blocks, so an omitted
+`tuning_helpers` block leaves no helper entity references in the generated
+package and unknown-entity checks stay clean. Pass `--tuning-helpers` to
+include the `input_boolean` and `input_number` tuning entities (deprecated
+`--no-tuning-helpers` is accepted as a no-op).
 
 #### Baseline package tuning defaults
 

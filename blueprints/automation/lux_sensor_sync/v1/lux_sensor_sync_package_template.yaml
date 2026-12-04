@@ -1,4 +1,5 @@
-# Lux baseline + delta (package template) v1.2
+# Lux baseline + delta (package template) v1.3
+# v1.3: helper entity ids moved into opt-in tuning_helpers variables (no helper references when omitted)
 # v1.2: opt-in tuning_helpers, clamp guard, baseline seed guard
 # Block markers supported:
 #   tuning_helpers — (opt-in) input_boolean + input_number tuning entities;
@@ -87,6 +88,15 @@ template:
         variables:
           s: __LUX_SENSOR__
           light: input_boolean.room_slug_fan_light_inferred
+          # --- BEGIN tuning_helpers (opt-in) ---
+          t_freeze: input_boolean.room_slug_lux_freeze_while_light_on
+          t_big_rise: input_number.room_slug_lux_big_rise_freeze
+          t_band: input_number.room_slug_lux_settle_band
+          t_a_up: input_number.room_slug_lux_alpha_up
+          t_a_dn: input_number.room_slug_lux_alpha_down
+          t_cmin: input_number.room_slug_lux_clamp_min
+          t_cmax: input_number.room_slug_lux_clamp_max
+          # --- END tuning_helpers ---
         availability: >
           {{ is_number(states(s)) }}
         state: >-
@@ -95,24 +105,24 @@ template:
             {{ this.state | default('unknown') }}
           {% else %}
             {# Pull tuning from helpers with safe defaults #}
-            {% set freeze_state = states('input_boolean.room_slug_lux_freeze_while_light_on') %}
+            {% set freeze_state = states(t_freeze) if t_freeze is defined else 'unknown' %}
             {% set freeze_light = (freeze_state == 'on') if freeze_state not in ['unknown','unavailable','none',''] else true %}
 
             {# big_rise_freeze: lux jump this large or more freezes the baseline.
                Should be lower than the dimmest light you want to detect. #}
-            {% set big_rise = states('input_number.room_slug_lux_big_rise_freeze') | float(50.0) %}
+            {% set big_rise = (states(t_big_rise) | float(50.0)) if t_big_rise is defined else 50.0 %}
 
             {# settle_band: small ambient creep within this band follows alpha_up slowly #}
-            {% set band = states('input_number.room_slug_lux_settle_band') | float(10.0) %}
+            {% set band = (states(t_band) | float(10.0)) if t_band is defined else 10.0 %}
 
             {# alpha_up very slow — prevents baseline drifting into light-on territory #}
-            {% set a_up = states('input_number.room_slug_lux_alpha_up') | float(0.01) %}
+            {% set a_up = (states(t_a_up) | float(0.01)) if t_a_up is defined else 0.01 %}
 
             {# alpha_down moderate — follows blinds closing / cloud cover reasonably fast #}
-            {% set a_dn = states('input_number.room_slug_lux_alpha_down') | float(0.15) %}
+            {% set a_dn = (states(t_a_dn) | float(0.15)) if t_a_dn is defined else 0.15 %}
 
-            {% set cmin = states('input_number.room_slug_lux_clamp_min') | float(0) %}
-            {% set cmax = states('input_number.room_slug_lux_clamp_max') | float(10000) %}
+            {% set cmin = (states(t_cmin) | float(0)) if t_cmin is defined else 0 %}
+            {% set cmax = (states(t_cmax) | float(10000)) if t_cmax is defined else 10000 %}
             {% if cmax <= cmin %}
               {% set cmin = 0 %}
               {% set cmax = 10000 %}
@@ -153,10 +163,13 @@ template:
         variables:
           s: __LUX_SENSOR__
           b: sensor.room_slug_lux_baseline
+          # --- BEGIN tuning_helpers (opt-in) ---
+          t_floor: input_number.room_slug_lux_delta_floor
+          # --- END tuning_helpers ---
         availability: >
           {{ is_number(states(s)) and is_number(states(b)) }}
         state: >-
-          {% set floor = states('input_number.room_slug_lux_delta_floor') | float(0) %}
+          {% set floor = (states(t_floor) | float(0)) if t_floor is defined else 0 %}
           {% set cur = states(s) | float(0) %}
           {% set base = states(b) | float(cur) %}
           {{ [cur - base, floor] | max | round(1) }}
