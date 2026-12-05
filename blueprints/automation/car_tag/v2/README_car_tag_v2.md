@@ -16,6 +16,10 @@ There is no close action or timer: use a separate garage auto-close automation.
 - Reappearing while marked home still opens the door; detection never changes the helper.
 - HA restart: `unknown` transitions never open. `unavailable` to `on` opens only
   when a configured HA uptime sensor proves HA has been up longer than the grace.
+- Flaps: a tag that was off or unavailable for less than `min_off_time` (default
+  60 s) does not reopen the door, e.g. a Wi-Fi reconnect or a BLE presence timeout
+  while the car idles in the garage. Restarting the car within that time after
+  parking does not open the door either.
 
 ## Inputs
 
@@ -25,8 +29,10 @@ name: it is a primary open trigger, without waiting for BLE.
 
 `open_debounce` defaults to zero for both transports. `loss_delay` defaults to five
 seconds after the BLE group's on-to-off transition (in addition to firmware's 15s
-presence timeout). Node Status on-to-off classifies immediately. Only explicit
-on-to-off loss transitions classify; an unavailable transport does not.
+presence timeout). Node Status on-to-off or on-to-unavailable classifies
+immediately. Note the ESPHome integration shows a disconnected device as
+`unavailable`, not `off`, so Node Status arrivals normally arrive as the
+unavailable-to-on edge (governed by `ha_uptime_sensor` below).
 
 `ha_uptime_sensor` is optional: select HA's start timestamp sensor, or a numeric
 uptime sensor measured in **seconds**, never the car's uptime. `restart_grace`
@@ -40,12 +46,13 @@ reconnect; powered tags make both an open intent. BBP startup represented as
 unknown is ignored, but an ordinary off-to-on group edge is still actionable.
 
 `car_home` optionally selects a restoring input_boolean. `garage_rssi` optionally
-lists garage BLE RSSI sensors. On loss, any numeric last value at or above
-`rssi_threshold` (default -75 dBm) marks home; otherwise marks out. Empty sensors
+lists garage BLE RSSI sensors. On loss, any numeric value at or above
+`rssi_threshold` (default -75 dBm) that was reported within `rssi_max_age`
+(default 60 s) marks home; otherwise marks out. Empty sensors
 or all invalid values mean out. These helpers are advisory, never an open gate.
-RSSI sensors must retain their last numeric value after beacon loss. Values are
-not persisted by this automation or aged out: receiver reconnects, old retained
-values and radio fades can misclassify. Node offline may happen before BLE loss;
+RSSI sensors must retain their last numeric value after beacon loss and report
+periodically while the tag is heard; older values are ignored. Radio fades can
+still misclassify. Node offline may happen before BLE loss;
 the later BLE loss can update the decision. This is an estimate, not occupancy proof.
 
 `open_after` and `open_before` both at midnight disable time restrictions. Otherwise
@@ -57,7 +64,7 @@ optional notification action such as `notify.mobile_app_phone`.
 Record RSSI in the parked position and on departure; tune the threshold for each
 garage and transmitter power. Use only garage receivers. Near-continuous scanning
 and 50ms advertisements improve detection opportunities; radio coexistence still
-affects latency. The three-sample median smooths RSSI without delaying presence.
+affects latency. A 5 s average smooths RSSI without delaying presence.
 
 Queued mode preserves closely spaced loss/open events. Debounce is in the triggers,
 so it does not block the queue. Each opening rechecks the actual cover state;

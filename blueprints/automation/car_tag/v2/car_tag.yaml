@@ -1,7 +1,7 @@
 blueprint:
-  name: Car Tag (2.0.0)
+  name: Car Tag (2.1.0)
   description: |
-    Version: 2.0.0 — see CHANGELOG_car_tag.md.
+    Version: 2.1.0 — see CHANGELOG_car_tag.md.
     Open on BLE or API presence; optionally classify parking from garage RSSI.
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/car_tag/v2/car_tag.yaml
   domain: automation
@@ -29,6 +29,19 @@ blueprint:
       default: {seconds: 0}
       selector:
         duration:
+    min_off_time:
+      name: Minimum time off before opening
+      description: >
+        The tag must have been off or unavailable this long before a new
+        appearance opens the door. Filters radio flaps, Wi-Fi reconnects and
+        HA restarts; a parked or away car is off far longer.
+      default: 60
+      selector:
+        number:
+          min: 0
+          max: 3600
+          unit_of_measurement: s
+          mode: box
     loss_delay:
       name: BLE loss delay
       default: {seconds: 5}
@@ -71,6 +84,16 @@ blueprint:
           max: -20
           unit_of_measurement: dBm
           mode: box
+    rssi_max_age:
+      name: RSSI max age at loss
+      description: Ignore RSSI sensors not reported within this many seconds of the tag loss.
+      default: 60
+      selector:
+        number:
+          min: 10
+          max: 600
+          unit_of_measurement: s
+          mode: box
     open_after:
       name: Open after
       default: "00:00:00"
@@ -91,9 +114,11 @@ variables:
   garage_door_cover: !input garage_door_cover
   ha_uptime_sensor: !input ha_uptime_sensor
   restart_grace: !input restart_grace
+  min_off_time: !input min_off_time
   car_home: !input car_home
   garage_rssi: !input garage_rssi
   rssi_threshold: !input rssi_threshold
+  rssi_max_age: !input rssi_max_age
   open_after: !input open_after
   open_before: !input open_before
   notify_target: !input notify_target
@@ -135,10 +160,11 @@ triggers:
     to: "off"
     for: !input loss_delay
     id: lost
+  # The ESPHome integration reports a disconnected device as unavailable.
   - trigger: state
     entity_id: !input wifi_backup_entity
     from: "on"
-    to: "off"
+    to: ["off", "unavailable"]
     id: lost
 
 actions:
@@ -149,7 +175,10 @@ actions:
               parked: >
                 {% set ns = namespace(home=false) %}
                 {% for entity in garage_rssi %}
-                  {% if is_number(states(entity)) and states(entity) | float(-999) >= rssi_threshold | float %}
+                  {% set st = states[entity] %}
+                  {% set seen = st.last_reported | default(st.last_updated) if st else none %}
+                  {% if st and is_number(st.state) and st.state | float(-999) >= rssi_threshold | float
+                        and (now() - seen).total_seconds() <= rssi_max_age | float %}
                     {% set ns.home = true %}
                   {% endif %}
                 {% endfor %}
@@ -172,6 +201,10 @@ actions:
                    as_timestamp(now()) - as_timestamp(value, as_timestamp(now())) %}
                 {{ elapsed > restart_grace | float }}
               {% endif %}
+          - condition: template
+            value_template: >
+              {{ (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds()
+                 >= min_off_time | float }}
           - condition: template
             value_template: "{{ is_state(trigger.entity_id, 'on') }}"
           - condition: template
