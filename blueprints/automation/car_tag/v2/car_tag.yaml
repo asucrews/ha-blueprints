@@ -1,0 +1,198 @@
+blueprint:
+  name: Car Tag (2.0.0)
+  description: |
+    Version: 2.0.0 — see CHANGELOG_car_tag.md.
+    Open on BLE or API presence; optionally classify parking from garage RSSI.
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/car_tag/v2/car_tag.yaml
+  domain: automation
+  author: asucrews
+  input:
+    esphome_ble:
+      name: BLE tag group
+      selector:
+        entity:
+          domain: binary_sensor
+          multiple: true
+    wifi_backup_entity:
+      name: Car tag Node Status (also a primary trigger)
+      default: []
+      selector:
+        entity:
+          domain: binary_sensor
+    garage_door_cover:
+      name: Garage door cover
+      selector:
+        entity:
+          domain: cover
+    open_debounce:
+      name: Open debounce
+      default: {seconds: 0}
+      selector:
+        duration:
+    loss_delay:
+      name: BLE loss delay
+      default: {seconds: 5}
+      selector:
+        duration:
+    ha_uptime_sensor:
+      name: HA start timestamp or uptime in seconds (optional)
+      default: []
+      selector:
+        entity:
+          domain: sensor
+    restart_grace:
+      name: Reconnect grace after HA start
+      default: 120
+      selector:
+        number:
+          min: 0
+          max: 1800
+          unit_of_measurement: s
+          mode: box
+    car_home:
+      name: Car home helper (optional)
+      default: []
+      selector:
+        entity:
+          domain: input_boolean
+    garage_rssi:
+      name: Garage RSSI sensors (optional)
+      default: []
+      selector:
+        entity:
+          domain: sensor
+          multiple: true
+    rssi_threshold:
+      name: Parked RSSI threshold
+      default: -75
+      selector:
+        number:
+          min: -100
+          max: -20
+          unit_of_measurement: dBm
+          mode: box
+    open_after:
+      name: Open after
+      default: "00:00:00"
+      selector:
+        time:
+    open_before:
+      name: Open before
+      default: "00:00:00"
+      selector:
+        time:
+    notify_target:
+      name: Notification action (optional)
+      default: ""
+      selector:
+        text:
+
+variables:
+  garage_door_cover: !input garage_door_cover
+  ha_uptime_sensor: !input ha_uptime_sensor
+  restart_grace: !input restart_grace
+  car_home: !input car_home
+  garage_rssi: !input garage_rssi
+  rssi_threshold: !input rssi_threshold
+  open_after: !input open_after
+  open_before: !input open_before
+  notify_target: !input notify_target
+
+# Trigger-level debounce leaves the action queue free. Recheck the cover when
+# each queued event executes; the second transport normally sees it opening.
+mode: queued
+max: 10
+max_exceeded: silent
+
+triggers:
+  - trigger: state
+    entity_id: !input esphome_ble
+    from: "off"
+    to: "on"
+    for: !input open_debounce
+    id: found
+  - trigger: state
+    entity_id: !input wifi_backup_entity
+    from: "off"
+    to: "on"
+    for: !input open_debounce
+    id: found
+  - trigger: state
+    entity_id: !input esphome_ble
+    from: "unavailable"
+    to: "on"
+    for: !input open_debounce
+    id: reconnect
+  - trigger: state
+    entity_id: !input wifi_backup_entity
+    from: "unavailable"
+    to: "on"
+    for: !input open_debounce
+    id: reconnect
+  - trigger: state
+    entity_id: !input esphome_ble
+    from: "on"
+    to: "off"
+    for: !input loss_delay
+    id: lost
+  - trigger: state
+    entity_id: !input wifi_backup_entity
+    from: "on"
+    to: "off"
+    id: lost
+
+actions:
+  - choose:
+      - conditions: "{{ trigger.id == 'lost' and car_home | length > 0 }}"
+        sequence:
+          - variables:
+              parked: >
+                {% set ns = namespace(home=false) %}
+                {% for entity in garage_rssi %}
+                  {% if is_number(states(entity)) and states(entity) | float(-999) >= rssi_threshold | float %}
+                    {% set ns.home = true %}
+                  {% endif %}
+                {% endfor %}
+                {{ ns.home }}
+          - action: "{{ 'input_boolean.turn_on' if parked else 'input_boolean.turn_off' }}"
+            target:
+              entity_id: "{{ car_home }}"
+      - conditions:
+          - condition: template
+            value_template: "{{ trigger.id in ['found', 'reconnect'] }}"
+          - condition: template
+            value_template: >
+              {% if trigger.id == 'found' %}
+                true
+              {% elif ha_uptime_sensor | length == 0 %}
+                false
+              {% else %}
+                {% set value = states(ha_uptime_sensor) %}
+                {% set elapsed = value | float(-1) if is_number(value) else
+                   as_timestamp(now()) - as_timestamp(value, as_timestamp(now())) %}
+                {{ elapsed > restart_grace | float }}
+              {% endif %}
+          - condition: template
+            value_template: "{{ is_state(trigger.entity_id, 'on') }}"
+          - condition: template
+            value_template: "{{ is_state(garage_door_cover, 'closed') }}"
+          - condition: template
+            value_template: >
+              {% if open_after == '00:00:00' and open_before == '00:00:00' %}
+                true
+              {% else %}
+                {% set after = strptime(open_after, '%H:%M:%S').time() %}
+                {% set before = strptime(open_before, '%H:%M:%S').time() %}
+                {% set t = now().time() %}
+                {{ (after <= t <= before) if after <= before else (t >= after or t <= before) }}
+              {% endif %}
+        sequence:
+          - action: cover.open_cover
+            target:
+              entity_id: !input garage_door_cover
+          - if: "{{ notify_target | length > 0 }}"
+            then:
+              - action: "{{ notify_target }}"
+                data:
+                  title: Garage Door
+                  message: "Garage door opened — car tag detected ({{ trigger.entity_id }})."
