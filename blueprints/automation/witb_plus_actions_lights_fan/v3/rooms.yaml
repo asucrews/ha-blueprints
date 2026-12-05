@@ -11,6 +11,7 @@ key_suffix: _witb_actions
 rooms:
   - name: "Garage"
     area: "Garage"
+    no_fan: true
 
   - name: "Half Bathroom"
     area: "Half Bathroom"
@@ -32,3 +33,4 @@ rooms:
 
   - name: "Office"
     area: "Office"
+    no_fan: true
