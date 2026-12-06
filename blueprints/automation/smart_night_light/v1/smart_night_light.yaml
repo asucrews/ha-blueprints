@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.1.0)
+  name: Smart Night Light (1.2.0)
   description: |
-    Version: 1.1.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -52,8 +52,8 @@ blueprint:
         always-on brightness instead of turning off.
       • At the window end the light turns off only if it is still at the
         always-on brightness/colour (manual changes are left alone).
-      • After a Home Assistant restart inside the window, the light is turned
-        back on once it is available.
+      • After a Home Assistant restart or an automation save/reload inside the
+        window, the light is turned back on once it is available (v1.2.0).
       • The enable helper also gates the always-on window; lux and extra
         conditions apply only to motion cycles.
 
@@ -62,15 +62,13 @@ blueprint:
         Per the manual, any hub command pauses the built-in local routine for
         12 hours, so Home Assistant should own the full cycle.
 
-    KNOWN LIMITS (v1.1.0)
+    KNOWN LIMITS (v1.2.0)
       • An external command that restores the exact same brightness and colour
         temperature (within the matching tolerance) is treated as still
         automation-owned.
       • A turn_on that changes nothing while the light is already on (for
         example a group "all on" script) also counts as automation-owned, so
         the light still turns off at the end of the cycle.
-      • Saving/reloading the automation inside the always-on window does not
-        turn the light on until the next motion or the next window start.
   input:
     entities:
       name: Devices & Sensors
@@ -397,6 +395,11 @@ triggers:
     event: start
     id: ha_start
 
+  # Saving/reloading the automation inside the window re-applies the always-on state.
+  - trigger: event
+    event_type: automation_reloaded
+    id: reloaded
+
 actions:
   - choose:
       # ---- Always-on window start (or HA restart / motion inside the window) ----
@@ -405,19 +408,19 @@ actions:
           - condition: template
             value_template: >-
               {{ in_window
-                 and trigger.id in ['window_start', 'ha_start', 'motion']
+                 and trigger.id in ['window_start', 'ha_start', 'reloaded', 'motion']
                  and light_supports_ct
                  and enable_ok }}
         sequence:
           - if:
               - condition: trigger
-                id: ha_start
+                id: [ha_start, reloaded]
             then:
               # Zigbee lights can stay unavailable briefly after a restart.
               - wait_template: "{{ states(light_entity) in ['on', 'off'] }}"
                 timeout: {minutes: 2}
                 continue_on_timeout: false
-          # Motion only re-lights an off light; the window start and restart re-assert the level only when off.
+          # Motion only re-lights an off light; the window start, restart and reload re-assert the level only when off.
           - condition: state
             entity_id: !input light_entity
             state: "off"

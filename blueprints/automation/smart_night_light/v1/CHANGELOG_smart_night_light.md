@@ -1,5 +1,10 @@
 # CHANGELOG — Smart Night Light
 
+## v1.2.0
+
+- Always-on window: also apply on `automation_reloaded`, so saving or reloading the automation after the window has started turns the light on and it stays on until the window end (removes the v1.1.0 known limit).
+- Reminder: disable the device's built-in local routine; otherwise it switches the light off ~100 s after motion clears, even inside the window.
+
 ## v1.1.0
 
 - New optional **Always-On Window** input section (`always_on_enabled`, default off). During a daily window the light stays on at `always_on_brightness_pct` (default `10%`) and `color_temp_kelvin`, regardless of motion or illuminance.
