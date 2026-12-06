@@ -37,6 +37,8 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 Turn off the device's built-in local routine before enabling this automation. Per the manual, any hub command pauses the device's built-in local routine for 12 hours, so Home Assistant should manage the full motion/darkness cycle.
 
+**Always-on window:** the local routine must be disabled for the window to hold. In practice the 12-hour pause is not reliable: with the routine still enabled, the device switches the light off on its own about 100 s after motion clears, even inside the window, and Home Assistant shows no automation or user behind that off. If the night light keeps turning off during the window, check that the local routine is disabled.
+
 ## Known Limits (v1.2.0)
 
 An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.

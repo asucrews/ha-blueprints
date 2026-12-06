@@ -61,6 +61,10 @@ blueprint:
       • Turn off the device's built-in local routine before using this blueprint.
         Per the manual, any hub command pauses the built-in local routine for
         12 hours, so Home Assistant should own the full cycle.
+      • The always-on window needs the local routine disabled. The 12-hour
+        pause is not reliable: with the routine enabled, the device turns the
+        light off by itself ~100 s after motion clears, even inside the
+        window (no automation or user shows in the logbook).
 
     KNOWN LIMITS (v1.2.0)
       • An external command that restores the exact same brightness and colour
@@ -221,7 +225,9 @@ blueprint:
       icon: mdi:clock-time-nine-outline
       description: >
         Optional daily window during which the night light stays on at a fixed
-        brightness, regardless of motion or illuminance.
+        brightness, regardless of motion or illuminance. Requires the device's
+        built-in local routine to be disabled; otherwise the device turns the
+        light off by itself ~100 s after motion clears.
       collapsed: true
       input:
         always_on_enabled:
