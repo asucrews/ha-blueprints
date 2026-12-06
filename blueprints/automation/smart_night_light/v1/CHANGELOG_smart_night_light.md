@@ -1,5 +1,12 @@
 # CHANGELOG — Smart Night Light
 
+## v1.3.0
+
+- Fix: a light could stay on indefinitely if its run was cut off (automation save/reload, entity rename, HA restart), because a new motion cycle required the light to be `off`. Seen on a loft night light that stayed on ~33 h after an entity rename reloaded the automation mid-cycle.
+- Recovery: outside the always-on window (or with the window disabled), a light still `on` at the automation's motion level (`color_temp`, brightness `±3`, colour `±60 K`) is adopted on motion, HA start or `automation_reloaded` and runs the normal hold/turn-off cycle (no lux/enable/extra-condition check). Lights at other levels are still left alone.
+- Always-on window (enabled only): a light left at the always-on level outside the window is turned off on HA start/reload, or switched to the motion level and cycled on motion; inside the window, a light left at the motion level is moved to the always-on level.
+- HA start now waits up to 2 minutes for the light to report `on`/`off` before deciding what to do.
+
 ## v1.2.0
 
 - Always-on window: also apply on `automation_reloaded`, so saving or reloading the automation after the window has started turns the light on and it stays on until the window end (removes the v1.1.0 known limit).

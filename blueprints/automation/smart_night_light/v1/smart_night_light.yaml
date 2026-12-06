@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.2.0)
+  name: Smart Night Light (1.3.0)
   description: |
-    Version: 1.2.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.3.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -56,6 +56,18 @@ blueprint:
         window, the light is turned back on once it is available (v1.2.0).
       • The enable helper also gates the always-on window; lux and extra
         conditions apply only to motion cycles.
+
+    RECOVERY (v1.3.0)
+      • If a run is cut off (automation save/reload, entity rename, HA restart)
+        the light could stay on forever, because a new cycle needs it off.
+        Now, outside the always-on window (or with the window disabled), a
+        light still at this automation's motion brightness/colour is adopted
+        on motion, restart or reload and runs the normal hold/turn-off cycle
+        (no lux, enable or extra-condition check - it is the automation's own
+        light). Lights at any other level are left alone.
+      • With the window enabled, a light left at the always-on level outside
+        the window (missed window end) is turned off on restart/reload, or
+        switched to the motion level and cycled on motion.
 
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
@@ -407,6 +419,38 @@ triggers:
     id: reloaded
 
 actions:
+  # Zigbee lights can stay unavailable briefly after a restart; wait before judging ownership.
+  - if:
+      - condition: trigger
+        id: ha_start
+    then:
+      - wait_template: "{{ states(light_entity) in ['on', 'off'] }}"
+        timeout: {minutes: 2}
+        continue_on_timeout: true
+
+  # Is the light currently on at a level this automation sets? Used to recover a light whose
+  # run was cut off (automation reload/save, entity rename, HA restart) and would otherwise
+  # stay on forever, because a fresh motion cycle requires the light to be off.
+  - variables:
+      owned_motion: >-
+        {%- set br = state_attr(light_entity, 'brightness') -%}
+        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+        {{ is_state(light_entity, 'on')
+           and state_attr(light_entity, 'color_mode') == 'color_temp'
+           and is_number(br) and is_number(ct)
+           and ((br | float) - (target_brightness | float)) | abs <= 3
+           and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+      # Only meaningful when the always-on window is enabled.
+      owned_always_on: >-
+        {%- set br = state_attr(light_entity, 'brightness') -%}
+        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+        {{ always_on_enabled == true
+           and is_state(light_entity, 'on')
+           and state_attr(light_entity, 'color_mode') == 'color_temp'
+           and is_number(br) and is_number(ct)
+           and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+           and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+
   - choose:
       # ---- Always-on window start (or HA restart / motion inside the window) ----
       - alias: Always-on window - turn on
@@ -418,18 +462,10 @@ actions:
                  and light_supports_ct
                  and enable_ok }}
         sequence:
-          - if:
-              - condition: trigger
-                id: [ha_start, reloaded]
-            then:
-              # Zigbee lights can stay unavailable briefly after a restart.
-              - wait_template: "{{ states(light_entity) in ['on', 'off'] }}"
-                timeout: {minutes: 2}
-                continue_on_timeout: false
-          # Motion only re-lights an off light; the window start, restart and reload re-assert the level only when off.
-          - condition: state
-            entity_id: !input light_entity
-            state: "off"
+          # Light an off light, or move a light this automation left at the motion level (a cut-off
+          # cycle) to the always-on level. Any other on state is manual control and left alone.
+          - condition: template
+            value_template: "{{ is_state(light_entity, 'off') or owned_motion }}"
           - action: light.turn_on
             target:
               entity_id: !input light_entity
@@ -439,23 +475,16 @@ actions:
               transition: 1
 
       # ---- Always-on window end ----
+      # Also on restart/reload outside the window: a missed window end (window enabled only).
       - alias: Always-on window - turn off
         conditions:
-          - condition: trigger
-            id: window_end
-          # Leave it alone if someone changed brightness/colour during the window.
           - condition: template
             value_template: >-
-              {%- set s = states[light_entity] -%}
-              {%- set br = state_attr(light_entity, 'brightness') -%}
-              {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
-              {{ s is not none
-                 and s.state == 'on'
-                 and state_attr(light_entity, 'color_mode') == 'color_temp'
-                 and is_number(br)
-                 and is_number(ct)
-                 and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                 and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+              {{ trigger.id == 'window_end'
+                 or (trigger.id in ['ha_start', 'reloaded'] and not in_window) }}
+          # Leave it alone if someone changed brightness/colour during the window.
+          - condition: template
+            value_template: "{{ owned_always_on }}"
         sequence:
           - action: light.turn_off
             target:
@@ -466,27 +495,42 @@ actions:
       # ---- Motion cycle (outside the window) ----
       - alias: Motion cycle
         conditions:
-          - condition: trigger
-            id: motion
-          - condition: state
-            entity_id: !input light_entity
-            state: "off"
           - condition: template
             alias: Light supports colour temperature within range
             value_template: "{{ light_supports_ct }}"
-          - condition: template
-            alias: Dark enough (or illuminance unknown/unavailable)
-            value_template: >-
-              {%- set raw = states(illuminance_sensor) -%}
-              {{ not has_value(illuminance_sensor)
-                 or not is_number(raw)
-                 or (raw | float) <= (lux_threshold | float(3)) }}
-          - condition: template
-            alias: Enabled (if optional enable helper is configured)
-            value_template: "{{ enable_ok }}"
-          - condition: and
-            alias: Extra conditions
-            conditions: !input extra_conditions
+          - condition: or
+            conditions:
+              # Fresh cycle: motion, light off, dark, enabled, extra conditions.
+              - condition: and
+                alias: Fresh motion cycle
+                conditions:
+                  - condition: trigger
+                    id: motion
+                  - condition: state
+                    entity_id: !input light_entity
+                    state: "off"
+                  - condition: template
+                    alias: Dark enough (or illuminance unknown/unavailable)
+                    value_template: >-
+                      {%- set raw = states(illuminance_sensor) -%}
+                      {{ not has_value(illuminance_sensor)
+                         or not is_number(raw)
+                         or (raw | float) <= (lux_threshold | float(3)) }}
+                  - condition: template
+                    alias: Enabled (if optional enable helper is configured)
+                    value_template: "{{ enable_ok }}"
+                  - condition: and
+                    alias: Extra conditions
+                    conditions: !input extra_conditions
+              # Recovery: the light is still on at this automation's motion level (its run was cut
+              # off) - adopt it on motion, restart or reload and run the normal hold/turn-off cycle.
+              # Also: motion while a missed window end left it at the always-on level.
+              - condition: template
+                alias: Recover a light this automation left on
+                value_template: >-
+                  {{ not in_window
+                     and ((owned_motion and trigger.id in ['motion', 'ha_start', 'reloaded'])
+                          or (owned_always_on and trigger.id == 'motion')) }}
         sequence:
           # Convert duration inputs (dicts, numbers, or strings) to seconds for remaining-time math.
           - variables:
@@ -509,6 +553,7 @@ actions:
                 {{ {'on_time': to_sec(on_time_input, 120) | float,
                     'safety_timeout': to_sec(safety_timeout_input, 1800) | float} }}
 
+          # No-op when adopting a light already at the motion level.
           - action: light.turn_on
             target:
               entity_id: !input light_entity
