@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.0.0)
+  name: Smart Night Light (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -41,18 +41,36 @@ blueprint:
         and at the automation's target brightness/colour, then waits the
         cooldown.
 
+    ALWAYS-ON WINDOW (optional, v1.1.0)
+      • When enabled, the light turns on at the always-on brightness at the
+        window start (no lux check) and stays on until the window end. The
+        window can wrap past midnight; start/end can come from input_datetime
+        helpers so they are adjustable from the UI.
+      • Motion inside the window turns the light back on (at the always-on
+        brightness, no timeout) if someone switched it off.
+      • A motion cycle running when the window starts hands over to the
+        always-on brightness instead of turning off.
+      • At the window end the light turns off only if it is still at the
+        always-on brightness/colour (manual changes are left alone).
+      • After a Home Assistant restart inside the window, the light is turned
+        back on once it is available.
+      • The enable helper also gates the always-on window; lux and extra
+        conditions apply only to motion cycles.
+
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
         Per the manual, any hub command pauses the built-in local routine for
         12 hours, so Home Assistant should own the full cycle.
 
-    KNOWN LIMIT (v1.0.0)
+    KNOWN LIMITS (v1.1.0)
       • An external command that restores the exact same brightness and colour
         temperature (within the matching tolerance) is treated as still
         automation-owned.
       • A turn_on that changes nothing while the light is already on (for
         example a group "all on" script) also counts as automation-owned, so
         the light still turns off at the end of the cycle.
+      • Saving/reloading the automation inside the always-on window does not
+        turn the light on until the next motion or the next window start.
   input:
     entities:
       name: Devices & Sensors
@@ -200,8 +218,87 @@ blueprint:
           selector:
             condition: {}
 
+    always_on:
+      name: Always-On Window
+      icon: mdi:clock-time-nine-outline
+      description: >
+        Optional daily window during which the night light stays on at a fixed
+        brightness, regardless of motion or illuminance.
+      collapsed: true
+      input:
+        always_on_enabled:
+          name: Enable always-on window
+          description: >
+            When ON, the light turns on at the window start and turns off at
+            the window end. Motion inside the window turns the light back on
+            (at the always-on brightness) if it was switched off.
+          default: false
+          selector:
+            boolean: {}
+
+        always_on_start:
+          name: Window start (static fallback)
+          description: >
+            Used when the start helper is not configured or not valid. The
+            window wraps past midnight when start is later than end. Equal
+            start and end disables the window.
+          default: "21:00:00"
+          selector:
+            time: {}
+
+        always_on_end:
+          name: Window end (static fallback)
+          description: Used when the end helper is not configured or not valid.
+          default: "06:00:00"
+          selector:
+            time: {}
+
+        always_on_start_helper:
+          name: Window start helper (optional)
+          description: >
+            Optional time-only input_datetime. When set and valid, overrides
+            the static start so the window can be changed from the UI.
+          default: ""
+          selector:
+            entity:
+              domain: input_datetime
+              multiple: false
+
+        always_on_end_helper:
+          name: Window end helper (optional)
+          description: >
+            Optional time-only input_datetime. When set and valid, overrides
+            the static end.
+          default: ""
+          selector:
+            entity:
+              domain: input_datetime
+              multiple: false
+
+        always_on_brightness_pct:
+          name: Always-on brightness (%)
+          description: >
+            Brightness used during the always-on window. Uses the same colour
+            temperature as the motion cycle.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
 mode: single
 max_exceeded: silent
+
+# Plain !input values only (trigger_variables are limited templates); also visible to actions.
+trigger_variables:
+  always_on_enabled: !input always_on_enabled
+  always_on_start: !input always_on_start
+  always_on_end: !input always_on_end
+  always_on_start_helper: !input always_on_start_helper
+  always_on_end_helper: !input always_on_end_helper
 
 variables:
   light_entity: !input light_entity
@@ -213,192 +310,369 @@ variables:
   enable_entity: !input enable_entity
   on_time_input: !input on_time
   safety_timeout_input: !input safety_timeout
+  always_on_brightness_pct: !input always_on_brightness_pct
+  # Require color_temp support and in-range Kelvin; an XY-only light would fail the color_mode ownership check and stay on.
+  light_supports_ct: >-
+    {%- set modes = state_attr(light_entity, 'supported_color_modes') -%}
+    {%- set min_k = state_attr(light_entity, 'min_color_temp_kelvin') -%}
+    {%- set max_k = state_attr(light_entity, 'max_color_temp_kelvin') -%}
+    {%- set target_k = color_temp_kelvin -%}
+    {{ modes is iterable
+       and not (modes is string)
+       and 'color_temp' in modes
+       and is_number(min_k) and not (min_k is boolean)
+       and is_number(max_k) and not (max_k is boolean)
+       and is_number(target_k) and not (target_k is boolean)
+       and (min_k | float) <= (target_k | float) <= (max_k | float) }}
+  enable_ok: >-
+    {%- set en = enable_entity | default('', true) -%}
+    {{ not (en is string and (en | trim | length > 0))
+       or is_state(en | trim, 'on') }}
+  # Always-on window at run start: in_window, plus the next start timestamp (0 when the window is disabled/empty).
+  ao_window: >-
+    {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+    {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+    {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+    {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+    {%- set n = now() -%}
+    {%- set st = today_at(s) -%}
+    {%- set en = today_at(e) -%}
+    {%- set active = always_on_enabled == true and st != en -%}
+    {%- if st < en -%}
+      {%- set inw = st <= n < en -%}
+    {%- else -%}
+      {%- set inw = n >= st or n < en -%}
+    {%- endif -%}
+    {%- set nxt = st if st > n else st + timedelta(days=1) -%}
+    {{ {'in_window': active and inw,
+        'next_start_ts': nxt.timestamp() if active else 0} }}
+  in_window: "{{ ao_window.in_window | bool(false) }}"
+  ao_next_start_ts: "{{ ao_window.next_start_ts | float(0) }}"
+  ao_target_brightness: "{{ ((always_on_brightness_pct | float(10)) * 2.55) | round }}"
+  target_brightness: "{{ ((brightness_pct | float(30)) * 2.55) | round }}"
+  target_kelvin: "{{ color_temp_kelvin | float(2200) | round }}"
 
 triggers:
   - trigger: state
     entity_id: !input motion_sensor
     to: "on"
+    id: motion
 
-conditions:
-  - condition: state
-    entity_id: !input light_entity
-    state: "off"
-  # Require color_temp support and in-range Kelvin; an XY-only light would fail the color_mode ownership check and stay on.
-  - condition: template
-    alias: Light supports colour temperature within range
+  # Window edges: template triggers re-render at each minute start (now()) and on helper changes.
+  - trigger: template
+    id: window_start
     value_template: >-
-      {%- set modes = state_attr(light_entity, 'supported_color_modes') -%}
-      {%- set min_k = state_attr(light_entity, 'min_color_temp_kelvin') -%}
-      {%- set max_k = state_attr(light_entity, 'max_color_temp_kelvin') -%}
-      {%- set target_k = color_temp_kelvin -%}
-      {{ modes is iterable
-         and not (modes is string)
-         and 'color_temp' in modes
-         and is_number(min_k) and not (min_k is boolean)
-         and is_number(max_k) and not (max_k is boolean)
-         and is_number(target_k) and not (target_k is boolean)
-         and (min_k | float) <= (target_k | float) <= (max_k | float) }}
-  - condition: template
-    alias: Dark enough (or illuminance unknown/unavailable)
+      {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+      {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+      {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+      {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+      {%- set n = now() -%}
+      {%- set st = today_at(s) -%}
+      {%- set en = today_at(e) -%}
+      {%- if st < en -%}
+        {%- set inw = st <= n < en -%}
+      {%- else -%}
+        {%- set inw = n >= st or n < en -%}
+      {%- endif -%}
+      {{ always_on_enabled == true and st != en and inw }}
+
+  - trigger: template
+    id: window_end
     value_template: >-
-      {%- set raw = states(illuminance_sensor) -%}
-      {{ not has_value(illuminance_sensor)
-         or not is_number(raw)
-         or (raw | float) <= (lux_threshold | float(3)) }}
-  - condition: template
-    alias: Enabled (if optional enable helper is configured)
-    value_template: >-
-      {%- set en = enable_entity | default('', true) -%}
-      {{ not (en is string and (en | trim | length > 0))
-         or is_state(en | trim, 'on') }}
-  - condition: and
-    alias: Extra conditions
-    conditions: !input extra_conditions
+      {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+      {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+      {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+      {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+      {%- set n = now() -%}
+      {%- set st = today_at(s) -%}
+      {%- set en = today_at(e) -%}
+      {%- if st < en -%}
+        {%- set inw = st <= n < en -%}
+      {%- else -%}
+        {%- set inw = n >= st or n < en -%}
+      {%- endif -%}
+      {{ always_on_enabled == true and st != en and not inw }}
+
+  - trigger: homeassistant
+    event: start
+    id: ha_start
 
 actions:
-  # Compute target state values for ownership checks and convert durations to seconds.
-  - variables:
-      target_brightness: "{{ ((brightness_pct | float(30)) * 2.55) | round }}"
-      target_kelvin: "{{ color_temp_kelvin | float(2200) | round }}"
-      # Convert duration inputs (dicts, numbers, or strings) to seconds for remaining-time math.
-      durations_sec: >-
-        {%- macro to_sec(d, fallback) -%}
-          {%- if d is mapping -%}
-            {{ [(d.get('days', 0) | float(0)) * 86400
-                + (d.get('hours', 0) | float(0)) * 3600
-                + (d.get('minutes', 0) | float(0)) * 60
-                + (d.get('seconds', 0) | float(0))
-                + (d.get('milliseconds', 0) | float(0)) / 1000, 0] | max }}
-          {%- elif d is number and not (d is boolean) -%}
-            {{ [d | float(0), 0] | max }}
-          {%- elif d is string and as_timedelta(d) is not none -%}
-            {{ [as_timedelta(d).total_seconds(), 0] | max }}
-          {%- else -%}
-            {{ fallback }}
-          {%- endif -%}
-        {%- endmacro -%}
-        {{ {'on_time': to_sec(on_time_input, 120) | float,
-            'safety_timeout': to_sec(safety_timeout_input, 1800) | float} }}
-
-  - action: light.turn_on
-    target:
-      entity_id: !input light_entity
-    data:
-      brightness_pct: !input brightness_pct
-      color_temp_kelvin: !input color_temp_kelvin
-      transition: 1
-
-  # Anchor the safety timeout at switch-on so repeated motion extensions stay bounded.
-  - variables:
-      cycle_start: "{{ now().timestamp() }}"
-      on_time_sec: "{{ durations_sec.on_time | float }}"
-      # Clamp >= 10 s so the safety cap always covers the 5 s startup wait before the loop.
-      safety_timeout_sec: "{{ [durations_sec.safety_timeout | float, 10] | max }}"
-
-  # Some integrations write 'on' asynchronously, so the loop-top off-check must not stop a light that is still turning on.
-  - wait_template: "{{ is_state(light_entity, 'on') }}"
-    timeout: {seconds: 5}
-    continue_on_timeout: true
-
-  # Level-based motion hold: wait_template handles already-off motion (short pulses) and
-  # never treats unknown/unavailable as clear; a missed edge only costs one extra pass.
-  - repeat:
-      sequence:
-        - if:
-            - condition: state
+  - choose:
+      # ---- Always-on window start (or HA restart / motion inside the window) ----
+      - alias: Always-on window - turn on
+        conditions:
+          - condition: template
+            value_template: >-
+              {{ in_window
+                 and trigger.id in ['window_start', 'ha_start', 'motion']
+                 and light_supports_ct
+                 and enable_ok }}
+        sequence:
+          - if:
+              - condition: trigger
+                id: ha_start
+            then:
+              # Zigbee lights can stay unavailable briefly after a restart.
+              - wait_template: "{{ states(light_entity) in ['on', 'off'] }}"
+                timeout: {minutes: 2}
+                continue_on_timeout: false
+          # Motion only re-lights an off light; the window start and restart re-assert the level only when off.
+          - condition: state
+            entity_id: !input light_entity
+            state: "off"
+          - action: light.turn_on
+            target:
               entity_id: !input light_entity
-              state: "off"
-          then:
-            - stop: Light is off; ending cycle.
+            data:
+              brightness_pct: "{{ always_on_brightness_pct }}"
+              color_temp_kelvin: !input color_temp_kelvin
+              transition: 1
 
-        - variables:
-            rem_safety_sec: >-
-              {{ [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max }}
+      # ---- Always-on window end ----
+      - alias: Always-on window - turn off
+        conditions:
+          - condition: trigger
+            id: window_end
+          # Leave it alone if someone changed brightness/colour during the window.
+          - condition: template
+            value_template: >-
+              {%- set s = states[light_entity] -%}
+              {%- set br = state_attr(light_entity, 'brightness') -%}
+              {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+              {{ s is not none
+                 and s.state == 'on'
+                 and state_attr(light_entity, 'color_mode') == 'color_temp'
+                 and is_number(br)
+                 and is_number(ct)
+                 and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                 and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+        sequence:
+          - action: light.turn_off
+            target:
+              entity_id: !input light_entity
+            data:
+              transition: 1
 
-        - if:
-            - condition: template
-              value_template: "{{ (rem_safety_sec | float) > 0 }}"
-          then:
-            - wait_template: "{{ is_state(motion_sensor, 'off') or is_state(light_entity, 'off') }}"
-              timeout:
-                # Clamp >= 1 ms so Home Assistant never treats a sub-ms timedelta as zero/no timeout.
-                seconds: "{{ [rem_safety_sec | float, 0.001] | max }}"
-              continue_on_timeout: true
+      # ---- Motion cycle (outside the window) ----
+      - alias: Motion cycle
+        conditions:
+          - condition: trigger
+            id: motion
+          - condition: state
+            entity_id: !input light_entity
+            state: "off"
+          - condition: template
+            alias: Light supports colour temperature within range
+            value_template: "{{ light_supports_ct }}"
+          - condition: template
+            alias: Dark enough (or illuminance unknown/unavailable)
+            value_template: >-
+              {%- set raw = states(illuminance_sensor) -%}
+              {{ not has_value(illuminance_sensor)
+                 or not is_number(raw)
+                 or (raw | float) <= (lux_threshold | float(3)) }}
+          - condition: template
+            alias: Enabled (if optional enable helper is configured)
+            value_template: "{{ enable_ok }}"
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+        sequence:
+          # Convert duration inputs (dicts, numbers, or strings) to seconds for remaining-time math.
+          - variables:
+              durations_sec: >-
+                {%- macro to_sec(d, fallback) -%}
+                  {%- if d is mapping -%}
+                    {{ [(d.get('days', 0) | float(0)) * 86400
+                        + (d.get('hours', 0) | float(0)) * 3600
+                        + (d.get('minutes', 0) | float(0)) * 60
+                        + (d.get('seconds', 0) | float(0))
+                        + (d.get('milliseconds', 0) | float(0)) / 1000, 0] | max }}
+                  {%- elif d is number and not (d is boolean) -%}
+                    {{ [d | float(0), 0] | max }}
+                  {%- elif d is string and as_timedelta(d) is not none -%}
+                    {{ [as_timedelta(d).total_seconds(), 0] | max }}
+                  {%- else -%}
+                    {{ fallback }}
+                  {%- endif -%}
+                {%- endmacro -%}
+                {{ {'on_time': to_sec(on_time_input, 120) | float,
+                    'safety_timeout': to_sec(safety_timeout_input, 1800) | float} }}
 
-            - if:
-                - condition: state
-                  entity_id: !input light_entity
-                  state: "off"
-              then:
-                - stop: Light turned off; ending cycle.
+          - action: light.turn_on
+            target:
+              entity_id: !input light_entity
+            data:
+              brightness_pct: !input brightness_pct
+              color_temp_kelvin: !input color_temp_kelvin
+              transition: 1
 
-        - variables:
-            rem_safety_sec: >-
-              {{ [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max }}
-            rem_on_time_sec: >-
-              {%- set m = states[motion_sensor] -%}
-              {%- if m is not none and m.state == 'off' and m.last_changed is not none -%}
-                {{ [(on_time_sec | float) - ([now().timestamp() - m.last_changed.timestamp(), 0] | max), 0] | max }}
-              {%- else -%}
-                {{ on_time_sec | float }}
-              {%- endif -%}
-            clear_wait_sec: "{{ [rem_on_time_sec | float, rem_safety_sec | float] | min }}"
+          # Anchor the safety timeout at switch-on so repeated motion extensions stay bounded.
+          - variables:
+              cycle_start: "{{ now().timestamp() }}"
+              on_time_sec: "{{ durations_sec.on_time | float }}"
+              # Clamp >= 10 s so the safety cap always covers the 5 s startup wait before the loop.
+              safety_timeout_sec: "{{ [durations_sec.safety_timeout | float, 10] | max }}"
 
-        - if:
-            - condition: template
-              value_template: "{{ (clear_wait_sec | float) > 0 and is_state(motion_sensor, 'off') }}"
-          then:
-            - wait_for_trigger:
-                - trigger: state
-                  entity_id: !input motion_sensor
-                  not_to: "off"
-                  id: motion_not_off
-                - trigger: state
-                  entity_id: !input light_entity
-                  to: "off"
-                  id: light_off
-              timeout:
-                seconds: "{{ [clear_wait_sec | float, 0.001] | max }}"
-              continue_on_timeout: true
+          # Some integrations write 'on' asynchronously, so the loop-top off-check must not stop a light that is still turning on.
+          - wait_template: "{{ is_state(light_entity, 'on') }}"
+            timeout: {seconds: 5}
+            continue_on_timeout: true
 
-            - if:
+          # Level-based motion hold: wait_template handles already-off motion (short pulses) and
+          # never treats unknown/unavailable as clear; a missed edge only costs one extra pass.
+          # Every wait is also capped at the always-on window start (mode: single drops that
+          # trigger while this run is active), so the cycle hands over to always-on on time.
+          - repeat:
+              sequence:
+                - if:
+                    - condition: state
+                      entity_id: !input light_entity
+                      state: "off"
+                  then:
+                    - stop: Light is off; ending cycle.
+
+                - variables:
+                    rem_cap_sec: >-
+                      {%- set rem_safety = [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max -%}
+                      {%- if (ao_next_start_ts | float(0)) > 0 -%}
+                        {{ [rem_safety, [(ao_next_start_ts | float) - now().timestamp(), 0] | max] | min }}
+                      {%- else -%}
+                        {{ rem_safety }}
+                      {%- endif -%}
+
+                - if:
+                    - condition: template
+                      value_template: "{{ (rem_cap_sec | float) > 0 }}"
+                  then:
+                    - wait_template: "{{ is_state(motion_sensor, 'off') or is_state(light_entity, 'off') }}"
+                      timeout:
+                        # Clamp >= 1 ms so Home Assistant never treats a sub-ms timedelta as zero/no timeout.
+                        seconds: "{{ [rem_cap_sec | float, 0.001] | max }}"
+                      continue_on_timeout: true
+
+                    - if:
+                        - condition: state
+                          entity_id: !input light_entity
+                          state: "off"
+                      then:
+                        - stop: Light turned off; ending cycle.
+
+                - variables:
+                    rem_cap_sec: >-
+                      {%- set rem_safety = [(safety_timeout_sec | float) - (now().timestamp() - (cycle_start | float)), 0] | max -%}
+                      {%- if (ao_next_start_ts | float(0)) > 0 -%}
+                        {{ [rem_safety, [(ao_next_start_ts | float) - now().timestamp(), 0] | max] | min }}
+                      {%- else -%}
+                        {{ rem_safety }}
+                      {%- endif -%}
+                    rem_on_time_sec: >-
+                      {%- set m = states[motion_sensor] -%}
+                      {%- if m is not none and m.state == 'off' and m.last_changed is not none -%}
+                        {{ [(on_time_sec | float) - ([now().timestamp() - m.last_changed.timestamp(), 0] | max), 0] | max }}
+                      {%- else -%}
+                        {{ on_time_sec | float }}
+                      {%- endif -%}
+                    clear_wait_sec: "{{ [rem_on_time_sec | float, rem_cap_sec | float] | min }}"
+
+                - if:
+                    - condition: template
+                      value_template: "{{ (clear_wait_sec | float) > 0 and is_state(motion_sensor, 'off') }}"
+                  then:
+                    - wait_for_trigger:
+                        - trigger: state
+                          entity_id: !input motion_sensor
+                          not_to: "off"
+                          id: motion_not_off
+                        - trigger: state
+                          entity_id: !input light_entity
+                          to: "off"
+                          id: light_off
+                      timeout:
+                        seconds: "{{ [clear_wait_sec | float, 0.001] | max }}"
+                      continue_on_timeout: true
+
+                    - if:
+                        - condition: template
+                          value_template: >-
+                            {{ (wait.trigger is not none and wait.trigger.id == 'light_off')
+                               or is_state(light_entity, 'off') }}
+                      then:
+                        - stop: Light turned off; ending cycle.
+              until:
                 - condition: template
                   value_template: >-
-                    {{ (wait.trigger is not none and wait.trigger.id == 'light_off')
-                       or is_state(light_entity, 'off') }}
-              then:
-                - stop: Light turned off; ending cycle.
-      until:
-        - condition: template
-          value_template: >-
-            {%- set elapsed_cycle = now().timestamp() - (cycle_start | float) -%}
-            {%- set m = states[motion_sensor] -%}
-            {{ elapsed_cycle >= (safety_timeout_sec | float)
-               or (m is not none
-                   and m.state == 'off'
-                   and m.last_changed is not none
-                   and (now().timestamp() - m.last_changed.timestamp()) >= (on_time_sec | float)) }}
+                    {%- set elapsed_cycle = now().timestamp() - (cycle_start | float) -%}
+                    {%- set m = states[motion_sensor] -%}
+                    {{ elapsed_cycle >= (safety_timeout_sec | float)
+                       or ((ao_next_start_ts | float(0)) > 0 and now().timestamp() >= (ao_next_start_ts | float))
+                       or (m is not none
+                           and m.state == 'off'
+                           and m.last_changed is not none
+                           and (now().timestamp() - m.last_changed.timestamp()) >= (on_time_sec | float)) }}
 
-  # Turn off only if still at our target brightness/colour; visible changes mean manual control.
-  - if:
-      - condition: template
-        value_template: >-
-          {%- set s = states[light_entity] -%}
-          {%- set cm = state_attr(light_entity, 'color_mode') -%}
-          {%- set br = state_attr(light_entity, 'brightness') -%}
-          {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
-          {{ s is not none
-             and s.state == 'on'
-             and cm == 'color_temp'
-             and is_number(br)
-             and is_number(ct)
-             and ((br | float) - (target_brightness | float)) | abs <= 3
-             and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
-    then:
-      - action: light.turn_off
-        target:
-          entity_id: !input light_entity
-        data:
-          transition: 1
+          # Only act if still at our target brightness/colour; visible changes mean manual control.
+          - variables:
+              still_owned: >-
+                {%- set s = states[light_entity] -%}
+                {%- set cm = state_attr(light_entity, 'color_mode') -%}
+                {%- set br = state_attr(light_entity, 'brightness') -%}
+                {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                {{ s is not none
+                   and s.state == 'on'
+                   and cm == 'color_temp'
+                   and is_number(br)
+                   and is_number(ct)
+                   and ((br | float) - (target_brightness | float)) | abs <= 3
+                   and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+              window_reached: >-
+                {{ (ao_next_start_ts | float(0)) > 0
+                   and now().timestamp() >= (ao_next_start_ts | float) }}
 
-  - delay: !input cooldown
+          - if:
+              - condition: template
+                value_template: "{{ window_reached }}"
+            then:
+              # Hand over to the always-on window instead of turning off.
+              - if:
+                  - condition: template
+                    value_template: "{{ still_owned }}"
+                then:
+                  - action: light.turn_on
+                    target:
+                      entity_id: !input light_entity
+                    data:
+                      brightness_pct: "{{ always_on_brightness_pct }}"
+                      color_temp_kelvin: !input color_temp_kelvin
+                      transition: 1
+              - stop: Always-on window started; handed over.
+
+          - if:
+              - condition: template
+                value_template: "{{ still_owned }}"
+            then:
+              - action: light.turn_off
+                target:
+                  entity_id: !input light_entity
+                data:
+                  transition: 1
+
+          - delay: !input cooldown
+
+          # A window start that fell inside the cooldown was dropped by mode: single; apply it now.
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ (ao_next_start_ts | float(0)) > 0
+                     and now().timestamp() >= (ao_next_start_ts | float)
+                     and is_state(light_entity, 'off')
+                     and enable_ok }}
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: !input light_entity
+                data:
+                  brightness_pct: "{{ always_on_brightness_pct }}"
+                  color_temp_kelvin: !input color_temp_kelvin
+                  transition: 1

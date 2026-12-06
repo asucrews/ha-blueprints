@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.0.0`).
+Implementation documentation for `smart_night_light.yaml` (`v1.1.0`).
 
 ## Source
 
@@ -14,6 +14,7 @@ Implementation documentation for `smart_night_light.yaml` (`v1.0.0`).
 Replaces the built-in local motion/darkness routine on a night light with built-in motion and illuminance sensors (e.g. Third Reality 3RSNL02043Z) without requiring any helper entities or packages.
 
 - **Does:** Turn the light on when motion triggers in a dark room, keep it on while motion continues, turn it off after motion stays clear for the configured on-time (or when the safety timeout expires), apply a brief post-off cooldown, and preserve manual overrides detected from visible changes in on/off state, brightness, or colour.
+- **Also (v1.1.0, optional):** Keep the light on at a fixed brightness during a daily always-on window.
 - **Does not:** Manage multi-room chaining, room occupancy helpers, or alert flashes.
 
 ## Min HA Version
@@ -35,12 +36,18 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 | `safety_timeout` | `duration` | `00:30:00` | Maximum cycle duration before turning off (minimum effective `10 s`) |
 | `enable_entity` | `entity` (`input_boolean`) | `""` | Optional enable toggle; must be `on` if configured |
 | `extra_conditions` | `condition` | `[]` | Optional extra conditions checked before turn-on |
+| `always_on_enabled` | `boolean` | `false` | Enable the daily always-on window |
+| `always_on_start` | `time` | `21:00:00` | Window start (static fallback; wraps past midnight) |
+| `always_on_end` | `time` | `06:00:00` | Window end (static fallback; equal to start disables the window) |
+| `always_on_start_helper` | `entity` (`input_datetime`) | `""` | Optional time-only helper overriding the start |
+| `always_on_end_helper` | `entity` (`input_datetime`) | `""` | Optional time-only helper overriding the end |
+| `always_on_brightness_pct` | `number` (`%`) | `10` | Brightness during the window (same `color_temp_kelvin`) |
 
 ## Behavior
 
 - **Mode:** `single` with `max_exceeded: silent`.
-- **Trigger:** `motion_sensor` transitions to `on`.
-- **Conditions:**
+- **Triggers:** `motion_sensor` transitions to `on` (`motion`); always-on window start/end template triggers (`window_start`, `window_end`); Home Assistant start (`ha_start`). Actions dispatch on trigger id via `choose`.
+- **Motion-cycle conditions** (outside the always-on window):
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
   2. `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) and `color_temp_kelvin` is within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
   3. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
@@ -55,17 +62,26 @@ Replaces the built-in local motion/darkness routine on a night light with built-
      - Compute remaining `on_time` from `motion_sensor`'s `last_changed` (only when `off`), then wait up to `min(remaining on_time, remaining safety_timeout)` via `wait_for_trigger` for `motion_sensor` `not_to: "off"` or `light_entity` `to: "off"`. If `light_entity` turned `off`, `stop` immediately.
   4. Once the loop completes, check that `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `target_brightness`, and `color_temp_kelvin` within `±60 K` of `target_kelvin`). Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise call `light.turn_off` with `transition: 1`, then wait `cooldown`.
 
+## Always-On Window (v1.1.0, optional)
+
+- **Start:** at the window start (or after a Home Assistant restart inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
+- **During:** motion re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
+- **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
+- **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
+- **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
+
 ## Device Setup Note
 
 Turn off the device's built-in local routine before enabling this automation. Per the manual, any hub command pauses the built-in local routine for 12 hours, so Home Assistant should own the entire cycle rather than mixing device-local triggers with hub commands.
 
-## Known Limit (v1.0.0)
+## Known Limits (v1.1.0)
 
-An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
+An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle. Saving or reloading the automation inside the always-on window does not turn the light on until the next motion or window start.
 
 ## Setup Order
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.0.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.1.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed.
+5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness.

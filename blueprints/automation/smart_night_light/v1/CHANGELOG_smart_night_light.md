@@ -1,5 +1,17 @@
 # CHANGELOG — Smart Night Light
 
+## v1.1.0
+
+- New optional **Always-On Window** input section (`always_on_enabled`, default off). During a daily window the light stays on at `always_on_brightness_pct` (default `10%`) and `color_temp_kelvin`, regardless of motion or illuminance.
+- Window from `always_on_start` / `always_on_end` (defaults `21:00:00` / `06:00:00`, wraps past midnight; equal start and end disables it), optionally overridden by time-only `input_datetime` helpers `always_on_start_helper` / `always_on_end_helper` (invalid helper states fall back to the static times).
+- Window start turns the light on (no lux check). Window end turns it off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone.
+- Motion inside the window re-lights an `off` light at the always-on brightness with no timeout.
+- A motion cycle running at the window start caps every wait at the window start and hands over to the always-on brightness instead of turning off (`mode: single` drops the window trigger while the cycle runs). A window start that falls inside the post-off cooldown is applied after the cooldown.
+- Home Assistant restart inside the window waits up to 2 minutes for the light to become available, then turns it on.
+- `enable_entity` also gates the always-on window; `lux_threshold` and `extra_conditions` apply to motion cycles only.
+- Internals: pre-turn-on checks moved from top-level `conditions:` into a trigger-id `choose`, colour-temperature support and enable checks computed once as variables. Motion-cycle behaviour outside the window is unchanged.
+- Known limit: saving/reloading the automation inside the window does not turn the light on until the next motion or window start.
+
 ## v1.0.0
 
 Initial release.

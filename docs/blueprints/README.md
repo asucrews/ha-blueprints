@@ -12,7 +12,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.0` | `2026.3.0` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
-| `smart_night_light.yaml` | automation | `v1.0.0` | `2024.11.0` | `smart_night_light.md` |
+| `smart_night_light.yaml` | automation | `v1.1.0` | `2024.11.0` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.1.0` | `2024.10.0` | `light_flash_alert.md` |
 | `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
 | `state_announcement.yaml` | automation | `v1.0.0` | `2024.10.0` | `state_announcement.md` |

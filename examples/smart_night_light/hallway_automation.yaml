@@ -25,3 +25,8 @@
         hours: 0
         minutes: 30
         seconds: 0
+      # Optional always-on window (v1.1.0): stays on at 10% from 21:00 to 06:00.
+      always_on_enabled: true
+      always_on_start: "21:00:00"
+      always_on_end: "06:00:00"
+      always_on_brightness_pct: 10
