@@ -46,11 +46,12 @@ blueprint:
          scene (context.parent_id present and not this run) at a deliberate
          custom level (outside tolerance of both window and normal brightness),
          until that light turns off.
-      4. Occupancy Deferral (optional occupancy_entity ON at boundary) → skips
-         changing lights at window start/end while occupied (still takes
-         snapshots at start and writes on-levels at both boundaries), then
-         applies window brightness or restores lights at window brightness once
-         the room has been empty for empty_for.
+      4. Occupancy Deferral (optional occupancy_entity ON) → skips changing
+         lights that are already on at window start/end, HA restart, override
+         off, blocker release, or helper changes while occupied (still takes
+         snapshots at start and writes on-levels), then applies window
+         brightness or restores lights at window brightness once empty for
+         empty_for. The off -> on turn-on rule is not deferred.
 
     KNOWN LIMITS (v1.0.0)
       • Dynamic scene snapshots (scene.create) do not survive a Home Assistant
@@ -59,6 +60,10 @@ blueprint:
       • Scenes or scripts activated directly from the UI carry no parent_id,
         so they look like manual turn-ons. Use a blocking entity or trigger
         them from an automation.
+      • A snapshot left over after a deferred window end (for example, a light
+        switched off while occupied before the room empties) can be restored at
+        a later occupancy_empty if that light is later turned back on at window
+        brightness outside the window.
       • Selected lights should be dimmable; on/off-only lights are skipped.
       • When pairing with WITB+ Actions, enable use_night_profile in WITB+
         Actions and point both automations to the same helpers.
@@ -355,34 +360,20 @@ triggers:
     value_template: >-
       {%- set sh = window_start_helper_tv | default('', true) | string | trim -%}
       {%- set ss = window_start_static_tv | default('00:00:00', true) | string | trim -%}
-      {%- if sh | length > 0 and has_value(sh) -%}
-        {%- set hr = state_attr(sh, 'hour') -%}
-        {%- set mn = state_attr(sh, 'minute') -%}
-        {%- if is_number(hr) and is_number(mn) -%}
-          {%- set start_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+      {%- if sh | length > 0 -%}
+        {%- if has_value(sh) -%}
+          {%- set hr = state_attr(sh, 'hour') -%}
+          {%- set mn = state_attr(sh, 'minute') -%}
+          {%- if is_number(hr) and is_number(mn) -%}
+            {%- set start_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+          {%- elif ':' in (states(sh) | string) -%}
+            {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
+            {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' -%}
+          {%- else -%}
+            {%- set start_hm = '' -%}
+          {%- endif -%}
         {%- else -%}
-          {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
-          {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' -%}
-        {%- endif -%}
-      {%- else -%}
-        {%- set p = ss.split(':') -%}
-        {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' -%}
-      {%- endif -%}
-      {{ now().strftime('%H:%M') == start_hm }}
-
-  - trigger: template
-    id: window_end
-    value_template: >-
-      {%- set sh = window_start_helper_tv | default('', true) | string | trim -%}
-      {%- set ss = window_start_static_tv | default('00:00:00', true) | string | trim -%}
-      {%- if sh | length > 0 and has_value(sh) -%}
-        {%- set hr = state_attr(sh, 'hour') -%}
-        {%- set mn = state_attr(sh, 'minute') -%}
-        {%- if is_number(hr) and is_number(mn) -%}
-          {%- set start_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
-        {%- else -%}
-          {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
-          {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' -%}
+          {%- set start_hm = '' -%}
         {%- endif -%}
       {%- else -%}
         {%- set p = ss.split(':') -%}
@@ -390,20 +381,73 @@ triggers:
       {%- endif -%}
       {%- set eh = window_end_helper_tv | default('', true) | string | trim -%}
       {%- set es = window_end_static_tv | default('06:00:00', true) | string | trim -%}
-      {%- if eh | length > 0 and has_value(eh) -%}
-        {%- set hr = state_attr(eh, 'hour') -%}
-        {%- set mn = state_attr(eh, 'minute') -%}
-        {%- if is_number(hr) and is_number(mn) -%}
-          {%- set end_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+      {%- if eh | length > 0 -%}
+        {%- if has_value(eh) -%}
+          {%- set hr = state_attr(eh, 'hour') -%}
+          {%- set mn = state_attr(eh, 'minute') -%}
+          {%- if is_number(hr) and is_number(mn) -%}
+            {%- set end_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+          {%- elif ':' in (states(eh) | string) -%}
+            {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
+            {%- set end_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' -%}
+          {%- else -%}
+            {%- set end_hm = '' -%}
+          {%- endif -%}
         {%- else -%}
-          {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
-          {%- set end_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' -%}
+          {%- set end_hm = '' -%}
         {%- endif -%}
       {%- else -%}
         {%- set p = es.split(':') -%}
         {%- set end_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' -%}
       {%- endif -%}
-      {{ start_hm != end_hm and now().strftime('%H:%M') == end_hm }}
+      {{ start_hm != '' and end_hm != '' and now().strftime('%H:%M') == start_hm }}
+
+  - trigger: template
+    id: window_end
+    value_template: >-
+      {%- set sh = window_start_helper_tv | default('', true) | string | trim -%}
+      {%- set ss = window_start_static_tv | default('00:00:00', true) | string | trim -%}
+      {%- if sh | length > 0 -%}
+        {%- if has_value(sh) -%}
+          {%- set hr = state_attr(sh, 'hour') -%}
+          {%- set mn = state_attr(sh, 'minute') -%}
+          {%- if is_number(hr) and is_number(mn) -%}
+            {%- set start_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+          {%- elif ':' in (states(sh) | string) -%}
+            {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
+            {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' -%}
+          {%- else -%}
+            {%- set start_hm = '' -%}
+          {%- endif -%}
+        {%- else -%}
+          {%- set start_hm = '' -%}
+        {%- endif -%}
+      {%- else -%}
+        {%- set p = ss.split(':') -%}
+        {%- set start_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' -%}
+      {%- endif -%}
+      {%- set eh = window_end_helper_tv | default('', true) | string | trim -%}
+      {%- set es = window_end_static_tv | default('06:00:00', true) | string | trim -%}
+      {%- if eh | length > 0 -%}
+        {%- if has_value(eh) -%}
+          {%- set hr = state_attr(eh, 'hour') -%}
+          {%- set mn = state_attr(eh, 'minute') -%}
+          {%- if is_number(hr) and is_number(mn) -%}
+            {%- set end_hm = '%02d:%02d' | format(hr | int, mn | int) -%}
+          {%- elif ':' in (states(eh) | string) -%}
+            {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
+            {%- set end_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' -%}
+          {%- else -%}
+            {%- set end_hm = '' -%}
+          {%- endif -%}
+        {%- else -%}
+          {%- set end_hm = '' -%}
+        {%- endif -%}
+      {%- else -%}
+        {%- set p = es.split(':') -%}
+        {%- set end_hm = ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' -%}
+      {%- endif -%}
+      {{ start_hm != '' and end_hm != '' and start_hm != end_hm and now().strftime('%H:%M') == end_hm }}
 
   - trigger: state
     entity_id: !input lights
@@ -501,14 +545,20 @@ variables:
   start_hm: >-
     {%- set sh = window_start_helper | default('', true) | string | trim -%}
     {%- set ss = window_start_static | default('00:00:00', true) | string | trim -%}
-    {%- if sh | length > 0 and has_value(sh) -%}
-      {%- set hr = state_attr(sh, 'hour') -%}
-      {%- set mn = state_attr(sh, 'minute') -%}
-      {%- if is_number(hr) and is_number(mn) -%}
-        {{ '%02d:%02d' | format(hr | int, mn | int) }}
+    {%- if sh | length > 0 -%}
+      {%- if has_value(sh) -%}
+        {%- set hr = state_attr(sh, 'hour') -%}
+        {%- set mn = state_attr(sh, 'minute') -%}
+        {%- if is_number(hr) and is_number(mn) -%}
+          {{ '%02d:%02d' | format(hr | int, mn | int) }}
+        {%- elif ':' in (states(sh) | string) -%}
+          {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
+          {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' }}
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
       {%- else -%}
-        {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
-        {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' }}
+        {{ '' }}
       {%- endif -%}
     {%- else -%}
       {%- set p = ss.split(':') -%}
@@ -518,33 +568,34 @@ variables:
   end_hm: >-
     {%- set eh = window_end_helper | default('', true) | string | trim -%}
     {%- set es = window_end_static | default('06:00:00', true) | string | trim -%}
-    {%- if eh | length > 0 and has_value(eh) -%}
-      {%- set hr = state_attr(eh, 'hour') -%}
-      {%- set mn = state_attr(eh, 'minute') -%}
-      {%- if is_number(hr) and is_number(mn) -%}
-        {{ '%02d:%02d' | format(hr | int, mn | int) }}
+    {%- if eh | length > 0 -%}
+      {%- if has_value(eh) -%}
+        {%- set hr = state_attr(eh, 'hour') -%}
+        {%- set mn = state_attr(eh, 'minute') -%}
+        {%- if is_number(hr) and is_number(mn) -%}
+          {{ '%02d:%02d' | format(hr | int, mn | int) }}
+        {%- elif ':' in (states(eh) | string) -%}
+          {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
+          {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' }}
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
       {%- else -%}
-        {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
-        {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' }}
+        {{ '' }}
       {%- endif -%}
     {%- else -%}
       {%- set p = es.split(':') -%}
       {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' }}
     {%- endif -%}
 
-  window_enabled: "{{ start_hm != end_hm }}"
+  window_enabled: "{{ start_hm != '' and end_hm != '' and start_hm != end_hm }}"
 
   is_in_window: >-
-    {%- if start_hm == end_hm -%}
-      false
-    {%- else -%}
-      {%- set now_hm = now().strftime('%H:%M') -%}
-      {%- if start_hm < end_hm -%}
-        {{ start_hm <= now_hm < end_hm }}
-      {%- else -%}
-        {{ now_hm >= start_hm or now_hm < end_hm }}
-      {%- endif -%}
-    {%- endif -%}
+    {{ window_enabled
+       and (
+         (start_hm < end_hm and start_hm <= now().strftime('%H:%M') < end_hm)
+         or (start_hm > end_hm and (now().strftime('%H:%M') >= start_hm or now().strftime('%H:%M') < end_hm))
+       ) }}
 
   y_pct: >-
     {%- set wh = window_brightness_helper | default('', true) | string | trim -%}
@@ -590,15 +641,12 @@ variables:
   this_ctx_id: "{{ context.id if (context is defined and context.id is defined) else '' }}"
 
   helper_change_valid: >-
-    {%- set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' -%}
-    {%- if tid in ['window_brightness_helper_changed', 'normal_brightness_helper_changed'] -%}
-      {{ trigger.from_state is not none
-         and trigger.to_state is not none
-         and trigger.from_state.state != trigger.to_state.state
-         and is_number(trigger.to_state.state) }}
-    {%- else -%}
-      true
-    {%- endif -%}
+    {{ (trigger.id if (trigger is defined and trigger.id is defined) else '')
+         not in ['window_brightness_helper_changed', 'normal_brightness_helper_changed']
+       or (trigger.from_state is not none
+           and trigger.to_state is not none
+           and trigger.from_state.state != trigger.to_state.state
+           and is_number(trigger.to_state.state)) }}
 
 conditions:
   - condition: template
@@ -611,10 +659,10 @@ conditions:
 actions:
   - if:
       - condition: template
-        alias: Window is disabled (start equals end)
+        alias: Window is disabled (start equals end or helper unavailable)
         value_template: "{{ not window_enabled }}"
     then:
-      - stop: Window disabled (start equals end); no-op.
+      - stop: Window disabled (start equals end or time helper unavailable); no-op.
 
   - if:
       - condition: template
@@ -708,7 +756,7 @@ actions:
               else:
                 - if:
                     - condition: template
-                      value_template: "{{ has_value(scene_entity) }}"
+                      value_template: "{{ states[scene_entity] is not none }}"
                   then:
                     - action: scene.delete
                       target:
@@ -746,13 +794,12 @@ actions:
                       at_target: >-
                         {{ is_number(cur_pct)
                            and ((cur_pct | int) - (y_pct | int)) | abs <= (tol | int) }}
-                      s_obj: "{{ states[target_light] }}"
-                      pid: >-
-                        {{ s_obj.context.parent_id
-                           if (s_obj is not none and s_obj.context is defined
-                               and s_obj.context.parent_id is defined)
-                           else none }}
-                      by_other: "{{ pid is not none and pid != '' and pid != this_ctx_id }}"
+                      by_other: >-
+                        {{ states[target_light] is not none
+                           and states[target_light].context is defined
+                           and states[target_light].context.parent_id is not none
+                           and states[target_light].context.parent_id != ''
+                           and states[target_light].context.parent_id != this_ctx_id }}
                       is_custom: >-
                         {{ is_number(cur_pct)
                            and ((cur_pct | int) - (y_pct | int)) | abs > (tol | int)
@@ -792,14 +839,11 @@ actions:
                             {{ (blocking_entities | default([], true) | expand)
                                | selectattr('state', 'eq', 'on') | list | count == 0 }}
                           in_window_now: >-
-                            {%- set now_hm = now().strftime('%H:%M') -%}
-                            {%- if start_hm == end_hm -%}
-                              false
-                            {%- elif start_hm < end_hm -%}
-                              {{ start_hm <= now_hm < end_hm }}
-                            {%- else -%}
-                              {{ now_hm >= start_hm or now_hm < end_hm }}
-                            {%- endif -%}
+                            {{ window_enabled
+                               and (
+                                 (start_hm < end_hm and start_hm <= now().strftime('%H:%M') < end_hm)
+                                 or (start_hm > end_hm and (now().strftime('%H:%M') >= start_hm or now().strftime('%H:%M') < end_hm))
+                               ) }}
                           modes: "{{ state_attr(target_light, 'supported_color_modes') }}"
                           br: "{{ state_attr(target_light, 'brightness') }}"
                           supports_brightness: >-
@@ -818,13 +862,12 @@ actions:
                           matches_fix_rule: >-
                             {{ (outside_fix == 'any' and not at_normal)
                                or (outside_fix == 'stuck' and at_y and not at_normal) }}
-                          s_obj: "{{ states[target_light] }}"
-                          pid: >-
-                            {{ s_obj.context.parent_id
-                               if (s_obj is not none and s_obj.context is defined
-                                   and s_obj.context.parent_id is defined)
-                               else none }}
-                          by_other: "{{ pid is not none and pid != '' and pid != this_ctx_id }}"
+                          by_other: >-
+                            {{ states[target_light] is not none
+                               and states[target_light].context is defined
+                               and states[target_light].context.parent_id is not none
+                               and states[target_light].context.parent_id != ''
+                               and states[target_light].context.parent_id != this_ctx_id }}
                           is_custom: >-
                             {{ is_number(cur_pct)
                                and ((cur_pct | int) - (y_pct | int)) | abs > (tol | int)
@@ -849,20 +892,23 @@ actions:
                               transition: "{{ transition_s }}"
                             continue_on_error: true
 
-          # ---- Apply window brightness to all on lights ----
+          # ---- Apply window brightness to all on lights (deferred while occupied) ----
           - conditions:
               - condition: template
                 alias: Apply window brightness across lights
                 value_template: >-
-                  {{ (trigger.id == 'window_start' and not is_occupied)
-                     or (is_in_window
-                         and trigger.id in [
-                           'occupancy_empty',
-                           'ha_start',
-                           'override_off',
-                           'blocker_released',
-                           'window_brightness_helper_changed'
-                         ]) }}
+                  {{ (not is_occupied)
+                     and (
+                       trigger.id == 'window_start'
+                       or (is_in_window
+                           and trigger.id in [
+                             'occupancy_empty',
+                             'ha_start',
+                             'override_off',
+                             'blocker_released',
+                             'window_brightness_helper_changed'
+                           ])
+                     ) }}
             sequence:
               - repeat:
                   for_each: "{{ lights_list }}"
@@ -884,13 +930,12 @@ actions:
                         at_prev_y: >-
                           {{ is_number(prev_y_pct) and is_number(cur_pct)
                              and ((cur_pct | int) - (prev_y_pct | int)) | abs <= (tol | int) }}
-                        s_obj: "{{ states[light_id] }}"
-                        pid: >-
-                          {{ s_obj.context.parent_id
-                             if (s_obj is not none and s_obj.context is defined
-                                 and s_obj.context.parent_id is defined)
-                             else none }}
-                        by_other: "{{ pid is not none and pid != '' and pid != this_ctx_id }}"
+                        by_other: >-
+                          {{ states[light_id] is not none
+                             and states[light_id].context is defined
+                             and states[light_id].context.parent_id is not none
+                             and states[light_id].context.parent_id != ''
+                             and states[light_id].context.parent_id != this_ctx_id }}
                         is_custom: >-
                           {{ is_number(cur_pct)
                              and not at_prev_y
@@ -913,19 +958,22 @@ actions:
                             transition: "{{ transition_s }}"
                           continue_on_error: true
 
-          # ---- Outside-window restore / reconcile ----
+          # ---- Outside-window restore / reconcile (deferred while occupied) ----
           - conditions:
               - condition: template
                 alias: Restore or reconcile outside the window
                 value_template: >-
-                  {{ (trigger.id == 'window_end' and not is_occupied)
-                     or (not is_in_window
-                         and trigger.id in [
-                           'occupancy_empty',
-                           'ha_start',
-                           'override_off',
-                           'blocker_released'
-                         ]) }}
+                  {{ (not is_occupied)
+                     and (
+                       trigger.id == 'window_end'
+                       or (not is_in_window
+                           and trigger.id in [
+                             'occupancy_empty',
+                             'ha_start',
+                             'override_off',
+                             'blocker_released'
+                           ])
+                     ) }}
             sequence:
               - repeat:
                   for_each: "{{ lights_list }}"
@@ -934,7 +982,7 @@ actions:
                         light_id: "{{ repeat.item }}"
                         scene_id: "lbw_{{ auto_id_slug }}_{{ light_id.split('.', 1)[-1] }}"
                         scene_entity: "scene.{{ scene_id }}"
-                        has_snapshot: "{{ has_value(scene_entity) }}"
+                        has_snapshot: "{{ states[scene_entity] is not none }}"
                         modes: "{{ state_attr(light_id, 'supported_color_modes') }}"
                         br: "{{ state_attr(light_id, 'brightness') }}"
                         supports_brightness: >-
@@ -950,35 +998,32 @@ actions:
                         at_y: >-
                           {{ is_number(cur_pct)
                              and ((cur_pct | int) - (y_pct | int)) | abs <= (tol | int) }}
-                        s_obj: "{{ states[light_id] }}"
-                        pid: >-
-                          {{ s_obj.context.parent_id
-                             if (s_obj is not none and s_obj.context is defined
-                                 and s_obj.context.parent_id is defined)
-                             else none }}
-                        by_other: "{{ pid is not none and pid != '' and pid != this_ctx_id }}"
+                        by_other: >-
+                          {{ states[light_id] is not none
+                             and states[light_id].context is defined
+                             and states[light_id].context.parent_id is not none
+                             and states[light_id].context.parent_id != ''
+                             and states[light_id].context.parent_id != this_ctx_id }}
                         is_custom: >-
                           {{ is_number(cur_pct)
                              and ((cur_pct | int) - (y_pct | int)) | abs > (tol | int)
                              and ((cur_pct | int) - (normal_pct | int)) | abs > (tol | int) }}
                         skip_other: "{{ respect_others and by_other and is_custom }}"
                         should_restore_now: >-
-                          {%- if not is_state(light_id, 'on') or not supports_brightness or skip_other -%}
-                            false
-                          {%- elif trigger.id == 'window_end' -%}
-                            true
-                          {%- elif trigger.id == 'occupancy_empty' -%}
-                            {{ at_y }}
-                          {%- elif trigger.id in ['override_off', 'blocker_released'] -%}
-                            {{ has_snapshot
-                               or (outside_fix == 'any' and not at_normal)
-                               or (outside_fix == 'stuck' and at_y and not at_normal) }}
-                          {%- elif trigger.id == 'ha_start' -%}
-                            {{ (outside_fix == 'any' and not at_normal)
-                               or (outside_fix == 'stuck' and at_y and not at_normal) }}
-                          {%- else -%}
-                            false
-                          {%- endif -%}
+                          {{ is_state(light_id, 'on')
+                             and supports_brightness
+                             and not skip_other
+                             and (
+                               trigger.id == 'window_end'
+                               or (trigger.id == 'occupancy_empty' and at_y)
+                               or (trigger.id in ['override_off', 'blocker_released']
+                                   and (has_snapshot
+                                        or (outside_fix == 'any' and not at_normal)
+                                        or (outside_fix == 'stuck' and at_y and not at_normal)))
+                               or (trigger.id == 'ha_start'
+                                   and ((outside_fix == 'any' and not at_normal)
+                                        or (outside_fix == 'stuck' and at_y and not at_normal)))
+                             ) }}
                         should_delete_scene: >-
                           {{ has_snapshot
                              and (
