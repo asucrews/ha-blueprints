@@ -1156,12 +1156,22 @@ actions:
                                     brightness_pct: "{{ normal_pct_now | int }}"
                                     transition: "{{ transition_s }}"
                                   continue_on_error: true
+                    # Re-check override, blockers, occupancy, and scene existence after awaited restore.
+                    - variables:
+                        override_ok_del: "{{ override_e == '' or is_state(override_e, 'off') }}"
+                        blockers_clear_del: >-
+                          {{ (blocking_entities | default([], true) | expand)
+                             | selectattr('state', 'eq', 'on') | list | count == 0 }}
+                        is_occupied_del: >-
+                          {{ occupancy_enabled_now and is_state(occupancy_entity_e, 'on') }}
+                        has_snapshot_del: "{{ states[scene_entity] is not none }}"
                     - if:
                         - condition: template
                           value_template: >-
-                            {{ override_ok_step
-                               and blockers_clear_step
-                               and not is_occupied_step
+                            {{ override_ok_del
+                               and blockers_clear_del
+                               and not is_occupied_del
+                               and has_snapshot_del
                                and should_delete_scene }}
                       then:
                         - action: scene.delete
