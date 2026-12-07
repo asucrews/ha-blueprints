@@ -1,0 +1,22 @@
+- id: light_brightness_window_standalone
+  alias: Light Brightness Window - Standalone Example
+  description: >
+    Example standalone automation using static window times and brightness
+    percentages (no helpers) with one device turn-on level entity.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/light_brightness_window.yaml
+    input:
+      lights:
+        - light.example_ceiling
+      on_level_entities:
+        - number.example_ceiling_on_level
+      window_start: "22:00:00"
+      window_end: "06:00:00"
+      window_brightness_pct: 20
+      normal_brightness_pct: 100
+      outside_fix: any
+      fix_delay: 1
+      transition: 1
+      tolerance_pct: 2
+      respect_others: true
