@@ -2,18 +2,20 @@
   alias: Living Room 6 Speed Ceiling Fan Remote
   description: >
     Example RF ceiling fan remote automation mapping ESPHome RF button codes
-    to fan state, light state, speed preset, and direction helpers.
+    to fan state, light brightness helper, speed preset, speed percentage, and
+    direction helpers with a 3-second echo filter.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
     path: YOUR_NAMESPACE/6_speed_fan.yaml
     input:
       rf_event: esphome.rf_code_received
-      protocol: 4
-      light_state: input_boolean.living_room_ceiling_fan_light_state
+      protocol: 0
+      light_state: input_number.living_room_ceiling_fan_light_brightness
       fan_state: input_boolean.living_room_ceiling_fan_state
       preset_mode: input_select.living_room_ceiling_fan_speed_preset
+      percentage: input_number.living_room_ceiling_fan_speed_percentage
       direction: input_select.living_room_ceiling_fan_direction
-      code_light: "100000001"
+      code_light: "100000001, 100000010"
       code_fan: "100000002"
       code_preset_1: "100000003"
       code_preset_2: "100000004"
@@ -22,3 +24,5 @@
       code_preset_5: "100000007"
       code_preset_6: "100000008"
       code_direction: "100000009"
+      ignore_entity: script.rf_transmitter
+      ignore_seconds: 3

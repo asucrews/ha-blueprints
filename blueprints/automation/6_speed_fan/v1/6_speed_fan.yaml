@@ -1,235 +1,724 @@
 blueprint:
-  name: 6 Speed Ceiling Fan Remote (1.1.0)
-  description: |
-    Version: 1.1.0 — see CHANGELOG_6_speed_fan.md for full version history.
-
-    Blueprint for controlling the 6 speed ceiling fan with RF remote using
-    ESP360 Remote
+  name: 6 Speed Ceiling Fan Remote (1.2.0)
   homeassistant:
     min_version: 2025.6.0
+  description: |
+    Version: 1.2.0 — see CHANGELOG_6_speed_fan.md for full version history.
+
+    Maps incoming RF remote events (such as `esphome.rf_code_received`) to
+    ceiling fan helper entities (light, fan power, speed presets 1–6, optional
+    speed percentage, and direction).
+
+    HOW IT WORKS
+      • Listens for the configured RF event (`rf_event`, trigger ID `rf_code`).
+      • Checks optional controls (`automation_override`, `blocking_entities`,
+        `extra_conditions`) and optional echo filter (`ignore_entity`
+        `last_triggered` within `ignore_seconds`).
+      • Matches `trigger.event.data.protocol` (unless `protocol` is `0`, which
+        matches any protocol) and `trigger.event.data.code` against each
+        button's configured code(s) in order: light, fan, presets 1–6, then
+        direction.
+      • Light toggles an `input_boolean` or `input_number` (using min/max
+        attributes if present, defaulting to 0/100); fan power toggles an
+        `input_boolean`; presets 1–6 select `"1"`–`"6"` (and when `percentage`
+        is set, also turn `fan_state` on and set `percentage` to
+        `(n × 100 / 6) | int`); direction toggles `forward`/`reverse`.
+      • Any unmapped helper or button code list is skipped safely.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → the RF press is ignored (no helper state or
+         bookkeeping is kept and nothing needs reconciling).
+      2. Blocking Entities (any ON) → the RF press is ignored.
+      3. Extra Conditions → must pass before running the matched button action.
+      (Unavailable or unknown override/blocker states count as OFF.)
+
+    KNOWN LIMITS (v1.2.0)
+      • Helper-tracked toggles (`light_state`, `fan_state`, `direction`) invert
+        if a physical remote press is missed or doubled.
+      • When `ignore_entity` and `ignore_seconds` are set, every listener using
+        the same `ignore_entity` drops ALL presses during the window, including
+        genuine handheld presses for other fans. For toggle buttons
+        (`light_state`, `fan_state`, `direction`), a dropped press leaves the
+        helper inverted: later toggle presses flip both the device and the
+        helper, so they stay out of step until the helper is corrected some
+        other way (set manually, or by another source such as a lux automation
+        for the light). Presets recover on the next preset press.
+      • Rapid presses of the same button within the RF receiver firmware's
+        ~1.5 s window count as a single press.
+      • Runs in `mode: single` (`max_exceeded: silent`): an RF event arriving
+        while a previous action is still running is dropped.
+      • A manual Run from the UI does nothing, because the actions only run
+        for an `rf_code` trigger.
+      • No restart/reload recovery is needed because this blueprint has no
+        `for:` timers, waits, or delays.
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/6_speed_fan/v1/6_speed_fan.yaml
   author: asucrews
   input:
-    rf_event:
-      name: RF Event
-      description: Event for the RF remote
-      default: esphome.rf_code_received
-    protocol:
-      name: Protocol
-      description: Protocol number to match for RF codes
-      default: 4
-      selector:
-        number:
-          min: 1.0
-          max: 12.0
-          step: 1.0
-          mode: slider
-    light_state:
-      name: Ceiling Fan Light State
-      description: Input boolean for the ceiling fan light state
-      selector:
-        entity:
-          filter:
-            - domain: input_boolean
-          multiple: false
-    fan_state:
-      name: Ceiling Fan State
-      description: Input boolean for the ceiling fan state
-      selector:
-        entity:
-          filter:
-            - domain: input_boolean
-          multiple: false
-    preset_mode:
-      name: Ceiling Fan Preset Mode
-      description: Input select for the ceiling fan preset mode
-      selector:
-        entity:
-          filter:
-            - domain: input_select
-          multiple: false
-    direction:
-      name: Ceiling Fan Direction
-      description: Input select for the ceiling fan direction
-      selector:
-        entity:
-          filter:
-            - domain: input_select
-          multiple: false
-    code_light:
-      name: Light Code
-      description: RF code for the light
-    code_fan:
-      name: Fan Code
-      description: RF code for the fan
-    code_preset_1:
-      name: Preset Mode 1 Code
-      description: RF code for preset mode 1
-    code_preset_2:
-      name: Preset Mode 2 Code
-      description: RF code for preset mode 2
-    code_preset_3:
-      name: Preset Mode 3 Code
-      description: RF code for preset mode 3
-    code_preset_4:
-      name: Preset Mode 4 Code
-      description: RF code for preset mode 4
-    code_preset_5:
-      name: Preset Mode 5 Code
-      description: RF code for preset mode 5
-    code_preset_6:
-      name: Preset Mode 6 Code
-      description: RF code for preset mode 6
-    code_direction:
-      name: Direction Code
-      description: RF code for changing the fan direction
-trigger:
-  - trigger: event
-    event_type: !input rf_event
-variables:
-  event_protocol: "{{ trigger.event.data.protocol }}"
-  event_code: "{{ trigger.event.data.code }}"
-  protocol: !input protocol
-  light_state: !input light_state
-  fan_state: !input fan_state
-  preset_mode: !input preset_mode
-  direction: !input direction
-  code_light: !input code_light
-  code_fan: !input code_fan
-  code_preset_1: !input code_preset_1
-  code_preset_2: !input code_preset_2
-  code_preset_3: !input code_preset_3
-  code_preset_4: !input code_preset_4
-  code_preset_5: !input code_preset_5
-  code_preset_6: !input code_preset_6
-  code_direction: !input code_direction
-condition: []
-action:
-  - choose:
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_light | int ) }}"
-        sequence:
-          - if:
-              - condition: state
-                entity_id: !input light_state
-                state: "off"
-            then:
-              - action: input_boolean.turn_on
-                target:
-                  entity_id: !input light_state
-            else:
-              - action: input_boolean.turn_off
-                target:
-                  entity_id: !input light_state
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_fan | int ) }}"
-        sequence:
-          - if:
-              - condition: state
-                entity_id: !input fan_state
-                state: "off"
-            then:
-              - action: input_boolean.turn_on
-                target:
-                  entity_id: !input fan_state
-            else:
-              - action: input_boolean.turn_off
-                target:
-                  entity_id: !input fan_state
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_1 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "1"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_2 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "2"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_3 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "3"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_4 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "4"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_5 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "5"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == ( code_preset_6 | int )  }}"
-        sequence:
-          - action: input_select.select_option
-            target:
-              entity_id: !input preset_mode
-            data:
-              option: "6"
-      - conditions:
-          - condition: template
-            value_template:
-              "{{ ( event_protocol | int ) == ( protocol | int ) and ( event_code
-              | int ) == code_direction }}"
-        sequence:
-          - if:
-              - condition: state
-                entity_id: !input direction
-                state: forward
-            then:
-              - action: input_select.select_option
-                target:
-                  entity_id: !input direction
-                data:
-                  option: reverse
-            else:
-              - action: input_select.select_option
-                target:
-                  entity_id: !input direction
-                data:
-                  option: forward
+    event:
+      name: Event
+      icon: mdi:radio-tower
+      description: RF event type and protocol to listen for.
+      collapsed: false
+      input:
+        rf_event:
+          name: RF Event
+          description: >
+            Home Assistant event name emitted by the RF receiver.
+          default: esphome.rf_code_received
+          selector:
+            text: {}
+        protocol:
+          name: Protocol
+          description: >
+            RF protocol number to match (0 matches any protocol).
+          default: 4
+          selector:
+            number:
+              min: 0
+              max: 12
+              step: 1
+              mode: slider
+    helpers:
+      name: Helpers
+      icon: mdi:ceiling-fan
+      description: >
+        Optional helper entities updated when matching RF button codes arrive.
+      collapsed: false
+      input:
+        light_state:
+          name: Ceiling Fan Light State (optional)
+          description: >
+            Optional input_boolean or input_number helper for the ceiling fan
+            light state. Leave empty to skip light actions.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - input_number
+              multiple: false
+        fan_state:
+          name: Ceiling Fan State (optional)
+          description: >
+            Optional input_boolean helper for the ceiling fan power state.
+            Leave empty to skip fan power actions.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - input_boolean
+              multiple: false
+        preset_mode:
+          name: Ceiling Fan Preset Mode (optional)
+          description: >
+            Optional input_select helper for the ceiling fan speed preset
+            ("1"–"6"). Leave empty to skip preset actions.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - input_select
+              multiple: false
+        percentage:
+          name: Ceiling Fan Speed Percentage (optional)
+          description: >
+            Optional input_number helper for fan speed percentage (0–100).
+            When set, preset presses also turn fan_state on (if configured) and
+            set percentage to (n × 100 / 6) | int. Leave empty to keep
+            preset-only behaviour.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - input_number
+              multiple: false
+        direction:
+          name: Ceiling Fan Direction (optional)
+          description: >
+            Optional input_select helper for ceiling fan direction (forward /
+            reverse). Leave empty to skip direction actions.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - input_select
+              multiple: false
+    rf_codes:
+      name: RF codes
+      icon: mdi:remote
+      description: >
+        Decimal RF button codes (single code, comma/space-separated codes, or
+        YAML list). Leave any button empty to disable it.
+      collapsed: false
+      input:
+        code_light:
+          name: Light Code (optional)
+          description: >
+            RF code(s) for toggling the fan light. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_fan:
+          name: Fan Code (optional)
+          description: >
+            RF code(s) for toggling fan power. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_1:
+          name: Preset Mode 1 Code (optional)
+          description: >
+            RF code(s) for speed preset 1. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_2:
+          name: Preset Mode 2 Code (optional)
+          description: >
+            RF code(s) for speed preset 2. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_3:
+          name: Preset Mode 3 Code (optional)
+          description: >
+            RF code(s) for speed preset 3. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_4:
+          name: Preset Mode 4 Code (optional)
+          description: >
+            RF code(s) for speed preset 4. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_5:
+          name: Preset Mode 5 Code (optional)
+          description: >
+            RF code(s) for speed preset 5. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_preset_6:
+          name: Preset Mode 6 Code (optional)
+          description: >
+            RF code(s) for speed preset 6. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        code_direction:
+          name: Direction Code (optional)
+          description: >
+            RF code(s) for toggling fan direction. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+    echo_filter:
+      name: Echo filter (optional)
+      icon: mdi:filter-outline
+      description: >
+        Optionally ignore RF events arriving shortly after a script or
+        automation runs (to filter echoes from Home Assistant's own RF sends).
+      collapsed: true
+      input:
+        ignore_entity:
+          name: Ignore entity (optional)
+          description: >
+            Optional script or automation whose recent last_triggered time
+            causes RF events to be ignored. Leave empty to disable.
+          default: ""
+          selector:
+            entity:
+              domain:
+                - script
+                - automation
+              multiple: false
+        ignore_seconds:
+          name: Ignore window (optional)
+          description: >
+            Seconds after ignore_entity last triggered during which RF events
+            are ignored as echoes (0–30 s). Set to 0 to disable.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 30
+              step: 1
+              unit_of_measurement: s
+              mode: slider
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: >
+        Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, RF button presses are ignored.
+            Leave empty to disable. Unavailable or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            RF button presses are ignored. Leave empty to disable. Unavailable
+            or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass before acting on a
+            button press. Leave empty to apply no extra conditions.
+          default: []
+          selector:
+            condition: {}
+
+# single drops overlapping RF events arriving while an action is already running
+# instead of queuing stale button presses.
 mode: single
 max_exceeded: silent
+
+variables:
+  protocol_raw: !input protocol
+  light_state_raw: !input light_state
+  fan_state_raw: !input fan_state
+  preset_mode_raw: !input preset_mode
+  percentage_raw: !input percentage
+  direction_raw: !input direction
+  code_light_raw: !input code_light
+  code_fan_raw: !input code_fan
+  code_preset_1_raw: !input code_preset_1
+  code_preset_2_raw: !input code_preset_2
+  code_preset_3_raw: !input code_preset_3
+  code_preset_4_raw: !input code_preset_4
+  code_preset_5_raw: !input code_preset_5
+  code_preset_6_raw: !input code_preset_6
+  code_direction_raw: !input code_direction
+  ignore_entity_raw: !input ignore_entity
+  ignore_seconds_raw: !input ignore_seconds
+  override_raw: !input automation_override
+  blocking_entities_raw: !input blocking_entities
+  trigger_id: >-
+    {{ trigger.id
+       if (trigger is defined and trigger is not none and trigger.id is defined)
+       else 'manual' }}
+  light_entity: >-
+    {%- set x = light_state_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  fan_entity: >-
+    {%- set x = fan_state_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  preset_entity: >-
+    {%- set x = preset_mode_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  percentage_entity: >-
+    {%- set x = percentage_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  direction_entity: >-
+    {%- set x = direction_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  ignore_entity_id: >-
+    {%- set x = ignore_entity_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  override_entity: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  override_ok: >-
+    {{ override_entity == ''
+       or not (has_value(override_entity)
+               and is_state(override_entity, 'on')) }}
+  blockers_ok: >-
+    {%- set x = blocking_entities_raw | default([], true) -%}
+    {%- set ents = [x | trim]
+        if (x is string and (x | trim | length > 0))
+        else (x | select('string') | map('trim') | reject('eq', '') | list
+              if (x is iterable and x is not string) else []) -%}
+    {%- set ns = namespace(ok=true) -%}
+    {%- for entity_id in ents -%}
+      {%- if has_value(entity_id) and is_state(entity_id, 'on') -%}
+        {%- set ns.ok = false -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.ok }}
+  echo_ok: >-
+    {%- set win = ignore_seconds_raw | float(0) -%}
+    {%- if ignore_entity_id == '' or win <= 0 -%}
+      true
+    {%- else -%}
+      {%- set lt = state_attr(ignore_entity_id, 'last_triggered') -%}
+      {%- set ts = as_timestamp(lt, none) if lt is not none else none -%}
+      {%- if ts is none -%}
+        true
+      {%- else -%}
+        {%- set elapsed = now().timestamp() - ts -%}
+        {{ elapsed < 0 or elapsed > win }}
+      {%- endif -%}
+    {%- endif -%}
+  matched_button: >-
+    {%- set has_data = (trigger is defined and trigger is not none
+        and trigger.id is defined and trigger.id == 'rf_code'
+        and trigger.event is defined and trigger.event is not none
+        and trigger.event.data is defined
+        and trigger.event.data is not none) -%}
+    {%- if not has_data -%}
+      unmatched
+    {%- else -%}
+      {%- set ev_code_raw = trigger.event.data.code
+          if (trigger.event.data.code is defined) else none -%}
+      {%- set ev_proto_raw = trigger.event.data.protocol
+          if (trigger.event.data.protocol is defined) else none -%}
+      {%- set ev_code_ok = ev_code_raw is not none
+          and ev_code_raw is not boolean
+          and is_number(ev_code_raw)
+          and (ev_code_raw | float) == (ev_code_raw | int) -%}
+      {%- set target_proto = protocol_raw | int(-1) -%}
+      {%- set proto_ok = (target_proto == 0)
+          or (target_proto > 0
+              and ev_proto_raw is not none
+              and ev_proto_raw is not boolean
+              and is_number(ev_proto_raw)
+              and (ev_proto_raw | float) == (ev_proto_raw | int)
+              and (ev_proto_raw | int) == target_proto) -%}
+      {%- if not (ev_code_ok and proto_ok) -%}
+        unmatched
+      {%- else -%}
+        {%- set ev_code = ev_code_raw | int -%}
+        {%- set buttons = [
+            ('light', code_light_raw),
+            ('fan', code_fan_raw),
+            ('preset_1', code_preset_1_raw),
+            ('preset_2', code_preset_2_raw),
+            ('preset_3', code_preset_3_raw),
+            ('preset_4', code_preset_4_raw),
+            ('preset_5', code_preset_5_raw),
+            ('preset_6', code_preset_6_raw),
+            ('direction', code_direction_raw),
+          ] -%}
+        {%- set ns = namespace(match='unmatched') -%}
+        {%- for btn, raw in buttons -%}
+          {%- if ns.match == 'unmatched' -%}
+            {%- set parts = (raw | replace(',', ' ')).split()
+                if (raw is string)
+                else ([raw] if (raw is number and raw is not boolean)
+                      else (raw | list
+                            if (raw is iterable and raw is not mapping)
+                            else [])) -%}
+            {%- for item in parts -%}
+              {%- set tok = (item | string | trim) -%}
+              {%- if ns.match == 'unmatched'
+                     and item is not boolean
+                     and tok != ''
+                     and is_number(tok)
+                     and (tok | float) == (tok | int)
+                     and (tok | int) == ev_code -%}
+                {%- set ns.match = btn -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.match }}
+      {%- endif -%}
+    {%- endif -%}
+
+triggers:
+  - trigger: event
+    id: rf_code
+    event_type: !input rf_event
+
+conditions:
+  - condition: template
+    alias: Triggered by RF event (manual runs do nothing)
+    value_template: "{{ trigger_id == 'rf_code' }}"
+  - condition: template
+    alias: Automation override is not active
+    value_template: "{{ override_ok }}"
+  - condition: template
+    alias: No blocking entity is active
+    value_template: "{{ blockers_ok }}"
+  - condition: template
+    alias: RF event is not within echo filter window
+    value_template: "{{ echo_ok }}"
+  - condition: template
+    alias: RF event matched a configured button
+    value_template: "{{ matched_button != 'unmatched' }}"
+
+actions:
+  - if:
+      - condition: template
+        alias: Not triggered by rf_code (e.g. manual run)
+        value_template: "{{ trigger_id != 'rf_code' }}"
+    then:
+      - stop: Triggered manually or without rf_code; no-op.
+  - if:
+      - condition: template
+        alias: Override or blocking entity is active
+        value_template: "{{ not (override_ok and blockers_ok) }}"
+    then:
+      - stop: Automation override or blocking entity is active; no-op.
+  - if:
+      - condition: template
+        alias: RF event is within echo filter window
+        value_template: "{{ not echo_ok }}"
+    then:
+      - stop: Ignored as echo from ignore_entity; no-op.
+  - if:
+      - condition: template
+        alias: RF event did not match any configured button
+        value_template: "{{ matched_button == 'unmatched' }}"
+    then:
+      - stop: RF event did not match any configured button; no-op.
+  - if:
+      - condition: and
+        alias: Extra conditions
+        conditions: !input extra_conditions
+    then:
+      - choose:
+          - conditions:
+              - condition: template
+                alias: Matched light button
+                value_template: "{{ matched_button == 'light' }}"
+            sequence:
+              - if:
+                  - condition: template
+                    alias: Light helper is not configured
+                    value_template: "{{ light_entity == '' }}"
+                then:
+                  - stop: No light_state helper configured; no-op.
+              - choose:
+                  - conditions:
+                      - condition: template
+                        alias: Light helper is an input_boolean
+                        value_template: >-
+                          {{ light_entity.startswith('input_boolean.') }}
+                    sequence:
+                      - if:
+                          - condition: template
+                            alias: >-
+                              Light input_boolean is unavailable or unknown
+                            value_template: >-
+                              {{ not (has_value(light_entity)
+                                      and states(light_entity)
+                                          in ['on', 'off']) }}
+                        then:
+                          - stop: >-
+                              Light input_boolean helper is unavailable or
+                              unknown; no-op.
+                      - if:
+                          - condition: template
+                            alias: Light input_boolean is currently off
+                            value_template: >-
+                              {{ is_state(light_entity, 'off') }}
+                        then:
+                          - action: input_boolean.turn_on
+                            target:
+                              entity_id: "{{ light_entity }}"
+                        else:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ light_entity }}"
+                  - conditions:
+                      - condition: template
+                        alias: Light helper is an input_number
+                        value_template: >-
+                          {{ light_entity.startswith('input_number.') }}
+                    sequence:
+                      - if:
+                          - condition: template
+                            alias: >-
+                              Light input_number is unavailable, unknown, or
+                              non-numeric
+                            value_template: >-
+                              {%- set raw = states(light_entity) -%}
+                              {%- set val = (raw | float)
+                                  if (has_value(light_entity)
+                                      and raw is not boolean
+                                      and is_number(raw))
+                                  else none -%}
+                              {{ val is none or val != val
+                                 or (val | abs) >= 1e300 }}
+                        then:
+                          - stop: >-
+                              Light input_number helper is unavailable,
+                              unknown, or non-numeric; no-op.
+                      - action: input_number.set_value
+                        target:
+                          entity_id: "{{ light_entity }}"
+                        data:
+                          value: >-
+                            {%- set raw = states(light_entity) -%}
+                            {%- set val = raw | float -%}
+                            {%- set r_min = state_attr(light_entity, 'min') -%}
+                            {%- set r_max = state_attr(light_entity, 'max') -%}
+                            {%- set min_v = (r_min | float)
+                                if (r_min is not none and r_min is not boolean
+                                    and is_number(r_min))
+                                else 0 -%}
+                            {%- set max_v = (r_max | float)
+                                if (r_max is not none and r_max is not boolean
+                                    and is_number(r_max))
+                                else 100 -%}
+                            {%- set target = min_v if val > min_v else max_v -%}
+                            {{ target | int if target == (target | int)
+                               else target }}
+                default:
+                  - stop: Unsupported light_state helper domain; no-op.
+          - conditions:
+              - condition: template
+                alias: Matched fan button
+                value_template: "{{ matched_button == 'fan' }}"
+            sequence:
+              - if:
+                  - condition: template
+                    alias: Fan helper is not configured
+                    value_template: "{{ fan_entity == '' }}"
+                then:
+                  - stop: No fan_state helper configured; no-op.
+              - if:
+                  - condition: template
+                    alias: Fan input_boolean is unavailable or unknown
+                    value_template: >-
+                      {{ not (has_value(fan_entity)
+                              and states(fan_entity) in ['on', 'off']) }}
+                then:
+                  - stop: >-
+                      Fan input_boolean helper is unavailable or unknown; no-op.
+              - if:
+                  - condition: template
+                    alias: Fan input_boolean is currently off
+                    value_template: "{{ is_state(fan_entity, 'off') }}"
+                then:
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: "{{ fan_entity }}"
+                else:
+                  - action: input_boolean.turn_off
+                    target:
+                      entity_id: "{{ fan_entity }}"
+          - conditions:
+              - condition: template
+                alias: Matched preset 1-6 button
+                value_template: >-
+                  {{ matched_button in [
+                      'preset_1', 'preset_2', 'preset_3',
+                      'preset_4', 'preset_5', 'preset_6'
+                    ] }}
+            sequence:
+              - variables:
+                  preset_num: "{{ matched_button.split('_', 1)[1] | int }}"
+              - if:
+                  - condition: template
+                    alias: Preset helper is configured and available
+                    value_template: >-
+                      {{ preset_entity != '' and has_value(preset_entity) }}
+                then:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: "{{ preset_entity }}"
+                    data:
+                      option: "{{ preset_num | string }}"
+              - if:
+                  - condition: template
+                    alias: Percentage helper is configured
+                    value_template: "{{ percentage_entity != '' }}"
+                then:
+                  - if:
+                      - condition: template
+                        alias: Fan helper is configured, available, and off
+                        value_template: >-
+                          {{ fan_entity != '' and has_value(fan_entity)
+                             and is_state(fan_entity, 'off') }}
+                    then:
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: "{{ fan_entity }}"
+                  - if:
+                      - condition: template
+                        alias: Percentage helper is available and numeric
+                        value_template: >-
+                          {%- set raw = states(percentage_entity) -%}
+                          {%- set val = (raw | float)
+                              if (has_value(percentage_entity)
+                                  and raw is not boolean
+                                  and is_number(raw))
+                              else none -%}
+                          {{ val is not none and val == val
+                             and (val | abs) < 1e300 }}
+                    then:
+                      - action: input_number.set_value
+                        target:
+                          entity_id: "{{ percentage_entity }}"
+                        data:
+                          value: "{{ ((preset_num | int) * 100 / 6) | int }}"
+          - conditions:
+              - condition: template
+                alias: Matched direction button
+                value_template: "{{ matched_button == 'direction' }}"
+            sequence:
+              - if:
+                  - condition: template
+                    alias: Direction helper is not configured
+                    value_template: "{{ direction_entity == '' }}"
+                then:
+                  - stop: No direction helper configured; no-op.
+              - if:
+                  - condition: template
+                    alias: Direction helper is unavailable or unknown
+                    value_template: "{{ not has_value(direction_entity) }}"
+                then:
+                  - stop: >-
+                      Direction input_select helper is unavailable or unknown;
+                      no-op.
+              - if:
+                  - condition: template
+                    alias: Direction is currently forward
+                    value_template: >-
+                      {{ is_state(direction_entity, 'forward') }}
+                then:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: "{{ direction_entity }}"
+                    data:
+                      option: reverse
+                else:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: "{{ direction_entity }}"
+                    data:
+                      option: forward
+    else:
+      - stop: Extra conditions failed; no-op.

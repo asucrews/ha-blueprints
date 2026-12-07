@@ -1,0 +1,52 @@
+---
+# 6 Speed Ceiling Fan Remote (package template) v1.2.0
+# Companion helpers for blueprints/automation/6_speed_fan/v1/6_speed_fan.yaml.
+#
+# Copy into your Home Assistant packages folder and replace:
+#   room_slug          -> HA entity slug  (e.g. living_room)
+#   Room Friendly Name -> Human name      (e.g. Living Room)
+#
+# Do not set `initial:` so Home Assistant restores the values on restart.
+
+input_boolean:
+  room_slug_ceiling_fan_state:
+    name: "Room Friendly Name Ceiling Fan State"
+    icon: mdi:ceiling-fan
+
+input_number:
+  room_slug_ceiling_fan_light_brightness:
+    name: "Room Friendly Name Ceiling Fan Light Brightness"
+    icon: mdi:ceiling-fan-light
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+
+  room_slug_ceiling_fan_speed_percentage:
+    name: "Room Friendly Name Ceiling Fan Speed Percentage"
+    icon: mdi:fan
+    min: 0
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: box
+
+input_select:
+  room_slug_ceiling_fan_speed_preset:
+    name: "Room Friendly Name Ceiling Fan Speed Preset"
+    icon: mdi:fan-speed-1
+    options:
+      - "off"
+      - "1"
+      - "2"
+      - "3"
+      - "4"
+      - "5"
+      - "6"
+
+  room_slug_ceiling_fan_direction:
+    name: "Room Friendly Name Ceiling Fan Direction"
+    icon: mdi:rotate-right
+    options:
+      - forward
+      - reverse
