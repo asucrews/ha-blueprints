@@ -1,23 +1,54 @@
 blueprint:
-  name: Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.0.0)
+  name: Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.1.0)
   homeassistant:
     min_version: 2025.6.0
   description: |
-    Version: 1.0.0 — see CHANGELOG_smart_dimmer.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_smart_dimmer.md for full version history.
 
-    Perform actions on various scenes supported by the Inovelli Inovelli Smart Dimmer FKA 2-1 Switch<br/> <br/> Note that the x2, x3, x4, x5 variants DO NOT work if you have put your switch in ''Instant On'' mode.<br/> <br/>
+    Perform actions on Central Scene events supported by the Inovelli Smart
+    Dimmer FKA 2-1 Switch (VZW31-SN) over Z-Wave JS.
+
+    HOW IT WORKS
+      • Listens for `zwave_js_value_notification` events from the selected
+        Inovelli VZW31-SN switch.
+      • Maps `property_key_name` (`001` down, `002` up, `003` config, `004` aux
+        down, `005` aux up, `006` aux config) and `value` (`KeyPressed`,
+        `KeyPressed2x`–`KeyPressed5x`, `KeyHeldDown`, `KeyReleased`) to the
+        matching configured action sequence.
+      • Any unconfigured button action defaults to `[]` and does nothing.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → the button press is ignored (a button mapper
+         has no state or bookkeeping to keep and nothing to reconcile, so it
+         simply skips the run).
+      2. Blocking Entities (any ON) → the button press is ignored (no
+         bookkeeping to keep and nothing to reconcile, so it simply skips the
+         run).
+      3. Extra Conditions → must pass before running the matching button action.
+      (Unavailable or unknown override/blocker states count as OFF.)
+
+    KNOWN LIMITS (v1.1.0)
+      • The x2, x3, x4, and x5 multi-tap variants do not fire if the switch is
+        in Instant On mode.
+      • Runs in `mode: single` (`max_exceeded: silent`): a press arriving while
+        the previous action is still running is dropped.
+      • A manual Run from the UI does nothing, because the actions only run for
+        a `scene_event` trigger.
+      • No restart/reload recovery is needed because this blueprint has no
+        `for:` timers, waits, or delays.
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_dimmer/v1/smart_dimmer.yaml
   author: asucrews
   input:
     required_entities:
       name: Required Entities
-      description: The required entities for this automation
+      icon: mdi:light-switch
+      description: The required switch device for this automation.
       collapsed: false
       input:
         inovelli_switch:
           name: Inovelli On/Off Switch
-          description: The Inovelli On/Off or Dimmer Switch to do actions on
+          description: The Inovelli On/Off or Dimmer Switch to do actions on.
           selector:
             device:
               integration: zwave_js
@@ -26,286 +57,424 @@ blueprint:
               multiple: false
     up_actions:
       name: Actions up press
-      description: Action to perform when pressing up
+      icon: mdi:arrow-up-bold-box-outline
+      description:
+        Optional actions to perform when pressing up on the main paddle.
       collapsed: true
       input:
         up_action:
-          name: Press Up Once Action
-          description: Action to perform when pressing up once
+          name: Press Up Once Action (optional)
+          description:
+            Action to perform when pressing up once. Leave empty to do nothing.
           default: []
           selector:
             action: {}
         up_x2_action:
-          name: Press Up Twice Action
-          description: Action to perform when pressing up twice
+          name: Press Up Twice Action (optional)
+          description:
+            Action to perform when pressing up twice. Leave empty to do nothing.
           default: []
           selector:
             action: {}
         up_x3_action:
-          name: Press Up 3 Times Action
-          description: Action to perform on when pressing up 3 times
+          name: Press Up 3 Times Action (optional)
+          description:
+            Action to perform when pressing up 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         up_x4_action:
-          name: Press Up 4 Times Action
-          description: Action to perform when pressing up 4 times
+          name: Press Up 4 Times Action (optional)
+          description:
+            Action to perform when pressing up 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         up_x5_action:
-          name: Press Up 5 Times Action
-          description: Action to perform when pressing up 5 times
+          name: Press Up 5 Times Action (optional)
+          description:
+            Action to perform when pressing up 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         up_hold_action:
-          name: Hold Up Action
-          description: Action to perform when holding the up button
+          name: Hold Up Action (optional)
+          description:
+            Action to perform when holding the up button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         up_release_action:
-          name: Release Up Action
-          description: Action to perform when releasing the up button
+          name: Release Up Action (optional)
+          description:
+            Action to perform when releasing the up button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
     down_actions:
       name: Actions down press
-      description: Action to perform when pressing down
+      icon: mdi:arrow-down-bold-box-outline
+      description:
+        Optional actions to perform when pressing down on the main paddle.
       collapsed: true
       input:
         down_action:
-          name: Press Down Once Action
-          description: Action to perform when pressing down once
+          name: Press Down Once Action (optional)
+          description:
+            Action to perform when pressing down once. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_x2_action:
-          name: Press Down Twice Action
-          description: Action to perform when pressing down twice
+          name: Press Down Twice Action (optional)
+          description:
+            Action to perform when pressing down twice. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_x3_action:
-          name: Press Down 3 Times Action
-          description: Action to perform when pressing down 3 times
+          name: Press Down 3 Times Action (optional)
+          description:
+            Action to perform when pressing down 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_x4_action:
-          name: Press Down 4 Times Action
-          description: Action to perform when pressing down 4 times
+          name: Press Down 4 Times Action (optional)
+          description:
+            Action to perform when pressing down 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_x5_action:
-          name: Press Down 5 Times Action
-          description: Action to perform when pressing down 5 times
+          name: Press Down 5 Times Action (optional)
+          description:
+            Action to perform when pressing down 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_hold_action:
-          name: Hold Down Action
-          description: Action to perform when holding the down button
+          name: Hold Down Action (optional)
+          description:
+            Action to perform when holding the down button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         down_release_action:
-          name: Release Down Action
-          description: Action to perform when releasing the down button
+          name: Release Down Action (optional)
+          description:
+            Action to perform when releasing the down button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
     config_actions:
       name: Actions config press
-      description: Action to perform when pressing config
+      icon: mdi:cog-outline
+      description:
+        Optional actions to perform when pressing the main config button.
       collapsed: true
       input:
         config_action:
-          name: Config Button Action
-          description: The action to perform when the config button is pressed once
+          name: Config Button Action (optional)
+          description:
+            The action to perform when the config button is pressed once. Leave
+            empty to do nothing.
           default: []
           selector:
             action: {}
         config_x2_action:
-          name: Press Config Twice Times Action
-          description: Action to perform when pressing config twice
+          name: Press Config Twice Action (optional)
+          description:
+            Action to perform when pressing config twice. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         config_x3_action:
-          name: Press config 3 Times Action
-          description: Action to perform when pressing config 3 times
+          name: Press Config 3 Times Action (optional)
+          description:
+            Action to perform when pressing config 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         config_x4_action:
-          name: Press config 4 Times Action
-          description: Action to perform when pressing config 4 times
+          name: Press Config 4 Times Action (optional)
+          description:
+            Action to perform when pressing config 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         config_x5_action:
-          name: Press config 5 Times Action
-          description: Action to perform when pressing config 5 times
+          name: Press Config 5 Times Action (optional)
+          description:
+            Action to perform when pressing config 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         config_hold_action:
-          name: Hold Config Action
-          description: Action to perform when holding the Config button
+          name: Hold Config Action (optional)
+          description:
+            Action to perform when holding the Config button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         config_release_action:
-          name: Release Config Action
-          description: Action to perform when releasing the Config button
+          name: Release Config Action (optional)
+          description:
+            Action to perform when releasing the Config button. Leave empty to
+            do nothing.
           default: []
           selector:
             action: {}
     aux_up_actions:
       name: Actions aux up press
-      description: Action to perform when pressing aux up
+      icon: mdi:arrow-up-bold-box-outline
+      description:
+        Optional actions to perform when pressing up on an aux switch.
       collapsed: true
       input:
         aux_up_action:
-          name: Press Up Once Action on Aux Switch
-          description: Action to perform when pressing up once
+          name: Press Up Once Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing up once. Leave empty to do nothing.
           default: []
           selector:
             action: {}
         aux_up_x2_action:
-          name: Press Up Twice Action on Aux Switch
-          description: Action to perform when pressing up twice
+          name: Press Up Twice Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing up twice. Leave empty to do nothing.
           default: []
           selector:
             action: {}
         aux_up_x3_action:
-          name: Press Up 3 Times Action on Aux Switch
-          description: Action to perform on when pressing up 3 times
+          name: Press Up 3 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing up 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_up_x4_action:
-          name: Press Up 4 Times Action on Aux Switch
-          description: Action to perform when pressing up 4 times
+          name: Press Up 4 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing up 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_up_x5_action:
-          name: Press Up 5 Times Action on Aux Switch
-          description: Action to perform when pressing up 5 times
+          name: Press Up 5 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing up 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_up_hold_action:
-          name: Hold Up Action on Aux Switch
-          description: Action to perform when holding the up button
+          name: Hold Up Action on Aux Switch (optional)
+          description:
+            Action to perform when holding the up button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_up_release_action:
-          name: Aux Up Release Action
-          description: Action to perform when releasing the up button
+          name: Aux Up Release Action (optional)
+          description:
+            Action to perform when releasing the up button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
-    aux_down_actons:
+    aux_down_actions:
       name: Actions aux down press
-      description: Action to perform when pressing aux down
+      icon: mdi:arrow-down-bold-box-outline
+      description:
+        Optional actions to perform when pressing down on an aux switch.
       collapsed: true
       input:
         aux_down_action:
-          name: Press Down Once Action on Aux Switch
-          description: Action to perform when pressing down once
+          name: Press Down Once Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing down once. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_x2_action:
-          name: Press Down Twice Action on Aux Switch
-          description: Action to perform when pressing down twice
+          name: Press Down Twice Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing down twice. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_x3_action:
-          name: Press Down 3 Times Action on Aux Switch
-          description: Action to perform when pressing down 3 times
+          name: Press Down 3 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing down 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_x4_action:
-          name: Press Down 4 Times Action on Aux Switch
-          description: Action to perform when pressing down 4 times
+          name: Press Down 4 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing down 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_x5_action:
-          name: Press Down 5 Times Action on Aux Switch
-          description: Action to perform when pressing down 5 times
+          name: Press Down 5 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing down 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_hold_action:
-          name: Hold Down Action on Aux Switch
-          description: Action to perform when holding the down button
+          name: Hold Down Action on Aux Switch (optional)
+          description:
+            Action to perform when holding the down button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_down_release_action:
-          name: Aux Down Release Action
-          description: Action to perform when releasing the down button
+          name: Aux Down Release Action (optional)
+          description:
+            Action to perform when releasing the down button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
     aux_config_action:
       name: Actions Aux config press
-      description: Action to perform when pressing aux config
+      icon: mdi:cog-outline
+      description:
+        Optional actions to perform when pressing config on an aux switch.
       collapsed: true
       input:
         aux_config_action:
-          name: Config Button Action on Aux Switch
-          description: The action to perform when the config button is pressed once
+          name: Config Button Action on Aux Switch (optional)
+          description:
+            The action to perform when the config button is pressed once. Leave
+            empty to do nothing.
           default: []
           selector:
             action: {}
         aux_config_x2_action:
-          name: Press Config Twice Times Action on Aux Switch
-          description: Action to perform when pressing config twice
+          name: Press Config Twice Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing config twice. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_config_x3_action:
-          name: Press config 3 Times Action on Aux Switch
-          description: Action to perform when pressing config 3 times
+          name: Press Config 3 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing config 3 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_config_x4_action:
-          name: Press config 4 Times Action on Aux Switch
-          description: Action to perform when pressing config 4 times
+          name: Press Config 4 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing config 4 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_config_x5_action:
-          name: Press config 5 Times Action on Aux Switch
-          description: Action to perform when pressing config 5 times
+          name: Press Config 5 Times Action on Aux Switch (optional)
+          description:
+            Action to perform when pressing config 5 times. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_config_hold_action:
-          name: Hold Config Action on Aux Switch
-          description: Action to perform when holding the Config button
+          name: Hold Config Action on Aux Switch (optional)
+          description:
+            Action to perform when holding the Config button. Leave empty to do
+            nothing.
           default: []
           selector:
             action: {}
         aux_config_release_action:
-          name: Release Config Action on Aux Switch
-          description: Action to perform when releasing the Config button
+          name: Release Config Action on Aux Switch (optional)
+          description:
+            Action to perform when releasing the Config button. Leave empty to
+            do nothing.
           default: []
           selector:
             action: {}
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description:
+        Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, button presses are ignored.
+            Leave empty to disable override gating. Unavailable or unknown
+            states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            button presses are ignored. Leave empty to disable blocker gating.
+            Unavailable or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass before running a
+            button action. Leave empty to apply no extra conditions.
+          default: []
+          selector:
+            condition: {}
+
+# single drops overlapping button presses while a previous action is still
+# running so the current sequence finishes cleanly without queuing stale
+# presses.
+mode: single
+max_exceeded: silent
+
 variables:
   down_button: "001"
   up_button: "002"
@@ -320,213 +489,277 @@ variables:
   press_x5: KeyPressed5x
   hold: KeyHeldDown
   release: KeyReleased
-  button: "{{ trigger.event.data.property_key_name }}"
-  action_type: "{{ trigger.event.data.value }}"
-trigger:
-  - platform: event
+  override_raw: !input automation_override
+  blocking_entities_raw: !input blocking_entities
+  trigger_id: >-
+    {{ trigger.id
+       if (trigger is defined and trigger is not none and trigger.id is defined)
+       else 'manual' }}
+  button: >-
+    {{ trigger.event.data.property_key_name
+       if (trigger is defined and trigger is not none
+           and trigger.event is defined and trigger.event is not none
+           and trigger.event.data is defined and trigger.event.data is not none
+           and trigger.event.data.property_key_name is defined)
+       else '' }}
+  action_type: >-
+    {{ trigger.event.data.value
+       if (trigger is defined and trigger is not none
+           and trigger.event is defined and trigger.event is not none
+           and trigger.event.data is defined and trigger.event.data is not none
+           and trigger.event.data.value is defined)
+       else '' }}
+  override_entity: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  override_ok: >-
+    {{ override_entity == ''
+       or not (has_value(override_entity)
+               and is_state(override_entity, 'on')) }}
+  blocking_entities_list: >-
+    {%- set x = blocking_entities_raw | default([], true) -%}
+    {%- if x is string -%}
+      {{ [x | trim] if (x | trim | length > 0) else [] }}
+    {%- elif x is iterable -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+  blockers_ok: >-
+    {%- set ns = namespace(ok=true) -%}
+    {%- for entity_id in blocking_entities_list -%}
+      {%- if has_value(entity_id) and is_state(entity_id, 'on') -%}
+        {%- set ns.ok = false -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.ok }}
+
+triggers:
+  - trigger: event
     event_type: zwave_js_value_notification
-    id: Z-Wave Event
+    id: scene_event
     event_data:
       device_id: !input inovelli_switch
-action:
+
+conditions:
+  - condition: template
+    alias: Triggered by Z-Wave scene event (manual runs do nothing)
+    value_template: "{{ trigger_id == 'scene_event' }}"
+  - condition: template
+    alias: Automation override is not active
+    value_template: "{{ override_ok }}"
+  - condition: template
+    alias: No blocking entity is active
+    value_template: "{{ blockers_ok }}"
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
   - choose:
       - conditions:
-          - condition: template
-            value_template: "{{ button == up_button }}"
+          - condition: trigger
+            id: scene_event
         sequence:
           - choose:
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input up_action
+                    value_template: "{{ button == up_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input up_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input up_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input up_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input up_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input up_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input up_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input up_release_action
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input up_x2_action
+                    value_template: "{{ button == down_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input down_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input down_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input down_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input down_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input down_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input down_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input down_release_action
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input up_x3_action
+                    value_template: "{{ button == config_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input config_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input config_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input config_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input config_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input config_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input config_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input config_release_action
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input up_x4_action
+                    value_template: "{{ button == aux_up_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input aux_up_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input aux_up_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input aux_up_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input aux_up_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input aux_up_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input aux_up_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input aux_up_release_action
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input up_x5_action
+                    value_template: "{{ button == aux_down_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input aux_down_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input aux_down_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input aux_down_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input aux_down_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input aux_down_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input aux_down_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input aux_down_release_action
               - conditions:
                   - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input up_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input up_release_action
-      - conditions:
-          - condition: template
-            value_template: "{{ button == down_button }}"
-        sequence:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input down_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input down_x2_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input down_x3_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input down_x4_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input down_x5_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input down_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input down_release_action
-      - conditions:
-          - condition: template
-            value_template: "{{ button == config_button }}"
-        sequence:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input config_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input config_x2_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input config_x3_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input config_x4_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input config_x5_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input config_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input config_release_action
-      - conditions:
-          - condition: template
-            value_template: "{{ button == aux_up_button }}"
-        sequence:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input aux_up_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input aux_up_x2_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input aux_up_x3_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input aux_up_x4_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input aux_up_x5_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input aux_up_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input aux_up_release_action
-      - conditions:
-          - condition: template
-            value_template: "{{ button == aux_down_button }}"
-        sequence:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input aux_down_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input aux_down_x2_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input aux_down_x3_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input aux_down_x4_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input aux_down_x5_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input aux_down_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input aux_down_release_action
-      - conditions:
-          - condition: template
-            value_template: "{{ button == aux_config_button }}"
-        sequence:
-          - choose:
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x1 }}"
-                sequence: !input aux_config_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x2 }}"
-                sequence: !input aux_config_x2_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x3 }}"
-                sequence: !input aux_config_x3_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x4 }}"
-                sequence: !input aux_config_x4_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == press_x5 }}"
-                sequence: !input aux_config_x5_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == hold }}"
-                sequence: !input aux_config_hold_action
-              - conditions:
-                  - condition: template
-                    value_template: "{{ action_type == release }}"
-                sequence: !input aux_config_release_action
-mode: single
-max_exceeded: silent
+                    value_template: "{{ button == aux_config_button }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x1 }}"
+                        sequence: !input aux_config_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x2 }}"
+                        sequence: !input aux_config_x2_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x3 }}"
+                        sequence: !input aux_config_x3_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x4 }}"
+                        sequence: !input aux_config_x4_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == press_x5 }}"
+                        sequence: !input aux_config_x5_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == hold }}"
+                        sequence: !input aux_config_hold_action
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ action_type == release }}"
+                        sequence: !input aux_config_release_action
