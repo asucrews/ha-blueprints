@@ -70,9 +70,9 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Behavior
 
-- **Mode:** `queued`, `max: 20`, `max_exceeded: silent` (handles multiple lights turning on simultaneously without dropping events).
+- **Mode:** `queued`, `max: 20`, `max_exceeded: silent` (queues concurrent runs, up to 20).
 - **Triggers:**
-  - `window_start` / `window_end`: minute-resolution template triggers comparing `now().strftime('%H:%M')` with resolved `HH:MM` start and end times. `start > end` crosses midnight; `start == end` or an `unknown`/`unavailable` configured time helper disables the window (`window_enabled_now` is `false`, triggers do not fire a boundary, and any run stops cleanly as a logged no-op).
+  - `window_start` / `window_end`: minute-resolution template triggers comparing `now().strftime('%H:%M')` with resolved `HH:MM` start and end times. `start > end` crosses midnight; `start == end` or an `unknown`/`unavailable` configured time helper disables the window (`window_enabled_now` is `false`, boundary actions are disabled, and any run stops cleanly as a logged no-op).
   - `light_on`: `state` trigger on `lights` (`from: "off"`, `to: "on"`). Brightness changes while already `on` never trigger, so manual adjustments hold.
   - `occupancy_empty`: `state` trigger on `occupancy_entity` (`to: "off"`, `for: empty_for`), enabled only when `occupancy_entity` is configured.
   - `ha_start`: `homeassistant` `start` event to reconcile on startup.
