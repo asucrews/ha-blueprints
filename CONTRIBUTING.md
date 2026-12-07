@@ -7,6 +7,7 @@ Guidelines for adding or modifying blueprints in this repository.
 ## Before You Start
 
 - Read [`NAMING.md`](NAMING.md) — all file names, directory structure, slug formation, and version conventions are defined there.
+- Read [`STANDARDS.md`](STANDARDS.md) — blueprint authoring rules, section layout, controls, concurrency, and robustness requirements.
 - Run the validation tool to confirm the repo is clean before making changes:
   ```bash
   python tools/check_blueprint_docs.py
@@ -60,7 +61,7 @@ Initial release.
 
 ### 4. Write the docs page
 
-Add a page to `docs/blueprints/<blueprint_slug>_v<N>.md`. Minimum sections:
+Add a page to `docs/blueprints/<blueprint_slug>.md`. Minimum sections:
 
 - **Scope** — what this blueprint does and doesn't do.
 - **Source** — path to the blueprint YAML.
@@ -117,3 +118,4 @@ All checks must pass before opening a PR.
 - [ ] `docs/blueprints/README.md` compatibility matrix updated.
 - [ ] Examples added or updated if inputs changed.
 - [ ] File names follow [`NAMING.md`](NAMING.md).
+- [ ] Blueprint meets [`STANDARDS.md`](STANDARDS.md) (or its README explains each Should it skips).
