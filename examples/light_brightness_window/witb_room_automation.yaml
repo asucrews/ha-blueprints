@@ -1,0 +1,27 @@
+- id: light_brightness_window_witb_room
+  alias: Light Brightness Window - WITB Room Example
+  description: >
+    Example automation paired with WITB+ Actions using the room's shared
+    night/day helpers, effective occupancy sensor, and override boolean.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/light_brightness_window.yaml
+    input:
+      lights:
+        - light.example_ceiling
+        - light.example_lamp
+      window_start_helper: input_datetime.room_slug_actions_night_start
+      window_end_helper: input_datetime.room_slug_actions_night_end
+      window_brightness_helper: input_number.room_slug_actions_brightness_night_pct
+      normal_brightness_helper: input_number.room_slug_actions_brightness_day_pct
+      occupancy_entity: binary_sensor.room_slug_occupied_effective
+      empty_for:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      outside_fix: any
+      fix_delay: 1
+      transition: 1
+      tolerance_pct: 2
+      respect_others: true
+      automation_override: input_boolean.room_slug_actions_override
