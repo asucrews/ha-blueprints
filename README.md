@@ -81,6 +81,10 @@ This repository currently centers on a WITB+ occupancy/action workflow plus rela
     - Docs: [`blueprints/automation/zooz_all_light_switch_modified/v1/README_zooz_all_light_switch_modified_v1.md`](blueprints/automation/zooz_all_light_switch_modified/v1/README_zooz_all_light_switch_modified_v1.md)
     - Purpose: maps 1x–5x press and held events on Zooz ZEN71/72/76/77 switches to configurable actions with optional WITB+ ON/OFF hook script routing.
 
+15. [`blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml`](blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml)
+    - Docs: [`blueprints/automation/light_brightness_window/v1/README_light_brightness_window_v1.md`](blueprints/automation/light_brightness_window/v1/README_light_brightness_window_v1.md)
+    - Purpose: daily brightness window with pre-window snapshot/restore, optional device on-level sync, outside-window turn-on correction, occupancy deferral/reapply, and shared WITB+ Actions helper support.
+
 ## Helper Packages and Generators
 
 Run from repo root.

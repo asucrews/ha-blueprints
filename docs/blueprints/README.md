@@ -22,6 +22,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
 | `lux_sensor.yaml` | automation | `v1.1.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
+| `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -96,6 +97,10 @@ This folder contains implementation-focused documentation for the active bluepri
     - Source: `blueprints/automation/car_tag/v1/car_tag.yaml`
     - Example: `examples/car_tag/car_tag_automation.yaml`
 
+17. [Light Brightness Window](./light_brightness_window.md)
+    - Source: `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml`
+    - Examples: `examples/light_brightness_window/witb_room_automation.yaml`, `examples/light_brightness_window/standalone_automation.yaml`
+
 ## Script Blueprints
 
 1. [WITB Lights ON Hook (VZW31-SN)](./witb_lights_on_hook_vzw31_sn.md)
@@ -118,3 +123,4 @@ This folder contains implementation-focused documentation for the active bluepri
 - `WITB+ Bed → Force Occupied` extends WITB+ v4 bedroom occupancy during sleep by driving `force_occupied` — it never initiates occupancy, only holds it while the room is already occupied.
 - `WITB Lights Hook Scripts` are optional hook implementations for resilient VZW31-SN smart-bulb control.
 - `WITB Lights Hook Scripts` are typically called by ON/OFF hook points in WITB actions flows.
+- `Light Brightness Window` dims already-on lights at window start, restores snapshots (or normal brightness) at window end, and optionally syncs with `WITB+ Actions` by reading the room's `*_actions_*` night/day helpers.
