@@ -16,7 +16,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `light_flash_alert.yaml` | automation | `v1.1.0` | `2024.10.0` | `light_flash_alert.md` |
 | `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
 | `state_announcement.yaml` | automation | `v1.0.0` | `2024.10.0` | `state_announcement.md` |
-| `smart_dimmer.yaml` | automation | `v1.0.0` | `2025.6.0` | `smart_dimmer.md` |
+| `smart_dimmer.yaml` | automation | `v1.1.0` | `2025.6.0` | `smart_dimmer.md` |
 | `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
 | `6_speed_fan.yaml` | automation | `v1.1.0` | `2025.6.0` | `6_speed_fan.md` |
 | `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
