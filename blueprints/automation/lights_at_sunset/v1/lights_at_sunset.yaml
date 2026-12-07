@@ -1,163 +1,682 @@
 blueprint:
-  name: Lights Based on Sun (Offset Restore) (1.1.0)
-  description: |
-    Version: 1.1.0 — see CHANGELOG_lights_at_sunset.md for full version history.
-
-    Turns lights ON 45 minutes before sunset (and at an optional fixed daily
-    time) and OFF 45 minutes after sunrise. Restores lights if they are
-    manually turned OFF during the night phase.
+  name: Lights Based on Sun (Offset Restore) (1.2.0)
   homeassistant:
-    min_version: 2025.6.0
+    min_version: 2024.10.0
+  description: |
+    Version: 1.2.0 — see CHANGELOG_lights_at_sunset.md for full version history.
+
+    Turns primary, optional accent, and secondary lights ON around sunset (and
+    at an optional fixed daily time) and OFF around sunrise, and restores them
+    if manually turned OFF during the night phase.
+
+    HOW IT WORKS
+      • Triggers on sunset offset (`sunset_offset`), sunrise offset
+        (`sunrise_offset`), optional fixed daily time (`fixed_on_time`),
+        manual-off transitions (`not_from: [unavailable, unknown]`) on
+        `front_lights` or `garage_lights`, Home Assistant startup (`ha_start`),
+        automation reload (`reloaded`), and override/blocker release
+        (`override_off`, `blocker_off`, `from: "on"` to `"off"`).
+      • On `sunset_offset` or `now`: turns on `front_lights`, optional
+        `string_lights`, and `garage_lights` at `brightness_pct` and
+        `color_temp_kelvin`.
+      • On `sunrise_offset`: turns off `front_lights`, optional `string_lights`,
+        and `garage_lights`.
+      • On `front_door_manual_off` while `sun_phase_sensor` is `"night"`:
+        requires `trigger.from_state` (`None → off` on initial entity
+        publication stops with a reason) and turns `front_lights` and optional
+        `string_lights` back on; on `garage_door_manual_off` while `"night"`:
+        requires `trigger.from_state` and turns `garage_lights` back on. Stops
+        with a reason if `sun_phase_sensor` is unavailable, unknown, has no
+        current state, or is not `"night"`.
+      • On reconcile paths (`ha_start`, `reloaded`, `override_off`,
+        `blocker_off`, and manual UI runs): checks `sun_phase_sensor` at that
+        moment only; if `"night"`, evaluates each non-empty light group
+        (`front_lights`, `string_lights`, `garage_lights`) and turns on the
+        whole group whenever at least one light in that group is `"off"` (at
+        `brightness_pct` and `color_temp_kelvin`), leaving groups where no light
+        is `"off"` untouched; otherwise stops without changing any lights.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → skips all actions. When turned OFF,
+         reconciles at night.
+      2. Blocking Entities (any ON) → skips all actions. When the last one
+         turns OFF, reconciles at night.
+      3. Extra Conditions → evaluated once in actions; must pass before any
+         lights are changed.
+      (Unavailable or unknown override/blocker states count as OFF; a valid
+       configured entity ID with no current state fails closed at runtime and
+       skips/stops, whereas a deleted registry UUID fails automation validation
+       at load/reload — see KNOWN LIMITS.)
+
+    KNOWN LIMITS (v1.2.0)
+      • `override_off` and `blocker_off` only trigger on `from: "on"` to `"off"`
+        (so `unavailable`/`unknown` → `"off"` and initial publication do not
+        reconcile when gating never changed). Accepted gap: if an active
+        override or blocker goes `on` → `unavailable` → `off`, the block
+        releases without a reconcile; the next scheduled or manual event
+        catches up.
+      • Deleted registry UUID vs. missing state: Home Assistant rejects a
+        deleted or unresolvable entity selected by registry UUID during
+        automation validation at load/reload, so the automation will not load
+        until you reselect or clear the stale input. Only a valid entity ID
+        with no current state reaches runtime and takes the fail-closed stop.
+      • Restart/reload recovery checks `sun_phase_sensor` at start or reload
+        time only (no night-entry trigger catches up a start during twilight):
+        a sunset, sunrise, or fixed-time event missed while Home Assistant was
+        down or reloading is only caught up for turn-on if `sun_phase_sensor`
+        is already `"night"` at that moment; a missed sunrise turn-off is not
+        caught up on start or reload.
+      • During reconcile, if any light in a group is `"off"`, `light.turn_on` is
+        called for that whole group, which re-sends `brightness_pct` and
+        `color_temp_kelvin` to any lights in that mixed group that are already
+        `"on"`.
+      • Turning off `string_lights` alone does not trigger a night restore; they
+        are restored alongside `front_lights`.
+      • Runs in `mode: single` (`max_exceeded: silent`): overlapping events
+        arriving while a run is already in progress are dropped.
+      • A manual Run from the UI takes the reconcile path (turns on any
+        configured non-empty light group with at least one `"off"` light only
+        when `sun_phase_sensor` is `"night"`, and still enforces override,
+        blocking entities, and `extra_conditions`).
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/lights_at_sunset/v1/lights_at_sunset.yaml
   author: asucrews
 
   input:
-    front_lights:
-      name: Primary Lights
-      description: Primary lights to turn on before sunset, off after sunrise, and restore if turned off at night.
-      selector:
-        entity:
-          filter:
-            - domain: light
-          multiple: true
-    garage_lights:
-      name: Secondary Lights
-      description: Secondary lights to turn on before sunset, off after sunrise, and restore independently if turned off at night.
-      selector:
-        entity:
-          filter:
-            - domain: light
-          multiple: true
-    string_lights:
-      name: Accent Lights (Optional)
-      description: Optional accent lights turned on with the primary lights and turned off after sunrise.
-      default: []
-      selector:
-        entity:
-          filter:
-            - domain: light
-          multiple: true
-    sun_phase_sensor:
-      name: Sun Phase Sensor
-      description: Sensor reporting the current sun phase; manual-off restore runs when this sensor is in state "night".
-      selector:
-        entity:
-          filter:
-            - domain: sensor
-    fixed_on_time:
-      name: Fixed Turn-On Time (Optional)
-      description: Optional fixed daily time to also turn all configured lights on. Fires at the start of the selected minute; seconds are ignored. Leave empty to disable.
-      default: ""
-      selector:
-        time: {}
+    lights:
+      name: Lights
+      icon: mdi:lightbulb-group-outline
+      description: >
+        Light groups and sun phase sensor used for scheduled control and night
+        restore.
+      collapsed: false
+      input:
+        front_lights:
+          name: Primary Lights
+          description: >
+            Primary lights to turn on around sunset, off around sunrise, and
+            restore with Accent Lights if turned off at night.
+          selector:
+            entity:
+              filter:
+                - domain: light
+              multiple: true
+        garage_lights:
+          name: Secondary Lights
+          description: >
+            Secondary lights to turn on around sunset, off around sunrise, and
+            restore independently if turned off at night.
+          selector:
+            entity:
+              filter:
+                - domain: light
+              multiple: true
+        string_lights:
+          name: Accent Lights (optional)
+          description: >
+            Optional accent lights turned on with Primary Lights and turned off
+            around sunrise. Leave empty to skip accent lights.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: light
+              multiple: true
+        sun_phase_sensor:
+          name: Sun Phase Sensor
+          description: >
+            Sensor reporting the current sun phase; night-phase restore and
+            startup/reload reconcile run only when this sensor is "night".
+          selector:
+            entity:
+              filter:
+                - domain: sensor
+              multiple: false
+    timing:
+      name: Timing
+      icon: mdi:clock-outline
+      description: Sunset/sunrise offsets and optional fixed daily turn-on time.
+      collapsed: false
+      input:
+        sunset_offset:
+          name: Sunset offset (optional)
+          description: >
+            Offset relative to sunset (negative = before sunset, positive =
+            after sunset). Defaults to 45 minutes before sunset (-00:45:00).
+          default:
+            hours: 0
+            minutes: -45
+            seconds: 0
+          selector:
+            duration:
+              allow_negative: true
+        sunrise_offset:
+          name: Sunrise offset (optional)
+          description: >
+            Offset relative to sunrise (positive = after sunrise, negative =
+            before sunrise). Defaults to 45 minutes after sunrise (00:45:00).
+          default:
+            hours: 0
+            minutes: 45
+            seconds: 0
+          selector:
+            duration:
+              allow_negative: true
+        fixed_on_time:
+          name: Fixed turn-on time (optional)
+          description: >
+            Optional fixed daily time to also turn all configured lights on.
+            Fires at the start of the selected minute; seconds are ignored.
+            Leave empty to disable.
+          default: ""
+          selector:
+            time: {}
+    light_settings:
+      name: Light settings (optional)
+      icon: mdi:brightness-6
+      description: >
+        Optional brightness and colour temperature applied when turning lights
+        on or restoring them.
+      collapsed: true
+      input:
+        brightness_pct:
+          name: Brightness percentage (optional)
+          description: >
+            Brightness percentage (1–100) used when turning lights on or
+            restoring them. Defaults to 100.
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+        color_temp_kelvin:
+          name: Color temperature (optional)
+          description: >
+            Color temperature in Kelvin (2000–6500 K) used when turning lights
+            on or restoring them. Defaults to 6500.
+          default: 6500
+          selector:
+            color_temp:
+              unit: kelvin
+              min: 2000
+              max: 6500
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: >
+        Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, all light commands are skipped.
+            When turned OFF, reconciles off lights if sun_phase_sensor is
+            "night". Leave empty to disable. Unavailable or unknown states
+            count as OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            all light commands are skipped. When the last one turns OFF,
+            reconciles off lights if sun_phase_sensor is "night". Leave empty
+            to disable. Unavailable or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions evaluated once before acting. Leave
+            empty to apply no extra conditions.
+          default: []
+          selector:
+            condition: {}
+
+# single drops overlapping triggers while a run is already in progress because
+# every action is immediate and concurrent runs would only duplicate commands.
+mode: single
+max_exceeded: silent
 
 trigger_variables:
   fixed_on_time: !input fixed_on_time
+  automation_override_tv: !input automation_override
+  blocking_entities_tv: !input blocking_entities
 
-trigger:
+variables:
+  front_lights_raw: !input front_lights
+  garage_lights_raw: !input garage_lights
+  string_lights_raw: !input string_lights
+  brightness_pct_raw: !input brightness_pct
+  color_temp_kelvin_raw: !input color_temp_kelvin
+  trigger_id: >-
+    {{ trigger.id
+       if (trigger is defined and trigger is not none
+           and trigger.id is defined)
+       else 'manual' }}
+  has_front_lights: >-
+    {%- set x = front_lights_raw | default([], true) -%}
+    {{ (x is string and (x | trim | length > 0))
+       or (x is iterable and x is not string
+           and (x | select('string') | map('trim')
+                | reject('eq', '') | list | length > 0)) }}
+  has_string_lights: >-
+    {%- set x = string_lights_raw | default([], true) -%}
+    {{ (x is string and (x | trim | length > 0))
+       or (x is iterable and x is not string
+           and (x | select('string') | map('trim')
+                | reject('eq', '') | list | length > 0)) }}
+  has_garage_lights: >-
+    {%- set x = garage_lights_raw | default([], true) -%}
+    {{ (x is string and (x | trim | length > 0))
+       or (x is iterable and x is not string
+           and (x | select('string') | map('trim')
+                | reject('eq', '') | list | length > 0)) }}
+
+triggers:
   - trigger: sun
-    event: sunset
-    offset: "-00:45:00"
     id: sunset_offset
+    event: sunset
+    offset: !input sunset_offset
   - trigger: sun
-    event: sunrise
-    offset: "00:45:00"
     id: sunrise_offset
+    event: sunrise
+    offset: !input sunrise_offset
   - trigger: state
+    id: front_door_manual_off
     entity_id: !input front_lights
     to: "off"
-    id: front_door_manual_off
+    not_from:
+      - unavailable
+      - unknown
   - trigger: state
+    id: garage_door_manual_off
     entity_id: !input garage_lights
     to: "off"
-    id: garage_door_manual_off
+    not_from:
+      - unavailable
+      - unknown
   - trigger: template
-    value_template: >-
-      {% set t = fixed_on_time | default('', true) | string | trim %}
-      {% if t != '' %}
-        {% set target = today_at(t) %}
-        {{ now().hour == target.hour and now().minute == target.minute }}
-      {% else %}
-        {{ false }}
-      {% endif %}
     id: now
+    enabled: >-
+      {{ (fixed_on_time | default('', true) | string | trim) != '' }}
+    value_template: >-
+      {%- set t = fixed_on_time | default('', true) | string | trim -%}
+      {%- if t != '' -%}
+        {%- set target = today_at(t) -%}
+        {{ now().hour == target.hour and now().minute == target.minute }}
+      {%- else -%}
+        {{ false }}
+      {%- endif -%}
+  - trigger: homeassistant
+    id: ha_start
+    event: start
+  - trigger: event
+    id: reloaded
+    event_type: automation_reloaded
+  - trigger: state
+    id: override_off
+    entity_id: !input automation_override
+    from: "on"
+    to: "off"
+    enabled: >-
+      {{ (automation_override_tv is string
+          and (automation_override_tv | trim | length > 0))
+         or (automation_override_tv is iterable
+             and automation_override_tv is not string
+             and (automation_override_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+  - trigger: state
+    id: blocker_off
+    entity_id: !input blocking_entities
+    from: "on"
+    to: "off"
+    enabled: >-
+      {{ (blocking_entities_tv is string
+          and (blocking_entities_tv | trim | length > 0))
+         or (blocking_entities_tv is iterable
+             and blocking_entities_tv is not string
+             and (blocking_entities_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
 
-action:
-  - choose:
-      - conditions:
-          - condition: or
-            conditions:
-              - condition: trigger
-                id: sunset_offset
-              - condition: trigger
-                id: now
-        sequence:
-          - action: light.turn_on
-            target:
-              entity_id: !input front_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
-          - action: light.turn_on
-            target:
-              entity_id: !input string_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
-          - action: light.turn_on
-            target:
-              entity_id: !input garage_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
+conditions:
+  # match: any returns False for [] so empty optional inputs pass under not.
+  - condition: not
+    alias: Automation override is not active
+    conditions:
+      - condition: state
+        entity_id: !input automation_override
+        match: any
+        state: "on"
+  - condition: not
+    alias: No blocking entity is active
+    conditions:
+      - condition: state
+        entity_id: !input blocking_entities
+        match: any
+        state: "on"
 
-      - conditions:
-          - condition: trigger
-            id: sunrise_offset
-        sequence:
-          - action: light.turn_off
-            target:
-              entity_id: !input front_lights
-          - action: light.turn_off
-            target:
-              entity_id: !input string_lights
-          - action: light.turn_off
-            target:
-              entity_id: !input garage_lights
-
-      - conditions:
-          - condition: trigger
-            id: front_door_manual_off
+actions:
+  - if:
+      # Positive-match form (mirroring top-level conditions) fails closed
+      # if a configured override or blocking entity is missing.
+      - condition: not
+        alias: Automation override is not active
+        conditions:
           - condition: state
-            entity_id: !input sun_phase_sensor
-            state: "night"
-        sequence:
-          - action: light.turn_on
-            target:
-              entity_id: !input front_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
-          - action: light.turn_on
-            target:
-              entity_id: !input string_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
-
-      - conditions:
-          - condition: trigger
-            id: garage_door_manual_off
+            entity_id: !input automation_override
+            match: any
+            state: "on"
+      - condition: not
+        alias: No blocking entity is active
+        conditions:
           - condition: state
-            entity_id: !input sun_phase_sensor
-            state: "night"
-        sequence:
-          - action: light.turn_on
-            target:
-              entity_id: !input garage_lights
-            data:
-              brightness_pct: 100
-              color_temp_kelvin: 6500
+            entity_id: !input blocking_entities
+            match: any
+            state: "on"
+    then:
+      - if:
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+        then:
+          - choose:
+              - conditions:
+                  - condition: template
+                    alias: Triggered by sunset_offset or now
+                    value_template: >-
+                      {{ trigger_id in ['sunset_offset', 'now'] }}
+                sequence:
+                  - if:
+                      - condition: template
+                        alias: Primary lights are configured
+                        value_template: "{{ has_front_lights }}"
+                    then:
+                      - action: light.turn_on
+                        target:
+                          entity_id: !input front_lights
+                        data:
+                          brightness_pct: "{{ brightness_pct_raw | int(100) }}"
+                          color_temp_kelvin: >-
+                            {{ color_temp_kelvin_raw | int(6500) }}
+                  - if:
+                      - condition: template
+                        alias: Accent lights are configured
+                        value_template: "{{ has_string_lights }}"
+                    then:
+                      - action: light.turn_on
+                        target:
+                          entity_id: !input string_lights
+                        data:
+                          brightness_pct: "{{ brightness_pct_raw | int(100) }}"
+                          color_temp_kelvin: >-
+                            {{ color_temp_kelvin_raw | int(6500) }}
+                  - if:
+                      - condition: template
+                        alias: Secondary lights are configured
+                        value_template: "{{ has_garage_lights }}"
+                    then:
+                      - action: light.turn_on
+                        target:
+                          entity_id: !input garage_lights
+                        data:
+                          brightness_pct: "{{ brightness_pct_raw | int(100) }}"
+                          color_temp_kelvin: >-
+                            {{ color_temp_kelvin_raw | int(6500) }}
 
-mode: single
+              - conditions:
+                  - condition: template
+                    alias: Triggered by sunrise_offset
+                    value_template: "{{ trigger_id == 'sunrise_offset' }}"
+                sequence:
+                  - if:
+                      - condition: template
+                        alias: Primary lights are configured
+                        value_template: "{{ has_front_lights }}"
+                    then:
+                      - action: light.turn_off
+                        target:
+                          entity_id: !input front_lights
+                  - if:
+                      - condition: template
+                        alias: Accent lights are configured
+                        value_template: "{{ has_string_lights }}"
+                    then:
+                      - action: light.turn_off
+                        target:
+                          entity_id: !input string_lights
+                  - if:
+                      - condition: template
+                        alias: Secondary lights are configured
+                        value_template: "{{ has_garage_lights }}"
+                    then:
+                      - action: light.turn_off
+                        target:
+                          entity_id: !input garage_lights
+
+              - conditions:
+                  - condition: template
+                    alias: Triggered by front_door_manual_off
+                    value_template: >-
+                      {{ trigger_id == 'front_door_manual_off' }}
+                sequence:
+                  - if:
+                      - condition: template
+                        alias: >-
+                          Trigger has no previous state (initial publication)
+                        value_template: >-
+                          {{ trigger is not defined
+                             or trigger is none
+                             or trigger.from_state is not defined
+                             or trigger.from_state is none }}
+                    then:
+                      - stop: >-
+                          No previous state (initial entity publication); no
+                          restore.
+                  - if:
+                      - condition: state
+                        alias: Sun phase sensor is unavailable or unknown
+                        entity_id: !input sun_phase_sensor
+                        state:
+                          - unavailable
+                          - unknown
+                    then:
+                      - stop: >-
+                          Sun phase sensor is unavailable or unknown; no
+                          restore.
+                  - if:
+                      - condition: state
+                        alias: Sun phase is night
+                        entity_id: !input sun_phase_sensor
+                        state: "night"
+                    then:
+                      - if:
+                          - condition: template
+                            alias: Primary lights are configured
+                            value_template: "{{ has_front_lights }}"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input front_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                      - if:
+                          - condition: template
+                            alias: Accent lights are configured
+                            value_template: "{{ has_string_lights }}"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input string_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                    else:
+                      - stop: >-
+                          Sun phase is not night or sensor is missing; no
+                          restore.
+
+              - conditions:
+                  - condition: template
+                    alias: Triggered by garage_door_manual_off
+                    value_template: >-
+                      {{ trigger_id == 'garage_door_manual_off' }}
+                sequence:
+                  - if:
+                      - condition: template
+                        alias: >-
+                          Trigger has no previous state (initial publication)
+                        value_template: >-
+                          {{ trigger is not defined
+                             or trigger is none
+                             or trigger.from_state is not defined
+                             or trigger.from_state is none }}
+                    then:
+                      - stop: >-
+                          No previous state (initial entity publication); no
+                          restore.
+                  - if:
+                      - condition: state
+                        alias: Sun phase sensor is unavailable or unknown
+                        entity_id: !input sun_phase_sensor
+                        state:
+                          - unavailable
+                          - unknown
+                    then:
+                      - stop: >-
+                          Sun phase sensor is unavailable or unknown; no
+                          restore.
+                  - if:
+                      - condition: state
+                        alias: Sun phase is night
+                        entity_id: !input sun_phase_sensor
+                        state: "night"
+                    then:
+                      - if:
+                          - condition: template
+                            alias: Secondary lights are configured
+                            value_template: "{{ has_garage_lights }}"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input garage_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                    else:
+                      - stop: >-
+                          Sun phase is not night or sensor is missing; no
+                          restore.
+
+              - conditions:
+                  - condition: template
+                    alias: >-
+                      Triggered by startup, reload, gating release, or manual
+                      run
+                    value_template: >-
+                      {{ trigger_id in [
+                          'ha_start', 'reloaded', 'override_off',
+                          'blocker_off', 'manual'
+                        ] }}
+                sequence:
+                  - if:
+                      - condition: state
+                        alias: Sun phase sensor is unavailable or unknown
+                        entity_id: !input sun_phase_sensor
+                        state:
+                          - unavailable
+                          - unknown
+                    then:
+                      - stop: >-
+                          Sun phase sensor is unavailable or unknown; no
+                          reconcile.
+                  - if:
+                      - condition: state
+                        alias: Sun phase is night
+                        entity_id: !input sun_phase_sensor
+                        state: "night"
+                    then:
+                      - if:
+                          - condition: template
+                            alias: Primary lights are configured
+                            value_template: "{{ has_front_lights }}"
+                          - condition: state
+                            alias: At least one primary light is off
+                            entity_id: !input front_lights
+                            match: any
+                            state: "off"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input front_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                      - if:
+                          - condition: template
+                            alias: Accent lights are configured
+                            value_template: "{{ has_string_lights }}"
+                          - condition: state
+                            alias: At least one accent light is off
+                            entity_id: !input string_lights
+                            match: any
+                            state: "off"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input string_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                      - if:
+                          - condition: template
+                            alias: Secondary lights are configured
+                            value_template: "{{ has_garage_lights }}"
+                          - condition: state
+                            alias: At least one secondary light is off
+                            entity_id: !input garage_lights
+                            match: any
+                            state: "off"
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input garage_lights
+                            data:
+                              brightness_pct: >-
+                                {{ brightness_pct_raw | int(100) }}
+                              color_temp_kelvin: >-
+                                {{ color_temp_kelvin_raw | int(6500) }}
+                    else:
+                      - stop: >-
+                          Sun phase is not night or sensor is missing; no
+                          reconcile action needed.
+            default:
+              - stop: Unrecognized trigger ID; no-op.
+        else:
+          - stop: Extra conditions failed; no-op.
+    else:
+      - stop: >-
+          Automation override or blocking entity is active or missing; no-op.

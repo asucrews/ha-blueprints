@@ -2,7 +2,8 @@
   alias: Exterior Lights Based on Sun
   description: >
     Example sun-offset exterior lighting automation with night-phase manual-off
-    restore and an optional fixed daily turn-on time.
+    restore, configurable offsets and light settings, and an optional fixed
+    daily turn-on time.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
     path: YOUR_NAMESPACE/lights_at_sunset.yaml
@@ -14,4 +15,14 @@
       string_lights:
         - light.patio_string_lights
       sun_phase_sensor: sensor.sun_phase
+      sunset_offset:
+        hours: 0
+        minutes: -45
+        seconds: 0
+      sunrise_offset:
+        hours: 0
+        minutes: 45
+        seconds: 0
       fixed_on_time: "20:00:00"
+      brightness_pct: 100
+      color_temp_kelvin: 6500

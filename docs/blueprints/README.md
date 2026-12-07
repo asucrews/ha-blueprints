@@ -19,7 +19,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `smart_dimmer.yaml` | automation | `v1.1.0` | `2025.6.0` | `smart_dimmer.md` |
 | `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
 | `6_speed_fan.yaml` | automation | `v1.2.0` | `2025.6.0` | `6_speed_fan.md` |
-| `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
+| `lights_at_sunset.yaml` | automation | `v1.2.0` | `2024.10.0` | `lights_at_sunset.md` |
 | `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
 | `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
