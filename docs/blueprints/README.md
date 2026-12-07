@@ -20,7 +20,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
 | `6_speed_fan.yaml` | automation | `v1.1.0` | `2025.6.0` | `6_speed_fan.md` |
 | `lights_at_sunset.yaml` | automation | `v1.1.0` | `2025.6.0` | `lights_at_sunset.md` |
-| `lux_sensor.yaml` | automation | `v1.1.0` | `2026.1.0` | `lux_sensor.md` |
+| `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
 | `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
@@ -91,6 +91,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 15. [LUX Sensor Stable](./lux_sensor.md)
     - Source: `blueprints/automation/lux_sensor/v1/lux_sensor.yaml`
+    - Companion helpers template: `blueprints/automation/lux_sensor/v1/lux_sensor_package_template.yaml`
     - Example: `examples/lux_sensor/living_room_automation.yaml`
 
 16. [Car Tag](./car_tag.md)

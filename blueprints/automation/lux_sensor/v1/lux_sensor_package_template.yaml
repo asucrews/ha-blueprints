@@ -1,0 +1,18 @@
+---
+# LUX Sensor Stable (package template) v1.2.0
+# Companion helper for blueprints/automation/lux_sensor/v1/lux_sensor.yaml.
+#
+# Copy into your Home Assistant packages folder and replace:
+#   room_slug          -> HA entity slug  (e.g. living_room)
+#   Room Friendly Name -> Human name      (e.g. Living Room)
+#
+# Do not set `initial:` so Home Assistant restores the value on restart.
+
+input_number:
+  room_slug_light_level:
+    name: "Room Friendly Name Light Level"
+    icon: mdi:brightness-6
+    min: 0
+    max: 100
+    step: 1
+    mode: box

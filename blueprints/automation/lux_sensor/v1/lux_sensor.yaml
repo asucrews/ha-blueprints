@@ -1,66 +1,112 @@
 blueprint:
-  name: LUX Sensor Stable (1.1.0)
+  name: LUX Sensor Stable (1.2.0)
   homeassistant:
     min_version: 2026.1.0
   description: |
-    Version: 1.1.0 — see CHANGELOG_lux_sensor.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_lux_sensor.md for full version history.
 
-    Updates an input_number helper (0 or 100) from a lux sensor using
-    configurable day/night thresholds and optional blind or curtain cover
-    states.
+    Updates an input_number helper (0 or 100) from a room illuminance (lux)
+    sensor using configurable day/night thresholds and optional blind or curtain
+    cover states.
+
+    HOW IT WORKS
+      • Triggers on illuminance sensor state or attribute updates, Home
+        Assistant startup, automation reload, and override or blocking entity
+        release.
+      • Stops before any delay when the lux sensor is unavailable, unknown, or
+        non-numeric.
+      • Branches on trigger ID: `lux_change` optionally waits
+        `lux_sensor_delay` seconds before reading current states; reconcile
+        paths (`ha_start`, `reloaded`, `override_off`, `blocker_off`, and
+        manual runs) skip the delay.
+      • Re-checks override, blocking entities, and `extra_conditions` after any
+        delay, then reads current lux, night entity, cover states, and the
+        target `input_number` helper. Stops with no write if lux or the helper
+        is unavailable, unknown, or non-numeric.
+      • Selects night thresholds when `night_entity` is "on" or either optional
+        cover is "closed"; otherwise selects day thresholds.
+      • Sets the target `input_number` to 100 when `lux > above`, 0 when
+        `lux < below`, or stops inside the band or when the helper already
+        equals the computed target.
+      • When `hold_seconds > 0`, repeats (up to 20 passes) while a write is
+        needed, waiting for the target to stay unchanged for `hold_seconds`;
+        target changes re-evaluate and loop with the new target (ending if
+        unset, helper becomes non-numeric, or helper matches), and timeout
+        re-checks override, blockers, `extra_conditions`, live states, and
+        numeric helper state before writing.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → skips evaluation and helper writes. When
+         turned OFF, re-evaluates current lux and reconciles.
+      2. Blocking Entities (any ON) → skips helper writes. When turned OFF,
+         re-evaluates current lux and reconciles.
+      3. Extra Conditions → must pass before running, after any delay, and
+         before writing after a hold.
+      (Unavailable or unknown override/blocker states count as OFF.)
+
+    KNOWN LIMITS (v1.2.0)
+      • Changes to `night_entity` or cover states do not trigger an immediate
+        re-evaluation; the next lux reading (or startup/reload/override/blocker
+        release) applies the new threshold set.
+      • Runs in `mode: single` (`max_exceeded: silent`): readings arriving
+        during a delay or hold are dropped because the active run re-reads
+        current lux when the wait finishes; during a hold, target changes
+        re-loop (up to 20 passes) so threshold crossings are not dropped.
+      • A manual Run from the UI skips the delay and evaluates current lux
+        (Home Assistant skips top-level `conditions:` on a manual Run, though
+        override, blocking entities, and extra conditions are still checked in
+        actions).
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/lux_sensor/v1/lux_sensor.yaml
   author: asucrews
   input:
     lux_sensor:
       name: LUX Sensor
-      description: The required entities for this automation
+      icon: mdi:brightness-auto
+      description: The required entities for this automation.
       collapsed: false
       input:
         lux_sensor:
           name: LUX Sensor
-          description: <br/>
+          description: Illuminance (lux) sensor to monitor.
           selector:
             entity:
               domain:
-              - sensor
+                - sensor
               multiple: false
               reorder: false
-        lux_sensor_delay:
-          name: Above LUX level for day time
-          description: <br/>
-          default: 0
-          selector:
-            number:
-              min: 0.0
-              max: 10.0
-              step: 1.0
-              unit_of_measurement: s
-              mode: slider
         light_input_number:
           name: Input Number for Light
-          description: <br/>
+          description: >
+            Target input_number helper (0–100) set to 100 when lux is above the
+            active threshold or 0 when below it.
           selector:
             entity:
               domain:
-              - input_number
+                - input_number
               multiple: false
               reorder: false
         night_entity:
-          name: Night Entity
-          description: Entity whose "on" state selects the night lux thresholds.
+          name: Night Entity (optional)
+          description: >
+            Entity whose "on" state selects night lux thresholds
+            (conventionally binary_sensor.night; not required). Unavailable or
+            unknown states count as OFF.
           default: binary_sensor.night
           selector:
             entity:
               multiple: false
     light_levels:
       name: Light Levels
-      description: The LUX levels to trigger on.
+      icon: mdi:sun-wireless-outline
+      description: The LUX levels to evaluate against.
       collapsed: false
       input:
         day_above_lux_level:
           name: Above LUX level for day time
-          description: <br/>
+          description: >
+            Daytime lux threshold above which the helper is set to 100. Checked
+            before the below threshold.
           default: 0
           selector:
             number:
@@ -71,7 +117,8 @@ blueprint:
               mode: slider
         day_below_lux_level:
           name: Below LUX level for day time
-          description: <br/>
+          description: >
+            Daytime lux threshold below which the helper is set to 0.
           default: 0
           selector:
             number:
@@ -82,7 +129,9 @@ blueprint:
               mode: slider
         night_above_lux_level:
           name: Above LUX level for night time
-          description: <br/>
+          description: >
+            Nighttime lux threshold above which the helper is set to 100.
+            Checked before the below threshold.
           default: 0
           selector:
             number:
@@ -93,7 +142,8 @@ blueprint:
               mode: slider
         night_below_lux_level:
           name: Below LUX level for night time
-          description: <br/>
+          description: >
+            Nighttime lux threshold below which the helper is set to 0.
           default: 0
           selector:
             number:
@@ -102,131 +152,571 @@ blueprint:
               step: 10.0
               unit_of_measurement: lx
               mode: slider
-    window_blinds_or_curtians:
-      name: Window(s) Blind(s) or Curtian(s)
-      description: Optional if you have blinds or curtians
+    window_blinds_or_curtains:
+      name: Window(s) Blind(s) or Curtain(s) (optional)
+      icon: mdi:blinds
+      description: >
+        Optional window covers; when closed, night thresholds are used instead
+        of day thresholds.
       collapsed: true
       input:
         cover_blind:
-          name: Blind or Blind Group
-          description: <br/>
+          name: Blind or Blind Group (optional)
+          description: >
+            Optional cover entity; when "closed", night lux thresholds are used.
+            Leave empty to ignore.
           default: ''
           selector:
             entity:
               domain:
-              - cover
+                - cover
               multiple: false
               reorder: false
         cover_curtain:
-          name: Curtain or Curtain group
-          description: <br/>
+          name: Curtain or Curtain Group (optional)
+          description: >
+            Optional cover entity; when "closed", night lux thresholds are used.
+            Leave empty to ignore.
           default: ''
           selector:
             entity:
               domain:
-              - cover
+                - cover
               multiple: false
               reorder: false
+    timing:
+      name: Timing (optional)
+      icon: mdi:timer-outline
+      description: Optional delay before evaluating and hold before writing.
+      collapsed: true
+      input:
+        lux_sensor_delay:
+          name: Delay before acting (optional)
+          description: >
+            Optional delay in seconds after a trigger before reading current
+            lux and evaluating thresholds. Set to 0 to evaluate immediately.
+          default: 0
+          selector:
+            number:
+              min: 0.0
+              max: 10.0
+              step: 1.0
+              unit_of_measurement: s
+              mode: slider
+        hold_seconds:
+          name: Hold time before writing (optional)
+          description: >
+            Optional seconds the computed target (0 or 100) must stay
+            unchanged before writing the helper. Set to 0 to write immediately
+            without holding.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 1
+              unit_of_measurement: s
+              mode: slider
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: >
+        Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, evaluation and writes are skipped.
+            When turned OFF, current lux is re-evaluated. Leave empty to
+            disable. Unavailable or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            writes are skipped. When turned OFF, current lux is re-evaluated.
+            Leave empty to disable. Unavailable or unknown states count as OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass before evaluating.
+            Leave empty to apply no extra conditions.
+          default: []
+          selector:
+            condition: {}
+
+# single allows one evaluation at a time; readings arriving during a delay or
+# hold are dropped because the active run re-reads current lux and loops on
+# target changes during a hold (up to 20 passes).
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  automation_override_tv: !input automation_override
+  blocking_entities_tv: !input blocking_entities
+
 variables:
   lux_sensor: !input lux_sensor
   lux_sensor_delay: !input lux_sensor_delay
+  hold_seconds: !input hold_seconds
   light_input_number: !input light_input_number
+  night_entity_raw: !input night_entity
   day_above_lux_level: !input day_above_lux_level
   day_below_lux_level: !input day_below_lux_level
   night_above_lux_level: !input night_above_lux_level
   night_below_lux_level: !input night_below_lux_level
-  cover_blind: !input cover_blind
-  cover_curtain: !input cover_curtain
-trigger:
-- platform: event
-  event_type: state_changed
-  event_data:
+  cover_blind_raw: !input cover_blind
+  cover_curtain_raw: !input cover_curtain
+  override_raw: !input automation_override
+  blocking_entities_raw: !input blocking_entities
+  trigger_id: >-
+    {{ trigger.id
+       if (trigger is defined and trigger is not none
+           and trigger.id is defined)
+       else 'manual' }}
+  night_entity_id: >-
+    {%- set x = night_entity_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  cover_blind_id: >-
+    {%- set x = cover_blind_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  cover_curtain_id: >-
+    {%- set x = cover_curtain_raw | default('', true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  override_entity: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '')
+              | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  override_ok: >-
+    {{ override_entity == ''
+       or not (has_value(override_entity)
+               and is_state(override_entity, 'on')) }}
+  blocking_entities_list: >-
+    {%- set x = blocking_entities_raw | default([], true) -%}
+    {%- if x is string -%}
+      {{ [x | trim] if (x | trim | length > 0) else [] }}
+    {%- elif x is iterable -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+  blockers_ok: >-
+    {%- set ns = namespace(ok=true) -%}
+    {%- for entity_id in blocking_entities_list -%}
+      {%- if has_value(entity_id) and is_state(entity_id, 'on') -%}
+        {%- set ns.ok = false -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.ok }}
+
+triggers:
+  # Omit not_to so attribute-only updates still trigger evaluation.
+  - trigger: state
+    id: lux_change
     entity_id: !input lux_sensor
-action:
-- variables:
-    new_state: '{{ trigger.event.data.new_state.state }}'
-    old_state: '{{ trigger.event.data.old_state.state }}'
-- if:
+  - trigger: homeassistant
+    id: ha_start
+    event: start
+  - trigger: event
+    id: reloaded
+    event_type: automation_reloaded
+  - trigger: state
+    id: override_off
+    entity_id: !input automation_override
+    to: "off"
+    enabled: >-
+      {{ (automation_override_tv is string
+          and (automation_override_tv | trim | length > 0))
+         or (automation_override_tv is iterable
+             and automation_override_tv is not string
+             and (automation_override_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+  - trigger: state
+    id: blocker_off
+    entity_id: !input blocking_entities
+    to: "off"
+    enabled: >-
+      {{ (blocking_entities_tv is string
+          and (blocking_entities_tv | trim | length > 0))
+         or (blocking_entities_tv is iterable
+             and blocking_entities_tv is not string
+             and (blocking_entities_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+
+conditions:
   - condition: template
-    value_template: '{{ lux_sensor_delay | float > 0 }}'
-  then:
-  - delay:
-      hours: 0
-      minutes: 0
-      seconds: !input lux_sensor_delay
-      milliseconds: 0
-- if:
-  - condition: state
-    entity_id: !input night_entity
-    state: 'on'
-  then:
-  - choose:
-    - conditions:
-      - condition: template
-        value_template: '{{ new_state | float > night_above_lux_level | float }}'
-      sequence:
-      - action: input_number.set_value
-        target:
-          entity_id: !input light_input_number
-        data:
-          value: 100
-    - conditions:
-      - condition: template
-        value_template: '{{ new_state | float < night_below_lux_level | float }}'
-      sequence:
-      - action: input_number.set_value
-        target:
-          entity_id: !input light_input_number
-        data:
-          value: 0
-  else:
+    alias: Automation override is not active
+    value_template: "{{ override_ok }}"
+  - condition: template
+    alias: No blocking entity is active
+    value_template: "{{ blockers_ok }}"
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
   - if:
-    - condition: or
-      conditions:
       - condition: template
-        value_template: "{{ cover_blind | default('', true) | length > 0 \n   and
-          is_state(cover_blind, 'closed') }}"
-      - condition: template
-        value_template: "{{ cover_curtain | default('', true) | length > 0 \n   and
-          is_state(cover_curtain, 'closed') }}"
+        alias: Override or blocking entity is active
+        value_template: "{{ not (override_ok and blockers_ok) }}"
     then:
-    - choose:
+      - stop: Automation override or blocking entity is active; no-op.
+
+  - variables:
+      lux_ok: >-
+        {%- set raw = states(lux_sensor) -%}
+        {%- set val = (raw | float)
+            if (has_value(lux_sensor) and is_number(raw)) else none -%}
+        {{ val is not none and val == val and (val | abs) < 1e300 }}
+  - if:
+      - condition: template
+        alias: Lux sensor is missing, non-numeric, or non-finite
+        value_template: "{{ not lux_ok }}"
+    then:
+      - stop: >-
+          Lux sensor is unavailable, unknown, non-numeric, or non-finite;
+          no-op.
+
+  - choose:
       - conditions:
-        - condition: template
-          value_template: '{{ new_state | float > night_above_lux_level | float }}'
+          - condition: template
+            alias: Triggered by lux_change
+            value_template: "{{ trigger_id == 'lux_change' }}"
         sequence:
-        - action: input_number.set_value
-          target:
-            entity_id: !input light_input_number
-          data:
-            value: 100
-      - conditions:
-        - condition: template
-          value_template: '{{ new_state | float < night_below_lux_level | float }}'
-        sequence:
-        - action: input_number.set_value
-          target:
-            entity_id: !input light_input_number
-          data:
-            value: 0
+          - if:
+              - condition: template
+                alias: Delay before acting is configured
+                value_template: "{{ (lux_sensor_delay | float(0)) > 0 }}"
+            then:
+              - delay:
+                  seconds: "{{ lux_sensor_delay | float(0) }}"
+    default: []
+
+  - variables:
+      lux_ok: >-
+        {%- set raw = states(lux_sensor) -%}
+        {%- set val = (raw | float)
+            if (has_value(lux_sensor) and is_number(raw)) else none -%}
+        {{ val is not none and val == val and (val | abs) < 1e300 }}
+      target: >-
+        {%- set raw = states(lux_sensor) -%}
+        {%- set val = (raw | float)
+            if (has_value(lux_sensor) and is_number(raw)) else none -%}
+        {%- set ok = val is not none and val == val
+            and (val | abs) < 1e300 -%}
+        {%- set use_night = (night_entity_id != ''
+            and has_value(night_entity_id)
+            and is_state(night_entity_id, 'on'))
+            or (cover_blind_id != ''
+                and has_value(cover_blind_id)
+                and is_state(cover_blind_id, 'closed'))
+            or (cover_curtain_id != ''
+                and has_value(cover_curtain_id)
+                and is_state(cover_curtain_id, 'closed')) -%}
+        {%- set above = (night_above_lux_level if use_night
+            else day_above_lux_level) | float(0) -%}
+        {%- set below = (night_below_lux_level if use_night
+            else day_below_lux_level) | float(0) -%}
+        {{ none if not ok
+           else (100 if val > above
+                 else (0 if val < below else none)) }}
+      helper_ok: >-
+        {%- set raw = states(light_input_number) -%}
+        {%- set val = (raw | float)
+            if (has_value(light_input_number) and is_number(raw))
+            else none -%}
+        {{ val is not none and val == val and (val | abs) < 1e300 }}
+      needs_write: >-
+        {%- set raw = states(light_input_number) -%}
+        {%- set val = (raw | float)
+            if (has_value(light_input_number) and is_number(raw))
+            else none -%}
+        {%- set ok = val is not none and val == val
+            and (val | abs) < 1e300 -%}
+        {{ target is not none and ok and val != (target | float) }}
+      override_ok_now: >-
+        {{ override_entity == ''
+           or not (has_value(override_entity)
+                   and is_state(override_entity, 'on')) }}
+      blockers_ok_now: >-
+        {%- set ns = namespace(ok=true) -%}
+        {%- for entity_id in blocking_entities_list -%}
+          {%- if has_value(entity_id) and is_state(entity_id, 'on') -%}
+            {%- set ns.ok = false -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.ok }}
+
+  - if:
+      - condition: template
+        alias: Override or blocking entity is active after delay
+        value_template: "{{ not (override_ok_now and blockers_ok_now) }}"
+    then:
+      - stop: Automation override or blocking entity is active; no-op.
+
+  - if:
+      - condition: and
+        alias: Extra conditions
+        conditions: !input extra_conditions
+    then:
+      - if:
+          - condition: template
+            alias: >-
+              Lux sensor is missing, non-numeric, or non-finite after delay
+            value_template: "{{ not lux_ok }}"
+        then:
+          - stop: >-
+              Lux sensor is unavailable, unknown, non-numeric, or non-finite;
+              no-op.
+      - if:
+          - condition: template
+            alias: >-
+              Target input_number helper is missing, non-numeric, or
+              non-finite
+            value_template: "{{ not helper_ok }}"
+        then:
+          - stop: >-
+              Target input_number helper is unavailable, unknown, non-numeric,
+              or non-finite; no-op.
+      - if:
+          - condition: template
+            alias: Target is unset or helper already matches
+            value_template: "{{ not needs_write }}"
+        then:
+          - stop: No helper write needed (in band or already at target).
+      - if:
+          - condition: template
+            alias: Hold time is configured
+            value_template: "{{ (hold_seconds | float(0)) > 0 }}"
+        then:
+          - repeat:
+              while:
+                - condition: template
+                  alias: At most 20 passes while a write is needed
+                  value_template: >-
+                    {%- set raw = states(lux_sensor) -%}
+                    {%- set cur_lux = (raw | float)
+                        if (has_value(lux_sensor) and is_number(raw))
+                        else none -%}
+                    {%- set cur_lux_ok = cur_lux is not none
+                        and cur_lux == cur_lux
+                        and (cur_lux | abs) < 1e300 -%}
+                    {%- set cur_night = (night_entity_id != ''
+                        and has_value(night_entity_id)
+                        and is_state(night_entity_id, 'on'))
+                        or (cover_blind_id != ''
+                            and has_value(cover_blind_id)
+                            and is_state(cover_blind_id, 'closed'))
+                        or (cover_curtain_id != ''
+                            and has_value(cover_curtain_id)
+                            and is_state(cover_curtain_id, 'closed')) -%}
+                    {%- set cur_above = (night_above_lux_level if cur_night
+                        else day_above_lux_level) | float(0) -%}
+                    {%- set cur_below = (night_below_lux_level if cur_night
+                        else day_below_lux_level) | float(0) -%}
+                    {%- set cur_target = none if not cur_lux_ok
+                        else (100 if cur_lux > cur_above
+                              else (0 if cur_lux < cur_below else none)) -%}
+                    {%- set h_raw = states(light_input_number) -%}
+                    {%- set cur_val = (h_raw | float)
+                        if (has_value(light_input_number) and is_number(h_raw))
+                        else none -%}
+                    {%- set cur_val_ok = cur_val is not none
+                        and cur_val == cur_val
+                        and (cur_val | abs) < 1e300 -%}
+                    {{ repeat.index <= 20
+                       and cur_target is not none
+                       and cur_val_ok
+                       and cur_val != (cur_target | float) }}
+              sequence:
+                - variables:
+                    hold_target: >-
+                      {%- set raw = states(lux_sensor) -%}
+                      {%- set cur_lux = (raw | float)
+                          if (has_value(lux_sensor) and is_number(raw))
+                          else none -%}
+                      {%- set cur_lux_ok = cur_lux is not none
+                          and cur_lux == cur_lux
+                          and (cur_lux | abs) < 1e300 -%}
+                      {%- set cur_night = (night_entity_id != ''
+                          and has_value(night_entity_id)
+                          and is_state(night_entity_id, 'on'))
+                          or (cover_blind_id != ''
+                              and has_value(cover_blind_id)
+                              and is_state(cover_blind_id, 'closed'))
+                          or (cover_curtain_id != ''
+                              and has_value(cover_curtain_id)
+                              and is_state(cover_curtain_id, 'closed')) -%}
+                      {%- set cur_above = (night_above_lux_level if cur_night
+                          else day_above_lux_level) | float(0) -%}
+                      {%- set cur_below = (night_below_lux_level if cur_night
+                          else day_below_lux_level) | float(0) -%}
+                      {{ none if not cur_lux_ok
+                         else (100 if cur_lux > cur_above
+                               else (0 if cur_lux < cur_below else none)) }}
+                - wait_template: >-
+                    {%- set raw = states(lux_sensor) -%}
+                    {%- set cur_lux = (raw | float)
+                        if (has_value(lux_sensor) and is_number(raw))
+                        else none -%}
+                    {%- set cur_lux_ok = cur_lux is not none
+                        and cur_lux == cur_lux
+                        and (cur_lux | abs) < 1e300 -%}
+                    {%- set cur_night = (night_entity_id != ''
+                        and has_value(night_entity_id)
+                        and is_state(night_entity_id, 'on'))
+                        or (cover_blind_id != ''
+                            and has_value(cover_blind_id)
+                            and is_state(cover_blind_id, 'closed'))
+                        or (cover_curtain_id != ''
+                            and has_value(cover_curtain_id)
+                            and is_state(cover_curtain_id, 'closed')) -%}
+                    {%- set cur_above = (night_above_lux_level if cur_night
+                        else day_above_lux_level) | float(0) -%}
+                    {%- set cur_below = (night_below_lux_level if cur_night
+                        else day_below_lux_level) | float(0) -%}
+                    {%- set cur_target = none if not cur_lux_ok
+                        else (100 if cur_lux > cur_above
+                              else (0 if cur_lux < cur_below else none)) -%}
+                    {{ cur_target is none
+                       or hold_target is none
+                       or (cur_target | int) != (hold_target | int) }}
+                  timeout:
+                    seconds: "{{ hold_seconds | float(0) }}"
+                  continue_on_timeout: true
+                - if:
+                    - condition: template
+                      alias: Hold elapsed without target change
+                      value_template: "{{ not wait.completed }}"
+                  then:
+                    - variables:
+                        target: >-
+                          {%- set raw = states(lux_sensor) -%}
+                          {%- set val = (raw | float)
+                              if (has_value(lux_sensor) and is_number(raw))
+                              else none -%}
+                          {%- set ok = val is not none and val == val
+                              and (val | abs) < 1e300 -%}
+                          {%- set use_night = (night_entity_id != ''
+                              and has_value(night_entity_id)
+                              and is_state(night_entity_id, 'on'))
+                              or (cover_blind_id != ''
+                                  and has_value(cover_blind_id)
+                                  and is_state(cover_blind_id, 'closed'))
+                              or (cover_curtain_id != ''
+                                  and has_value(cover_curtain_id)
+                                  and is_state(cover_curtain_id, 'closed')) -%}
+                          {%- set above = (night_above_lux_level if use_night
+                              else day_above_lux_level) | float(0) -%}
+                          {%- set below = (night_below_lux_level if use_night
+                              else day_below_lux_level) | float(0) -%}
+                          {{ none if not ok
+                             else (100 if val > above
+                                   else (0 if val < below else none)) }}
+                        helper_ok: >-
+                          {%- set raw = states(light_input_number) -%}
+                          {%- set val = (raw | float)
+                              if (has_value(light_input_number)
+                                  and is_number(raw))
+                              else none -%}
+                          {{ val is not none and val == val
+                             and (val | abs) < 1e300 }}
+                        needs_write: >-
+                          {%- set raw = states(light_input_number) -%}
+                          {%- set val = (raw | float)
+                              if (has_value(light_input_number)
+                                  and is_number(raw))
+                              else none -%}
+                          {%- set ok = val is not none and val == val
+                              and (val | abs) < 1e300 -%}
+                          {{ ok
+                             and target is not none
+                             and hold_target is not none
+                             and (target | int) == (hold_target | int)
+                             and val != (target | float) }}
+                        override_ok_now: >-
+                          {{ override_entity == ''
+                             or not (has_value(override_entity)
+                                     and is_state(override_entity, 'on')) }}
+                        blockers_ok_now: >-
+                          {%- set ns = namespace(ok=true) -%}
+                          {%- for entity_id in blocking_entities_list -%}
+                            {%- if has_value(entity_id)
+                                   and is_state(entity_id, 'on') -%}
+                              {%- set ns.ok = false -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.ok }}
+                    - if:
+                        - condition: template
+                          alias: >-
+                            Override or blocking entity is active after hold
+                          value_template: >-
+                            {{ not (override_ok_now and blockers_ok_now) }}
+                      then:
+                        - stop: >-
+                            Automation override or blocking entity is active
+                            after hold; no-op.
+                    - if:
+                        - condition: template
+                          alias: >-
+                            Target input_number helper is missing, non-numeric,
+                            or non-finite after hold
+                          value_template: "{{ not helper_ok }}"
+                      then:
+                        - stop: >-
+                            Target input_number helper is unavailable, unknown,
+                            non-numeric, or non-finite after hold; no-op.
+                    # Use if + stop inside repeat: a bare condition step only
+                    # aborts one iteration and lets the while loop continue.
+                    - if:
+                        - condition: and
+                          alias: Extra conditions
+                          conditions: !input extra_conditions
+                      then:
+                        - if:
+                            - condition: template
+                              alias: >-
+                                Target still matches after hold and differs
+                                from helper
+                              value_template: "{{ needs_write }}"
+                          then:
+                            - action: input_number.set_value
+                              target:
+                                entity_id: !input light_input_number
+                              data:
+                                value: "{{ target }}"
+                        - stop: Hold elapsed; evaluation complete.
+                      else:
+                        - stop: Extra conditions failed after hold; no-op.
+        else:
+          - action: input_number.set_value
+            target:
+              entity_id: !input light_input_number
+            data:
+              value: "{{ target }}"
     else:
-    - choose:
-      - conditions:
-        - condition: template
-          value_template: '{{ new_state | float > day_above_lux_level | float }}'
-        sequence:
-        - action: input_number.set_value
-          target:
-            entity_id: !input light_input_number
-          data:
-            value: 100
-      - conditions:
-        - condition: template
-          value_template: '{{ new_state | float < day_below_lux_level | float }}'
-        sequence:
-        - action: input_number.set_value
-          target:
-            entity_id: !input light_input_number
-          data:
-            value: 0
-mode: single
+      - stop: Extra conditions failed; no-op.
