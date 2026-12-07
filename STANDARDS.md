@@ -169,6 +169,31 @@ expected outcomes, including races).
 - Must: issues, PRs, commits and docs in this repository contain no instance details (IPs, hostnames, URLs,
   tokens, coordinates, people's names, schedules, lock/alarm/garage specifics, pasted logs or traces).
 
+## 12. Working with WITB+
+
+WITB+ is this repository's room-occupancy system: `witb_plus` decides whether a room is occupied,
+`witb_plus_actions_lights_fan` runs the room's lights and fan from that, and the `witb_switch_light_profiles` hook
+scripts hold switch-specific light behaviour. A blueprint that acts in a room that may run WITB+ should fit in
+rather than compete:
+
+- Should: take occupancy as an input and document `binary_sensor.<room_slug>_occupied_effective` (the WITB+ output)
+  as the value to use, not a raw motion sensor.
+- Should: for the automation override, point at the room's existing `input_boolean.<room_slug>_automation_override`
+  from the WITB+ package instead of asking for a new helper.
+- Should: read shared values from the WITB+ Actions helpers instead of keeping a second copy, for example the night
+  window (`input_datetime.<room_slug>_actions_night_start` / `_night_end`) and day/night brightness
+  (`input_number.<room_slug>_actions_brightness_day_pct` / `_night_pct`), with static inputs as the fallback.
+- Must: don't fight WITB+ Actions over the same lights or fan. Defer while the room is occupied, or let its commands
+  land first (a short delay before correcting). While the room is occupied, don't turn off the lights or fan that
+  WITB+ Actions controls if it may own them: its auto-tag helpers are one ownership flag for all its configured
+  lights and one for its fan targets (set when it turns them on or claims ones already on), not a per-device
+  record, so when a flag is ON, or ownership is unknown because no tag is configured, defer the shutoff until the
+  room is empty. Say in KNOWN LIMITS how the two interact.
+- Should: put switch- or dimmer-specific light behaviour in a light-profile hook script, called through WITB+
+  Actions' lights ON/OFF script inputs, not in a second automation on the same lights.
+- Must: new room helpers come from a `_package_template.yaml` and `blueprints/generate_witb_packages_templated.py`
+  with a `rooms.yaml`, using the same `<room_slug>` as the room's WITB+ package.
+
 ---
 
 ## Bringing an older blueprint up to standard
