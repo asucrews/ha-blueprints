@@ -14,6 +14,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 - **Snapshots & restore:** At `window_start`, creates one temporary scene per `on` dimmable light (`lbw_<automation_id>_<light_object_id>`) and deletes any stale scene for `off` lights. At `window_end` (when unblocked and unoccupied), restores `on` lights that have a snapshot with `scene.turn_on`, sets any remaining `on` lights without a snapshot to `normal_brightness`, and deletes the temporary scenes.
 - **Mid-window turn-ons & manual holds:** Any selected light turning `off -> on` during the window is set to `window_brightness` immediately (skipped if already within `tolerance_pct` or set to a custom level by another automation). Brightness changes while already `on` do not trigger, so manual adjustments hold; if `occupancy_entity` is set and stays `off` for `empty_for`, `on` lights not at `window_brightness` (and not custom) are reapplied.
 - **Outside-window fix (`outside_fix`):** When a light turns `off -> on` outside the window, waits `fix_delay` (default `1 s`) and sets `normal_brightness` under `any` (any non-normal level), `stuck` (only levels within tolerance of `window_brightness`), or does nothing under `off`.
+- **Startup reconcile (`ha_start`):** Syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
 - **Optional device turn-on levels (`on_level_entities`):** Scales target percentage to `[1, hi]` where `hi = max - 1` when `max >= 255` (avoiding the ZHA `255` "previous" sentinel) else `max` (e.g. `0–99` Inovelli `default_level_*`, avoiding `0`), skipping entities already at target or unavailable.
 - **Controls (priority order):**
   1. `automation_override` ON → automation does nothing (reconciles when turned OFF).
@@ -29,6 +30,8 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 - If the window or normal brightness helper changes while the room is occupied, lights already on are not changed immediately; a light another automation left at the previous helper value counts as custom when the room later empties (or outside the window) and is kept until it turns off (its next turn-on uses the new level).
 - A snapshot left over after a deferred window end (for example, a light switched off while occupied before the room empties) can be restored at a later `occupancy_empty` if that light is later turned back on at window brightness outside the window.
 - Selected lights should be dimmable; on/off-only lights are skipped.
+- With `outside_fix: any`, a scene or automation that turns a selected light on at another level outside the window is corrected to normal; use `stuck` or leave that light out of the list.
+- Outside the window, `on_level_entities` hold `normal_brightness_pct`, so those devices no longer resume their last level outside the window; to undo, set the number back to its sentinel by hand.
 - When pairing with WITB+ Actions, enable `use_night_profile` in WITB+ Actions and point both automations to the same helpers.
 
 ## Key Inputs

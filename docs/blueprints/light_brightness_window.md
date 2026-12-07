@@ -86,7 +86,8 @@ Manages brightness across a selected list of dimmable `light` entities for one d
   - Changing `window_start_helper` or `window_end_helper` takes effect at the next boundary.
   - Changing `window_brightness_helper` inside the window updates `on_level_entities` and (when unoccupied and unblocked) reapplies the new level to `on` lights, exempting lights still at `trigger.from_state` (`prev_y_pct`) from being treated as custom.
   - Changing `normal_brightness_helper` outside the window updates `on_level_entities` and (when unoccupied and unblocked) updates `on` lights that were at `trigger.from_state` (`prev_normal_pct`) and not custom to the new normal level. Inside the window, `on_level_entities` stay at window brightness until window end.
-- **Every `light.turn_on` / `scene.turn_on`:** Targets only lights checked `on` in the same step, skips on/off-only and `unavailable`/`unknown` lights, and skips lights already within `tolerance_pct` of the target.
+- **Startup reconcile (`ha_start`):** Syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
+- **Every `light.turn_on` / `scene.turn_on`:** Every `light.turn_on` skips lights already within `tolerance_pct` of the target, and both `light.turn_on` and `scene.turn_on` target only lights checked `on` in the same step (skipping on/off-only and `unavailable`/`unknown` lights).
 
 ## CONTROLS Priority
 
@@ -139,6 +140,8 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - If `window_brightness_helper` or `normal_brightness_helper` changes while the room is occupied, lights already on are not changed immediately; a light another automation left at the previous helper value counts as custom when the room later empties (or outside the window) and is kept until it turns off (its next turn-on uses the new level).
 - A snapshot left over after a deferred window end (for example, a light switched off while occupied before the room empties) can be restored at a later `occupancy_empty` if that light is later turned back on at window brightness outside the window.
 - Selected lights should be dimmable; on/off-only lights without brightness support are skipped.
+- With `outside_fix: any`, a scene or automation that turns a selected light on at another level outside the window is corrected to normal; use `stuck` or leave that light out of the list.
+- Outside the window, `on_level_entities` hold `normal_brightness_pct`, so those devices no longer resume their last level outside the window; to undo, set the number back to its sentinel by hand.
 - When pairing with WITB+ Actions, enable `use_night_profile` in WITB+ Actions and point both automations to the same helpers.
 - A tiny race window exists between checking `is_state(light, 'on')` and executing `light.turn_on`/`scene.turn_on` if a light is physically switched off at that exact instant.
 

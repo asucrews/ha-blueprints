@@ -4,7 +4,7 @@
 
 Initial release.
 
-- Daily brightness window automation (`mode: queued`, `max: 20`, `max_exceeded: silent`, `min_version: 2024.11.0`) for a selected list of dimmable `light` entities; never turns off lights on.
+- Daily brightness window automation (`mode: queued`, `max: 20`, `max_exceeded: silent`, `min_version: 2024.11.0`) for a selected list of dimmable `light` entities; never turns on a light that is off.
 - Supports static fallback times/brightnesses or optional `input_datetime` / `input_number` helpers (sharing one source of truth with WITB+ Actions `night_profile` helpers), midnight-crossing windows (`start > end`), and safe no-op handling when `start == end` or a configured time helper is `unknown`/`unavailable`.
 - Per-light temporary snapshot scenes (`scene.create` / `scene.turn_on` / `scene.delete`) at window start and end so pre-window states are restored only for lights that are still `on`, falling back to `normal_brightness_pct` when no snapshot exists (for example, lights turned on mid-window or after a restart).
 - Immediate window brightness on `off -> on` during the window, tolerance-based duplicate-command skipping (`tolerance_pct`, default `2%`), and configurable outside-window turn-on correction (`outside_fix`: `any`, `stuck`, or `"off"` with `fix_delay`).
