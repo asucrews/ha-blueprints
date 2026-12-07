@@ -8,4 +8,4 @@
 
 ## Summary
 
-Listens for ESPHome RF receiver events (`esphome.rf_code_received` by default) matching a configured RF protocol and 9 button codes (light toggle, fan toggle, preset speeds `1`–`6`, and direction toggle), updating the corresponding `input_boolean` and `input_select` helper entities.
+Listens for ESPHome RF receiver events (`esphome.rf_code_received` by default) matching an RF protocol (`0` for any, or `1`–`12`) and up to 9 button code lists (light toggle, fan power toggle, preset speeds `1`–`6`, and direction toggle), updating the configured `input_boolean`, `input_number`, and `input_select` helper entities with optional echo filtering and override/blocker/condition gating.
