@@ -61,8 +61,10 @@ Controls lights and fan for a single room based on occupancy state changes from
     (`leg_end` from `trigger.event.data.finished_at`, else
     `trigger.event.time_fired`, else `now()`; `leg_length` is
     `lights_on_verify_delay` for check 1 when `on_verify_attempts <= 1`, else
-    `lights_on_verify_retry_interval`, including a re-armed `1 s` leg when
-    falling back) only if `occupied_effective`'s `last_changed` is missing. Each
+    `lights_on_verify_retry_interval` — even after a `1 s` re-arm, the
+    fallback leg length remains `lights_on_verify_delay` or
+    `lights_on_verify_retry_interval`, not `1 s`) only if `occupied_effective`'s
+    `last_changed` is missing. Each
     entity in `lights` is checked against that cutoff: confirmed if `on`, or
     `off` with `last_changed >= cutoff`. Because the cutoff stays anchored to
     occupancy start across retries, a light a person turns off after an initial
@@ -88,11 +90,19 @@ Controls lights and fan for a single room based on occupancy state changes from
     unconfirmed light (dismissed on the next confirmed turn-on).
   - If a pending check (`on_verify_attempts` in `1..retries + 1`) is
     interrupted while `occupied_effective` is `on` and `lights_on_verify_timer`
-    is no longer active, the first action of any run whose trigger is not
-    `lights_on_verify_done`, `occupied_on`, or a vacancy trigger
-    (`vacancy_began`, `lights_off`, `manual_hold_release`) — as well as
-    `occupied_on` after its Lights ON block when it did not start a new cycle —
-    re-arms `lights_on_verify_timer` for `1 s` so the stalled check runs.
+    is no longer active, a single re-arm step as the **last** top-level action
+    (after the main `choose`, including fan-on and cooldown steps, reading live
+    timer and attempts state) re-arms `lights_on_verify_timer` for `1 s` for
+    every trigger except `lights_on_verify_done`, vacancy triggers
+    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`
+    (including `occupied_on` when it did not start a new cycle). Placing the
+    re-arm last keeps the `1 s` handler restart from cutting off fan-on or
+    cooldown steps in the same run. `ha_start` does **not** re-arm
+    `lights_on_verify_timer`, because Home Assistant startup resets every
+    entity's `last_changed` (in varying order) and a re-armed check could
+    falsely confirm a still-off light; the pending `on_verify_attempts` value
+    remains (suppressing `manual_off_hold`, erring toward light on) until the
+    next non-excluded trigger re-arms it or the cycle ends.
   - Pending or failed on-verify (when enabled and configured:
     `lights_on_verify_timer` active, `on_verify_attempts != 0`, or either helper
     missing a valid value) prevents `manual_off_hold` so quick re-entry after
@@ -104,6 +114,12 @@ Controls lights and fan for a single room based on occupancy state changes from
     lights are already `on`), confirmed `lights_on_verify_done`, and startup
     cleanup.
   - **Accepted limits (on-verify):**
+    - A check stopped because automatic control is no longer allowed
+      (`override_ok`, `lights_control_enabled`, `lights_ok_to_turn_on`, or
+      in-bed suppression) leaves `on_verify_attempts` pending
+      (`1..retries + 1`), so a later non-excluded trigger while the room stays
+      occupied can re-arm and retry the lights once automatic control is allowed
+      again.
     - With on-verify on, `auto_tag_lights` is set before the turn-on call,
       while fan-on and cooldown steps still run after the call; if a turn-on
       call blocks past `lights_on_verify_delay` and `lights_on_verify_done`

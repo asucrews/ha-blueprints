@@ -80,9 +80,17 @@ blueprint:
         posts a persistent notification (dismissed on next confirmed turn-on or
         when all listed lights are already on at entry). If a pending check
         (1..retries+1) is interrupted while occupied and the timer is not active,
-        any non-vacancy/non-occupied_on/non-lights_on_verify_done run (and
-        occupied_on when it did not start a new cycle) re-arms the timer for 1 s
-        so the check completes. Pending or failed on-verify suppresses
+        a single re-arm step as the last top-level action (after the main
+        choose, including fan-on and cooldown steps) re-arms the timer for 1 s
+        for every trigger except lights_on_verify_done, vacancy triggers
+        (vacancy_began, lights_off, manual_hold_release), and ha_start
+        (including occupied_on when it did not start a new cycle). ha_start does
+        not re-arm because startup resets last_changed and could falsely confirm
+        a still-off light; the pending value stays (suppressing manual_off_hold,
+        erring toward light on) until the next trigger re-arms or the cycle ends.
+        A check stopped because automatic control is disallowed leaves
+        on-attempts pending so a later trigger can retry if control becomes
+        allowed again while occupied. Pending or failed on-verify suppresses
         manual_off_hold so quick re-entry still turns lights on; vacancy_began
         (or lights_off with delay 0) and occupied_on's top cancel only cancel
         the timer, leaving on-attempts as is until confirmed, all lights are
@@ -1455,27 +1463,6 @@ conditions:
       {%- endif -%}
 
 actions:
-  # Decision 22e: Re-arm a stalled on-verify check when a non-vacancy, non-occupied_on,
-  # non-lights_on_verify_done run finds occ on, timer not active, and attempts in 1..M+1.
-  - if:
-      - condition: template
-        value_template: >-
-          {%- set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' -%}
-          {{ (lights_on_verify_configured | bool(false))
-             and (tid not in ['lights_on_verify_done', 'occupied_on', 'vacancy_began', 'lights_off', 'manual_hold_release'])
-             and is_state(occ, 'on')
-             and has_value(lights_on_verify_t)
-             and (not (lights_on_verify_active | bool(false)))
-             and has_value(lights_on_verify_attempts)
-             and ((lights_on_verify_attempts_val | int(-1)) >= 1)
-             and ((lights_on_verify_attempts_val | int(-1)) <= ((lights_on_verify_retries | int(0)) + 1)) }}
-    then:
-      - action: timer.start
-        target:
-          entity_id: "{{ lights_on_verify_t }}"
-        data:
-          duration: "00:00:01"
-
   # When lights_off_delay is 0, vacancy_began is disabled, so lights_off runs its
   # vacancy fan steps in the same run to avoid a restart cancelling lights_off.
   - if:
@@ -1739,25 +1726,6 @@ actions:
                     data:
                       notification_id: "{{ lights_on_verify_notification_id }}"
                     continue_on_error: true
-
-          # Decision 22e: Re-arm stalled pending check if Lights ON did not start a new cycle.
-          # Read live timer/attempts state because Lights ON may have just updated them.
-          - if:
-              - condition: template
-                value_template: >-
-                  {{ (lights_on_verify_configured | bool(false))
-                     and is_state(occ, 'on')
-                     and has_value(lights_on_verify_t)
-                     and (not is_state(lights_on_verify_t, 'active'))
-                     and has_value(lights_on_verify_attempts)
-                     and ((states(lights_on_verify_attempts) | int(-1)) >= 1)
-                     and ((states(lights_on_verify_attempts) | int(-1)) <= ((lights_on_verify_retries | int(0)) + 1)) }}
-            then:
-              - action: timer.start
-                target:
-                  entity_id: "{{ lights_on_verify_t }}"
-                data:
-                  duration: "00:00:01"
 
           # ---- Fan ON (event-driven via fan_on_delay_timer) ----
           - choose:
@@ -2962,3 +2930,26 @@ actions:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ auto_tag_fan }}"
+
+  # Decision 23a: Re-arm a stalled pending on-verify check as the last top-level
+  # action (after the main choose, including fan-on and cooldown steps), reading
+  # live timer/attempts state. Excluded: lights_on_verify_done, vacancy triggers,
+  # and ha_start (startup resets last_changed; pending value stays without hold).
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' -%}
+          {{ (lights_on_verify_configured | bool(false))
+             and (tid not in ['lights_on_verify_done', 'vacancy_began', 'lights_off', 'manual_hold_release', 'ha_start'])
+             and is_state(occ, 'on')
+             and has_value(lights_on_verify_t)
+             and (not is_state(lights_on_verify_t, 'active'))
+             and has_value(lights_on_verify_attempts)
+             and ((states(lights_on_verify_attempts) | int(-1)) >= 1)
+             and ((states(lights_on_verify_attempts) | int(-1)) <= ((lights_on_verify_retries | int(0)) + 1)) }}
+    then:
+      - action: timer.start
+        target:
+          entity_id: "{{ lights_on_verify_t }}"
+        data:
+          duration: "00:00:01"

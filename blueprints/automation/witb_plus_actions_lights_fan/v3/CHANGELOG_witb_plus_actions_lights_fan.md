@@ -75,11 +75,17 @@ Format: `[version] — date — summary`, followed by itemized changes.
 - **Stalled check re-arm:**
   - When on-verify is enabled and configured, `occupied_effective` is `'on'`,
     `lights_on_verify_timer` is not active, and `on_verify_attempts` is in
-    `1..retries + 1`, the first action of any run whose trigger is not
-    `lights_on_verify_done`, `occupied_on`, or a vacancy trigger
-    (`vacancy_began`, `lights_off`, `manual_hold_release`) — and `occupied_on`
-    after its Lights ON block when it did not start a new cycle — starts
-    `lights_on_verify_timer` for `1 s` so an interrupted check still runs.
+    `1..retries + 1`, a single re-arm step as the **last** top-level action
+    (after the main `choose`, including fan-on and cooldown steps, reading live
+    timer and attempts state) starts `lights_on_verify_timer` for `1 s` for
+    every trigger except `lights_on_verify_done`, vacancy triggers
+    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`
+    (including `occupied_on` when it did not start a new cycle), preventing the
+    `1 s` handler restart from interrupting fan or cooldown steps. `ha_start`
+    is excluded because startup resets `last_changed` across entities and could
+    falsely confirm a still-off light; the pending value stays (suppressing
+    `manual_off_hold`) until the next non-excluded trigger re-arms or the cycle
+    ends.
 - **`manual_off_hold` & lifecycle reset rules:**
   - When on-verify is enabled and configured, `manual_off_hold` also requires
     valid helper states (`has_value`), `lights_on_verify_timer` not active, and
@@ -100,6 +106,11 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ### Known limits
 
+- A check stopped because automatic control is no longer allowed
+  (`override_ok`, `lights_control_enabled`, `lights_ok_to_turn_on`, or in-bed
+  suppression) leaves `on_verify_attempts` pending (`1..retries + 1`), so a
+  later non-excluded trigger while still occupied can re-arm and retry the
+  lights if automatic control is allowed again.
 - With on-verify on, `auto_tag_lights` is set before the turn-on call, while
   fan-on and cooldown steps still run after the call; if a turn-on call blocks
   past `lights_on_verify_delay` and `lights_on_verify_done` restarts the run,
