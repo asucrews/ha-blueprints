@@ -23,7 +23,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
 | `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
-| `zwave_scene_switch.yaml` | automation | `v1.0.0` | `2024.10.0` | `zwave_scene_switch.md` |
+| `zwave_scene_switch.yaml` | automation | `v1.1.0` | `2024.10.0` | `zwave_scene_switch.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
