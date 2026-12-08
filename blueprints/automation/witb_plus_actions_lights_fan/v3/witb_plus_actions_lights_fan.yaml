@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.5.0)
+  name: V3 WITB+ Actions - Lights + Fan (3.5.1)
   description: |
-    Version: 3.5.0 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.5.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -25,22 +25,40 @@ blueprint:
         automatic off was in flight at run start, sets auto_tag_lights without
         re-sending light.turn_on or lights_on_script for lights that are already
         'on', preserving existing brightness (only off/non-on lights are turned
-        on). When an automatic off was in flight at run start (soft_off_timer or
-        lights_verify_timer active, or either timer just finished — idle with
-        last_changed under 5 s ago and its finish step hasn't run yet, i.e.
-        auto_tag_lights still on, or time-only if unset), all listed lights are
-        restored to the
-        day/night level regardless of lights_claim_if_already_on. With
-        lights_claim_if_already_on false, no automatic off in flight, and any
-        light already 'on', the ON branch is skipped.
+        on). When an automatic off was in flight at run start:
+          - If lights_verify_timer is active (and soft_off_timer is not in
+            flight) and the latest off cutoff (floor(as_timestamp(finishes_at))
+            minus the timer entity's duration attribute, plus 2 s) can be derived, each listed
+            light entity whose own state is 'on' with last_changed at or after
+            that cutoff (including unavailable->on recoveries or a light group
+            switching on after the cutoff; a group already on is restored) is
+            kept without re-sending light.turn_on or lights_on_script, and all
+            other lights are restored to the day/night level. If at least one
+            light is kept or turned on, auto_tag_lights is set when
+            lights_claim_if_already_on is true; when false, auto_tag_lights is
+            set if any light was turned on and cleared if all on lights were
+            kept. If finishes_at or duration is missing/unparseable, all listed
+            lights are restored.
+          - During the verify idle window (lights_verify_timer idle under 5 s
+            ago with auto_tag_lights still on, or time-only if unset — covering
+            only the handoff/failed-verify window when auto_tag_lights is set,
+            or the full 5 s after any verify finish when unset) or when
+            soft_off_timer is in flight (active, or idle under 5 s ago with
+            auto_tag_lights still on / time-only if unset), all listed lights
+            are restored to the day/night level regardless of
+            lights_claim_if_already_on (no per-light keep).
+        With lights_claim_if_already_on false, no automatic off in flight, and
+        any light already 'on', the ON branch is skipped.
       • Day and night brightness profiles with configurable transition speeds.
       • Soft-Off warning: dims to 10% then starts soft_off_timer before full off.
       • Verify: arms lights_verify_timer before turn-off and before each retry
         (up to N retries). Stops and clears auto_tag_lights if any listed light
-        is 'on' with last_changed at or after the off cutoff (computed off time
-        + 2 s), regardless of how it was turned back on (wall switch, dashboard,
-        or dimmer automation); still retries missed or unavailable lights (a
-        re-on within ~2 s of the automatic off gets one retry off).
+        is 'on' with last_changed at or after the off cutoff (estimated from the
+        first off time + 2 s; compare occupied_on, which derives its cutoff from
+        the active verify timer's latest off attempt + 2 s), regardless of how it
+        was turned back on (wall switch, dashboard, or dimmer automation); still
+        retries missed or unavailable lights (a re-on within ~2 s of the
+        automatic off gets one retry off).
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
@@ -210,17 +228,24 @@ blueprint:
             Optional script called instead of light.turn_on on occupancy. Receives
             variables: lights, brightness_pct, transition, is_night, reason,
             occupancy_entity. When lights is non-empty and no automatic off was
-            in flight at run start (soft_off_timer or lights_verify_timer active,
-            or either timer just finished — idle with last_changed under 5 s ago
-            and its finish step hasn't run yet, i.e. auto_tag_lights still on, or
-            time-only if unset),
-            only lights that are not already on are passed; if all lights are
-            already on, the script is not called (only auto_tag_lights is set
-            when lights_claim_if_already_on is true). When
-            lights_claim_if_already_on is false, no automatic off is in flight,
-            and any light is already on, the ON branch does not run. When an
-            automatic off was in flight at run start, all listed lights are
-            passed regardless of lights_claim_if_already_on.
+            in flight at run start, only lights that are not already on are
+            passed; if all lights are already on, the script is not called (only
+            auto_tag_lights is set when lights_claim_if_already_on is true).
+            When lights_claim_if_already_on is false, no automatic off is in
+            flight, and any light is already on, the ON branch does not run.
+            When lights_verify_timer is active (and soft_off_timer is not in
+            flight) and its cutoff (floor(as_timestamp(finishes_at)) minus the
+            timer entity's duration attribute, plus 2 s) can be derived, listed light entities
+            that are on with last_changed at or after the cutoff (including
+            unavailable->on recoveries or a light group switching on after the
+            cutoff; a group already on is restored) are kept (excluded from the
+            payload) and only the remaining lights are passed (if none remain,
+            the script is not called; auto_tag_lights is cleared when
+            lights_claim_if_already_on is false). During the verify
+            recently-finished idle window (idle under 5 s ago with
+            auto_tag_lights still on / time-only if unset), when soft_off_timer
+            is in flight, or when the verify cutoff cannot be derived, all
+            listed lights are passed regardless of lights_claim_if_already_on.
           default: ''
           selector:
             entity:
@@ -290,14 +315,23 @@ blueprint:
             of lights that were already on when the room becomes occupied without
             re-sending light.turn_on or lights_on_script, keeping existing
             brightness (lights that are off still turn on at the day/night level).
-            When an automatic off was in flight at run start (soft_off_timer or
-            lights_verify_timer active, or either timer just finished — idle with
-            last_changed under 5 s ago and its finish step hasn't run yet, i.e.
-            auto_tag_lights still on, or time-only if unset), all listed lights
-            are restored to the
-            day/night level regardless of this setting. Set false only if you want
-            the blueprint to leave pre-existing light state alone and not take
-            ownership when no automatic off is in flight.
+            When lights_verify_timer is active at run start (and soft_off_timer
+            is not in flight) and its cutoff (floor(as_timestamp(finishes_at))
+            minus the timer entity's duration attribute, plus 2 s) can be derived, listed light
+            entities that are on with last_changed at or after the cutoff
+            (including unavailable->on recoveries or a light group switching on
+            after the cutoff; a group already on is restored) are kept without
+            re-sending light.turn_on or lights_on_script, and all other lights
+            are restored to the day/night level; when this setting is false and
+            every light is kept (nothing turned on by this run),
+            auto_tag_lights is cleared so the person owns the light. During the
+            verify recently-finished idle window, when soft_off_timer is in
+            flight, or when the verify cutoff cannot be derived, all listed
+            lights are restored to the day/night level regardless of this
+            setting. Set false only if you want the blueprint to leave
+            pre-existing light state alone and not take ownership when no
+            automatic off is in flight (or when all on lights during active
+            verify are person re-ons).
           default: true
           selector:
             boolean: null
@@ -1060,11 +1094,68 @@ variables:
        and (now() - states[lights_verify_t].last_changed).total_seconds() < 5
        and (auto_tag_lights == '' or is_state(auto_tag_lights, 'on')) }}
 
-  auto_off_in_flight: >-
+  soft_off_in_flight: >-
     {{ (soft_off_active | bool(false))
-       or (soft_off_recently_finished | bool(false))
-       or (lights_verify_active | bool(false))
-       or (lights_verify_recently_finished | bool(false)) }}
+       or (soft_off_recently_finished | bool(false)) }}
+
+  lights_verify_in_flight: >-
+    {{ (not (soft_off_in_flight | bool(false)))
+       and ((lights_verify_active | bool(false))
+            or (lights_verify_recently_finished | bool(false))) }}
+
+  auto_off_in_flight: >-
+    {{ (soft_off_in_flight | bool(false))
+       or (lights_verify_in_flight | bool(false)) }}
+
+  # Derived at run start before occupied_on cancels lights_verify_t.
+  # Active verify timer only: latest off = floor(as_timestamp(finishes_at))
+  # minus the timer entity's running duration attribute (HA drops sub-second
+  # fractions in duration while keeping them in finishes_at, and timer start
+  # is whole-second); during the 20a idle window cutoff is none (restore all).
+  lights_verify_auto_off_ts: >-
+    {%- if (not (soft_off_in_flight | bool(false))) and (lights_verify_active | bool(false)) -%}
+      {%- set fin_ts = as_timestamp(state_attr(lights_verify_t, 'finishes_at'), none) -%}
+      {%- set d = state_attr(lights_verify_t, 'duration') -%}
+      {%- set ns = namespace(dur_s=none) -%}
+      {%- if d is string -%}
+        {%- set s = d | trim -%}
+        {%- if s != '' -%}
+          {%- set td = as_timedelta(s) -%}
+          {%- set total = td.total_seconds() if td is not none else (s | float(none)) -%}
+          {%- if total is not none and total > 0 and ('inf' not in (total | string | lower)) and ('nan' not in (total | string | lower)) -%}
+            {%- set ns.dur_s = total -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- elif d is number and d is not boolean -%}
+        {%- set total = d | float(none) -%}
+        {%- if total is not none and total > 0 and ('inf' not in (total | string | lower)) and ('nan' not in (total | string | lower)) -%}
+          {%- set ns.dur_s = total -%}
+        {%- endif -%}
+      {%- elif d is mapping -%}
+        {%- set days = d.get('days', 0) | float(none) -%}
+        {%- set hours = d.get('hours', 0) | float(none) -%}
+        {%- set minutes = d.get('minutes', 0) | float(none) -%}
+        {%- set seconds = d.get('seconds', 0) | float(none) -%}
+        {%- set ms = d.get('milliseconds', 0) | float(none) -%}
+        {%- if days is not none and hours is not none and minutes is not none and seconds is not none and ms is not none -%}
+          {%- set total = (days * 86400) + (hours * 3600) + (minutes * 60) + seconds + (ms / 1000) -%}
+          {%- if total > 0 and ('inf' not in (total | string | lower)) and ('nan' not in (total | string | lower)) -%}
+            {%- set ns.dur_s = total -%}
+          {%- endif -%}
+        {%- endif -%}
+      {%- elif d is defined and d is not none and d.total_seconds is defined -%}
+        {%- set total = d.total_seconds() | float(none) -%}
+        {%- if total is not none and total > 0 and ('inf' not in (total | string | lower)) and ('nan' not in (total | string | lower)) -%}
+          {%- set ns.dur_s = total -%}
+        {%- endif -%}
+      {%- endif -%}
+      {{ ((fin_ts | round(0, 'floor')) - ns.dur_s) if (fin_ts is not none and ns.dur_s is not none and ('inf' not in (fin_ts | string | lower)) and ('nan' not in (fin_ts | string | lower))) else none }}
+    {%- else -%}
+      {{ none }}
+    {%- endif -%}
+
+  lights_verify_person_on_cutoff_ts: >-
+    {{ (lights_verify_auto_off_ts + 2) if lights_verify_auto_off_ts is not none else none }}
 
   override_ok: >-
     {{ override_b == '' or is_state(override_b, 'off') }}
@@ -1301,7 +1392,18 @@ actions:
                   - variables:
                       _lights_list: "{{ lights_list }}"
                       _lights_to_turn_on: >-
-                        {%- if auto_off_in_flight -%}
+                        {%- if (lights_verify_in_flight | bool(false)) and (lights_verify_person_on_cutoff_ts is not none) -%}
+                          {%- set cutoff = lights_verify_person_on_cutoff_ts | float -%}
+                          {%- set ns = namespace(ids=[]) -%}
+                          {%- for eid in _lights_list -%}
+                            {%- set st = states[eid] -%}
+                            {%- set lc_ts = as_timestamp(st.last_changed, none) if (st is defined and st is not none and st.last_changed is defined and st.last_changed is not none) else none -%}
+                            {%- if not (is_state(eid, 'on') and (lc_ts is not none) and (lc_ts >= cutoff)) -%}
+                              {%- set ns.ids = ns.ids + [eid] -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.ids }}
+                        {%- elif auto_off_in_flight | bool(false) -%}
                           {{ _lights_list }}
                         {%- else -%}
                           {%- set ns = namespace(ids=[]) -%}
@@ -1340,6 +1442,17 @@ actions:
                               transition: "{{ transition_on_actual }}"
                     default: []
                   - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: >-
+                              {{ auto_tag_lights != ''
+                                 and (not (lights_claim_if_already_on | bool(false)))
+                                 and (_lights_list | length > 0)
+                                 and (_lights_to_turn_on | length == 0) }}
+                        sequence:
+                          - action: input_boolean.turn_off
+                            target:
+                              entity_id: "{{ auto_tag_lights }}"
                       - conditions:
                           - condition: template
                             value_template: "{{ auto_tag_lights != '' }}"

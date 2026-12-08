@@ -5,6 +5,66 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.5.1] — 2026-12-08 — Preserve person re-ons during off-verification on occupancy return
+
+### Fixed
+
+- **Keep person re-ons made during off-verification when occupancy returns (`occupied_on`).**
+  Previously, whenever `auto_off_in_flight` was `true` at run start, `occupied_on`
+  restored every listed light at the day/night level regardless of
+  `lights_claim_if_already_on`. When a person turned a light back on at a chosen
+  brightness while vacant during the off-verification window (for example, when
+  a wall-on light also asserts occupancy), `occupied_on` cancelled
+  `lights_verify_timer` and overwrote the chosen brightness before
+  `lights_verify_done` could run. Now, at run start (before `occupied_on` cancels
+  `lights_verify_timer` and resets `lights_verify_attempts_helper`):
+  - When `lights_verify_timer` is `active` (and `soft_off_in_flight` is
+    `false`), `occupied_on` derives the latest automatic off-command timestamp
+    from the verify timer entity's own attributes
+    (`floor(as_timestamp(finishes_at))` minus its running `duration` attribute,
+    because Home Assistant publishes active timer `duration` as whole seconds
+    while `finishes_at` can carry sub-second fractions and timer start is
+    whole-second) and sets the person-on cutoff to `latest_off + 2 s`. Neither
+    `lights_verify_attempts_helper` nor the
+    delay/retry inputs are used for this cutoff, so helper defaults and input
+    format differences cannot skew it. Note that `occupied_on` uses the latest
+    off attempt + 2 s, whereas `lights_verify_done` estimates its cutoff from
+    the first off time + 2 s (both use a 2 s margin).
+  - Each configured light entity whose own state is `'on'` with `last_changed >=
+    cutoff` is treated as a person's re-on and kept (excluded from
+    `_lights_to_turn_on`, not passed to `light.turn_on` or `lights_on_script`).
+    Because the configured light entity's `last_changed` is checked directly, an
+    `unavailable` → `on` recovery or a light group switching `on` after the
+    cutoff is kept, whereas a light group that was already `on` is restored.
+    Every other light (`'off'`, `'unavailable'`, `'unknown'`, or `'on'` since
+    before the cutoff — e.g. still fading or a missed off) is restored at the
+    day/night level. If `finishes_at` or `duration` is missing or unparseable,
+    `occupied_on` falls back to restoring all listed lights.
+  - During the verify recently-finished `idle` window (`idle` under 5 s ago with
+    `auto_tag_lights` still `on`, or time-only if unset), `occupied_on` performs
+    no per-light keep and restores all listed lights. When `auto_tag_lights` is
+    configured, this window covers only the milliseconds between timer expiry
+    and the finish handler, or a failed verify with
+    `lights_off_keep_tag_on_failure`; with no `auto_tag_lights` helper
+    configured, the fallback window is time-only and covers the full 5 s after
+    any verify finish, so a re-on handed back by a successful verify is still
+    restored if occupancy returns within 5 s.
+  - When `soft_off_timer` is in flight (`soft_off_active` or
+    `soft_off_recently_finished`), behavior is unchanged: all listed lights are
+    restored at the day/night level.
+  - **Tag handling (`auto_tag_lights`):** if `lights_claim_if_already_on` is
+    `true` (or any light is turned on by the run), `auto_tag_lights` is turned
+    `on` when at least one light is kept or turned on; if
+    `lights_claim_if_already_on` is `false` and every listed light was kept
+    (nothing turned on by the run), `auto_tag_lights` is cleared (`turn_off`) so
+    the person retains ownership, matching no-auto-off-in-flight behavior.
+  - `lights_verify_timer` cancellation and `lights_verify_attempts_helper` reset
+    in `occupied_on` are unchanged.
+- Updated blueprint `description`, input descriptions (`lights_on_script`,
+  `lights_claim_if_already_on`), v3 README, and compatibility docs for `3.5.1`.
+
+---
+
 ## [3.0.3] — 2026-12-08 — Render native boolean false in optional-input variables (lights-only variant) (#2)
 
 ### Fixed
