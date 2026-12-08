@@ -5,9 +5,91 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
-## Unreleased
+## [3.5.0] — 2026-12-07 — Preserve existing brightness, auto-off hold isolation, and re-on verify stop
 
-- source_url fixed (metadata only; no behaviour or version change).
+### Fixed
+
+- **Automatic offs no longer trigger `manual_off_hold` and re-entry restores in-flight offs (including the verify-expiry window).**
+  Previously, `manual_off_hold` checked only `auto_tag_lights` on and no light on,
+  while `lights_verify_timer` was left running after `lights_off` / `soft_off_done`
+  and cleared only when `lights_verify_done` finished. When occupancy returned
+  while `lights_verify_timer` or `soft_off_timer` was active — or during the brief
+  window where Home Assistant sets `lights_verify_timer` to `idle` before
+  dispatching `timer.finished` — `occupied_on` cancelled the timer and saw
+  `manual_off_hold` = `true`, leaving lights off; and the subsequent
+  `lights_verify_done` could also cancel `occupied_on` under `mode: restart`
+  before its in-branch vacancy check ran. Now:
+  - Run-start variables normalize `lights` (`lights_list`) and compute
+    `soft_off_recently_finished` and `lights_verify_recently_finished` (the
+    respective timer just finished and its finish step hasn't run yet: `idle`
+    with `last_changed` under 5 s ago and `auto_tag_lights` still `on`, or
+    time-only if `auto_tag_lights` is unset) and `auto_off_in_flight`
+    (`soft_off_active or soft_off_recently_finished or lights_verify_active or
+    lights_verify_recently_finished`), closing both the soft-off-to-verify
+    handoff race and the verify timer-idle-before-event race via timer + tag
+    state rather than `context.parent_id` (which would misclassify wall dimmers
+    routed through an HA automation). Requiring `auto_tag_lights` still `on`
+    ends the window as soon as the finish handler releases ownership (verified
+    off, person re-on, or verify-disabled `soft_off_done`), so a handed-back
+    light is kept rather than overridden.
+  - `manual_off_hold` requires `auto_tag_lights` on, `not any_light_on`, and
+    `not auto_off_in_flight`. A person turning lights off while occupied (when
+    no automatic off is in flight) still holds as before.
+  - When `auto_off_in_flight` is `true` at run start, `occupied_on` passes the
+    outer lights-on gate regardless of `lights_claim_if_already_on` and restores
+    all listed lights (or passes all listed lights to `lights_on_script`) at the
+    day/night level.
+  - Direct-off (`lights_off`), `soft_off_done`, and `lights_verify_done` retries arm or
+    restart `lights_verify_timer` (or clear `auto_tag_lights` when verify is disabled on
+    initial off) before calling `light.turn_off` / `lights_off_script`, so a `mode: restart`
+    cancellation from `occupied_on` mid-turn-off never leaves `auto_tag_lights` on with
+    verify idle.
+  - Top-level `conditions:` gate `lights_verify_done`, `soft_off_done`, and
+    `fan_runon_done` on `occupied_effective` being `'off'`, and `fan_on_delay_done` on
+    `occupied_effective` being `'on'`, so no-op `timer.finished` events cannot restart
+    and cancel an active occupancy-change run.
+  - **Known limits:**
+    - *Verify disabled:* with `lights_off_verify_enabled` disabled (or
+      `lights_verify_timer` unset), with or without soft-off, `lights_off` and
+      `soft_off_done` clear `auto_tag_lights` before sending the final off
+      command, so there is no in-flight signal during the fade; re-entry while
+      a fading light still reports `on` can skip relighting and leave the room
+      dark. Enable off-verification with `lights_verify_timer` for guaranteed
+      re-entry recovery.
+    - *HA restart mid-off:* after a Home Assistant restart mid-off, timers are reset
+      to `idle` (not restored) while `auto_tag_lights` is restored; a light that
+      then reads `off` holds like a person's off until the next vacant cycle (or
+      startup cleanup) clears `auto_tag_lights`.
+- Blueprint `description` updated to reference `CHANGELOG_witb_plus_actions_lights_fan.md`
+  and document the timer-before-off ordering, `auto_off_in_flight` recently-finished
+  (timer idle < 5 s with tag still on, plus soft-off handoff) window,
+  cutoff-based re-on stop, and verify-disabled / HA-restart limits.
+- `source_url` fixed (carried from unreleased metadata fix).
+
+### Changed
+
+- **Claim already-on lights without re-sending `light.turn_on` / `lights_on_script`.**
+  When no automatic off is in flight at run start (`not auto_off_in_flight`) and
+  `lights_claim_if_already_on` is `true` in `occupied_on`, lights that are already
+  `on` are claimed by turning `auto_tag_lights` on without calling `light.turn_on`
+  or `lights_on_script`, preserving existing brightness. Only lights not currently
+  `on` are turned on (or passed in the `lights` payload to `lights_on_script`; when
+  `lights` is empty, `lights_on_script` is still called as before). When
+  `lights_claim_if_already_on` is `false`, `not auto_off_in_flight`, and any light
+  is already `on`, the ON branch does not run (3.4.0 parity). When
+  `auto_off_in_flight` is `true`, all listed lights are restored at the day/night
+  level regardless of `lights_claim_if_already_on`.
+- **`lights_verify_done` stops when a light is turned back on.** While
+  `occupied_effective` is `off`, if any light in `lights` is `on` with
+  `last_changed` at or after the automatic off cutoff
+  (`now() - (verify_delay + attempts * retry_interval) + 2 s`), `lights_verify_done`
+  treats it as a re-on (whether from a wall switch, dashboard, or dimmer
+  automation): it does not retry, clears `auto_tag_lights`, resets
+  `lights_verify_attempts` to `0`, and leaves the light on. The `+ 2 s` margin
+  prevents Home Assistant's whole-second timer rounding from treating a pre-existing
+  `on` light after a missed off as a re-on (known limit: turning a light back on
+  within ~2 s of the automatic off gets one retry off). Lights that never went off
+  or are `unavailable`/`unknown` are still retried as before.
 
 ## [3.4.0] — 2026-12-03 — Early manual-off hold release and blocker release evaluation
 

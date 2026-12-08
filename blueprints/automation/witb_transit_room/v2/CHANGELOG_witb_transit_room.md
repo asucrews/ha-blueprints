@@ -1,5 +1,14 @@
 # CHANGELOG — WITB Transit Room (v2)
 
+## v2.0.1 — 2026-12-07 — Require motion off in failsafe deadlock break
+
+### Fixed
+
+- **Failsafe hard deadlock break (block 5 Condition B)** now also requires `motion_sensor` to
+  be `off` (`is_state(motion, 'off')`). Because `last_motion` is stamped only on motion
+  start, continuous motion held active longer than `1.5×` the failsafe duration previously
+  cleared occupancy while someone was still moving.
+
 ## v2.0.0 — 2026-10-22 — WITB+ minus doors
 
 Rewrite on the WITB+ 4.4.0 engine. v1 (hold-timer driver) stays in `../v1/` as the legacy version.

@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.4.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.5.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -23,21 +23,78 @@ Controls lights and fan for a single room based on occupancy state changes from
   its twin trigger.
 - **Lights ON/OFF** with day/night brightness profiles and configurable transition speeds.
 - **Soft-off warning** — dims to 10% and starts `soft_off_timer` before full lights-off.
-- **Lights verify** — starts `lights_verify_timer` after turn-off and retries up to N
-  times if lights are still reporting ON.
-- **Lights claim** — `lights_claim_if_already_on` (default `true`): the blueprint
-  claims ownership of lights that were already on when the room became occupied and
-  will turn them off on vacancy. Set `false` only if you want the automation to
-  leave pre-existing light state alone entirely.
+- **Lights verify** — arms `lights_verify_timer` before turn-off and before each retry
+  (up to N retries) if lights are still reporting ON or unavailable. If any
+  listed light is `on` with `last_changed` at or after the computed automatic-off
+  timestamp plus a 2 s margin, verify treats it as a re-on (regardless of how it
+  was turned back on — wall switch, dashboard, or dimmer automation), stops
+  without retrying, clears `auto_tag_lights`, resets `lights_verify_attempts`, and
+  leaves the light ON. The 2 s margin prevents Home Assistant's whole-second timer
+  rounding from misclassifying a light that was already ON before a missed off as
+  a re-on; as a trade-off, turning a light back on within ~2 s of the automatic
+  off gets one retry off. Note: a light recovering from `unavailable` or
+  `unknown` to `on` inside the verify window also gets a recent `last_changed`,
+  so verify cannot distinguish recovery from a re-on; `auto_tag_lights` is
+  cleared, `lights_verify_attempts` is reset, retries stop, and the light stays
+  ON until the next `occupied` → `vacant` cycle.
+- **Lights claim** — `lights_claim_if_already_on` (default `true`): when no
+  automatic off is in flight (`auto_off_in_flight` false: neither `soft_off_timer`
+  nor `lights_verify_timer` is active, or just finished with its finish step not
+  yet run — `idle` under 5 s ago with `auto_tag_lights` still `on`, or
+  time-only if `auto_tag_lights` is unset) and
+  `lights_claim_if_already_on` is `true`, the blueprint claims ownership
+  (`auto_tag_lights`) of lights that are already `on` without re-sending
+  `light.turn_on` or `lights_on_script`, preserving existing brightness (only
+  off/non-on lights are turned on at the day/night level). When
+  `auto_off_in_flight` is `true` (`soft_off_timer` or `lights_verify_timer`
+  active, or either timer just finished and its finish step hasn't run yet —
+  `idle` with `last_changed` under 5 s ago and `auto_tag_lights` still `on`,
+  or time-only if `auto_tag_lights` is unset),
+  all listed lights are restored to the day/night level regardless of
+  `lights_claim_if_already_on`. Because each configured entity's state in
+  `lights` is checked directly, a light group reporting `on` with only some
+  member lights on counts as already on and is not turned on when no automatic
+  off is in flight. Set `false` only if you want the automation to leave
+  pre-existing light state alone when no automatic off is in flight (when
+  `false`, `auto_off_in_flight` is `false`, and any light is already `on`, the
+  ON branch is skipped completely).
 - **Fan claim** — `fan_claim_if_already_on` (default `true`): same ownership
   semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
-  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Optional
-  `manual_off_hold_release` (default `00:00:00`, disabled) clears `auto_tag_lights`
+  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Hold requires
+  `auto_tag_lights` on, no listed light `on`, and `not auto_off_in_flight`
+  (neither `soft_off_timer` nor `lights_verify_timer` is active or just finished
+  with its finish step not yet run — `idle` with `last_changed` under 5 s ago
+  and `auto_tag_lights` still `on`, or time-only if unset). Checking that the
+  timer just finished with its finish step not yet run (tag still on) closes
+  both the soft-off-to-verify handoff race (occupancy returning between
+  `soft_off_timer` going `idle` and `soft_off_done` arming `lights_verify_timer`)
+  and the verify-expiry race (Home Assistant setting `lights_verify_timer`
+  `idle` before `timer.finished` is dispatched), while ending the window
+  immediately once the finish handler clears `auto_tag_lights` so a handed-back
+  light is kept rather than overridden. Known limits:
+  - **Verify disabled:** with `lights_off_verify_enabled` disabled (or
+    `lights_verify_timer` unset), with or without soft-off, there is no
+    in-flight signal after the final off command (`lights_off` or
+    `soft_off_done` clears `auto_tag_lights` before turning lights off).
+    Re-entry while a fading light still reports `on` can therefore skip
+    relighting (leaving the room dark once the fade finishes, and holding if
+    `lights_claim_if_already_on` re-claimed the light). Enable off-verification
+    with `lights_verify_timer` for guaranteed re-entry recovery.
+  - **HA restart mid-off:** after a Home Assistant restart mid-off, timers are
+    reset to `idle` (not restored) while `auto_tag_lights` is restored; a light
+    that then reads `off` holds like a person's off until the next vacant cycle
+    (or startup cleanup) clears `auto_tag_lights`.
+  Optional `manual_off_hold_release` (default `00:00:00`, disabled) clears `auto_tag_lights`
   earlier after vacancy only when no blocking entity is on, all lights are off,
   and none are `unavailable`/`unknown`, cancelling any active soft-off/verify
   timers and starting `fan_runon_timer` under the same conditions as the vacancy
   lights-already-off path (without turning lights off).
+- **Top-level finish-event gating** — `lights_verify_done`, `soft_off_done`,
+  `fan_runon_done` (all require `occupied_effective` `off`), and
+  `fan_on_delay_done` (requires `occupied_effective` `on`) are gated in the
+  top-level `conditions:` block so stale `timer.finished` events arriving right
+  as occupancy flips cannot restart and cancel an in-flight occupancy-change run.
 - **Blocking entities** — optional `blocking_entities` hold off vacancy-off
   actions while any blocker is ON. When a blocker turns OFF after the room has
   already been vacant for at least `lights_off_delay` (and all blockers are now
@@ -89,6 +146,7 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 Notes:
 - **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
+- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and no automatic off was in flight at run start (neither `soft_off_timer` nor `lights_verify_timer` active, or `idle` under 5 s ago with its finish step not yet run — `auto_tag_lights` still `on`, or time-only if unset), only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false` and no automatic off is in flight, the ON branch does not run if any light is already `on`). When an automatic off was in flight at run start, all listed lights are passed to `lights_on_script` regardless of `lights_claim_if_already_on`. When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
