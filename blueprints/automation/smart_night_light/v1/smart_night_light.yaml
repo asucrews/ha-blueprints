@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.3.0)
+  name: Smart Night Light (1.4.0)
   description: |
-    Version: 1.3.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.4.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -14,6 +14,8 @@ blueprint:
 
     HOW IT WORKS
       • Triggers when the motion sensor turns ON.
+      • Also triggers if numeric illuminance drops to or below the lux threshold
+        and holds for 3 s while motion is already ON (v1.4.0).
       • Runs only if the light is OFF, supports colour temperature with the
         target Kelvin within its supported min/max range (otherwise the
         automation does nothing), illuminance is at or below the lux threshold
@@ -68,6 +70,15 @@ blueprint:
       • With the window enabled, a light left at the always-on level outside
         the window (missed window end) is turned off on restart/reload, or
         switched to the motion level and cycled on motion.
+
+    DARK DURING MOTION (v1.4.0)
+      • If the room goes dark (numeric illuminance at or below the lux threshold
+        for 3 s) while motion is already ON and the light is OFF, the automation
+        starts a normal motion cycle (or turns on at the always-on brightness
+        inside an active always-on window).
+      • The 3 s hold ignores brief sensor dips; triggers during an active cycle
+        or cooldown are dropped (single mode), and recovery of already-on lights
+        remains motion/restart/reload only.
 
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
@@ -310,6 +321,8 @@ max_exceeded: silent
 
 # Plain !input values only (trigger_variables are limited templates); also visible to actions.
 trigger_variables:
+  illuminance_sensor: !input illuminance_sensor
+  lux_threshold: !input lux_threshold
   always_on_enabled: !input always_on_enabled
   always_on_start: !input always_on_start
   always_on_end: !input always_on_end
@@ -373,6 +386,14 @@ triggers:
     entity_id: !input motion_sensor
     to: "on"
     id: motion
+
+  # Room transitions from bright to dark while motion is already on (3 s hold filters blips).
+  - trigger: template
+    id: dark
+    value_template: >-
+      {{ is_number(states(illuminance_sensor))
+         and states(illuminance_sensor) | float <= lux_threshold | float(3) }}
+    for: {seconds: 3}
 
   # Window edges: template triggers re-render at each minute start (now()) and on helper changes.
   - trigger: template
@@ -458,7 +479,8 @@ actions:
           - condition: template
             value_template: >-
               {{ in_window
-                 and trigger.id in ['window_start', 'ha_start', 'reloaded', 'motion']
+                 and (trigger.id in ['window_start', 'ha_start', 'reloaded', 'motion']
+                      or (trigger.id == 'dark' and is_state(motion_sensor, 'on')))
                  and light_supports_ct
                  and enable_ok }}
         sequence:
@@ -500,12 +522,15 @@ actions:
             value_template: "{{ light_supports_ct }}"
           - condition: or
             conditions:
-              # Fresh cycle: motion, light off, dark, enabled, extra conditions.
+              # Fresh cycle: motion (or dark while motion is on), light off, dark, enabled, extra conditions.
               - condition: and
                 alias: Fresh motion cycle
                 conditions:
-                  - condition: trigger
-                    id: motion
+                  - condition: template
+                    alias: Motion trigger (or dark while motion is on)
+                    value_template: >-
+                      {{ trigger.id == 'motion'
+                         or (trigger.id == 'dark' and is_state(motion_sensor, 'on')) }}
                   - condition: state
                     entity_id: !input light_entity
                     state: "off"
