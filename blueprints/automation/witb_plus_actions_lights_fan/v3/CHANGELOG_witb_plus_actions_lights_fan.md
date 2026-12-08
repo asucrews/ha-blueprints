@@ -73,15 +73,21 @@ Format: `[version] — date — summary`, followed by itemized changes.
     naming the automation and each unconfirmed light.
 - **`manual_off_hold` & lifecycle reset rules:**
   - When on-verify is enabled and configured, `manual_off_hold` also requires
-    `lights_on_verify_timer` not active and `on_verify_attempts == 0`, so a
-    pending or failed turn-on never blocks quick re-entry.
-  - `vacancy_began` (and the `lights_off_delay` 0 immediate path) cancels
-    `lights_on_verify_timer` while keeping `on_verify_attempts > 0` (setting `1`
-    before cancelling if the timer was active and attempts was `0`).
+    `lights_on_verify_timer` not active, not unhandled (`idle` with
+    `last_changed` under 5 s ago, `on_verify_attempts == 0`, and not every
+    listed light `on`), and `on_verify_attempts == 0` (with valid helper
+    states), so a pending, unhandled-expiry, or failed turn-on never blocks
+    quick re-entry.
+  - Both vacancy guards (`vacancy_began` and the `lights_off_delay` 0 immediate
+    path) and the timer cancel at the top of `occupied_on` set
+    `on_verify_attempts` to `1` when it is `0` and `lights_on_verify_timer` is
+    `active` or unhandled, before cancelling `lights_on_verify_timer` (so an
+    occupancy dropout/recovery that skips Lights ON, or vacancy interrupting
+    before `lights_on_verify_done` writes, cannot leave `attempts == 0`).
   - `on_verify_attempts` resets to `0` only in `lights_off`, the
-    `manual_hold_release` clear, `occupied_on` (before a new turn-on or when all
-    listed lights are already `on`), confirmed `lights_on_verify_done`, and
-    startup cleanup (`ha_start`).
+    `manual_hold_release` clear, `occupied_on` (when starting a new turn-on or
+    when all listed lights are already `on`), confirmed `lights_on_verify_done`,
+    and startup cleanup (`ha_start`).
 - **Startup config validation:** warns when `lights_on_verify_enabled` is
   `true` and either `lights_on_verify_timer` or `lights_on_verify_attempts_helper`
   is unset.
@@ -94,6 +100,13 @@ Format: `[version] — date — summary`, followed by itemized changes.
   fan-on and cooldown steps still run after the call; if a turn-on call blocks
   past `lights_on_verify_delay` and `lights_on_verify_done` restarts the run,
   those post-call fan and cooldown steps can be skipped for that entry.
+- If a person turns a light off inside the first verify window and the room
+  goes vacant within 5 s of that check (while `lights_on_verify_timer` is `idle`
+  under 5 s ago with `on_verify_attempts == 0` and not every listed light `on`),
+  quick re-entry turns the lights on instead of holding (errs toward light on).
+- An occupancy recovery (`unavailable` → `on`) re-runs `occupied_on` and moves
+  `occupied_effective`'s `last_changed` cutoff forward, so a light a person
+  turned off earlier in the cycle can be retried (consistent with `3.5.1`).
 - A light that comes on late after a failed on-verify leaves
   `on_verify_attempts > 0`, so a person turning it off during that occupancy
   cycle does not create a manual-off hold until the next cycle (the late light is

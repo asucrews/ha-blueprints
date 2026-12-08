@@ -72,9 +72,12 @@ blueprint:
         lights_on_verify_retries times, then leaves on-attempts at retries + 1
         and optionally posts a persistent notification (dismissed on next
         confirmed turn-on or when all listed lights are already on at entry).
-        Pending or failed on-verify (timer active or on-attempts > 0) suppresses
-        manual_off_hold so quick re-entry still turns lights on; a late light
-        after failed verify doesn't hold until the next cycle.
+        Pending, unhandled-expiry (timer idle under 5 s ago with on-attempts
+        at 0 and not every listed light on), or failed on-verify suppresses
+        manual_off_hold so quick re-entry still turns lights on; both vacancy
+        guards and occupied_on's top cancel set on-attempts to 1 if 0 while
+        active or unhandled before cancelling. A late light after failed verify
+        doesn't hold until the next cycle.
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
@@ -83,7 +86,8 @@ blueprint:
         just finished — idle with last_changed under 5 s ago and its finish step
         hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset),
         and (when on-verify is enabled and configured) lights_on_verify_timer
-        idle with lights_on_verify_attempts_helper at 0.
+        idle (and not unhandled: not idle under 5 s ago with on-attempts 0 and
+        not every listed light on) with lights_on_verify_attempts_helper at 0.
         Limits: (1)
         with verify disabled (with or without soft-off), auto_tag_lights is
         cleared before the final off command (lights_off or soft_off_done), so
@@ -1183,17 +1187,17 @@ variables:
 
   lights_on_verify_active: >-
     {{ (lights_on_verify_configured | bool(false))
+       and has_value(lights_on_verify_t)
        and is_state(lights_on_verify_t, 'active') }}
 
   lights_on_verify_attempts_val: >-
-    {{ (states(lights_on_verify_attempts) | int(0))
-       if (lights_on_verify_configured | bool(false))
-       else 0 }}
-
-  lights_on_verify_ok_for_hold: >-
-    {{ (not (lights_on_verify_configured | bool(false)))
-       or ((not (lights_on_verify_active | bool(false)))
-           and ((lights_on_verify_attempts_val | int(0)) == 0)) }}
+    {%- if not (lights_on_verify_configured | bool(false)) -%}
+      {{ 0 }}
+    {%- elif has_value(lights_on_verify_attempts) -%}
+      {{ states(lights_on_verify_attempts) | int(none) }}
+    {%- else -%}
+      {{ none }}
+    {%- endif -%}
 
   lights_on_verify_notification_id: >-
     {%- set aid = this.attributes.id
@@ -1384,6 +1388,27 @@ variables:
        and bed_occupied_entity != ''
        and is_state(bed_occupied_entity, 'on') }}
 
+  lights_on_verify_unhandled: >-
+    {{ (lights_on_verify_configured | bool(false))
+       and has_value(lights_on_verify_t)
+       and is_state(lights_on_verify_t, 'idle')
+       and states[lights_on_verify_t] is defined
+       and states[lights_on_verify_t] is not none
+       and states[lights_on_verify_t].last_changed is defined
+       and states[lights_on_verify_t].last_changed is not none
+       and (now() - states[lights_on_verify_t].last_changed).total_seconds() < 5
+       and has_value(lights_on_verify_attempts)
+       and ((lights_on_verify_attempts_val | int(none)) == 0)
+       and (not (all_lights_on | bool(false))) }}
+
+  lights_on_verify_ok_for_hold: >-
+    {{ (not (lights_on_verify_configured | bool(false)))
+       or (has_value(lights_on_verify_t)
+           and has_value(lights_on_verify_attempts)
+           and (not (lights_on_verify_active | bool(false)))
+           and (not (lights_on_verify_unhandled | bool(false)))
+           and ((lights_on_verify_attempts_val | int(none)) == 0)) }}
+
   manual_off_hold: >-
     {{ auto_tag_lights != ''
        and states(auto_tag_lights) not in ['unknown', 'unavailable']
@@ -1451,13 +1476,15 @@ actions:
               - condition: template
                 value_template: "{{ lights_on_verify_configured }}"
             sequence:
-              # Leave on-attempts > 0 if on-verify was active (set before cancel for mode:restart safety).
+              # Leave on-attempts > 0 if on-verify was active or unhandled (set before cancel for mode:restart safety).
               - choose:
                   - conditions:
                       - condition: template
                         value_template: >-
-                          {{ (lights_on_verify_active | bool(false))
-                             and ((states(lights_on_verify_attempts) | int(0)) == 0) }}
+                          {{ ((lights_on_verify_active | bool(false))
+                              or (lights_on_verify_unhandled | bool(false)))
+                             and has_value(lights_on_verify_attempts)
+                             and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
                     sequence:
                       - action: input_number.set_value
                         target:
@@ -1548,6 +1575,23 @@ actions:
                   - condition: template
                     value_template: "{{ lights_on_verify_configured }}"
                 sequence:
+                  # Leave on-attempts > 0 if on-verify was active or unhandled before
+                  # cancelling, so a skipped Lights ON keeps the cycle unconfirmed.
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: >-
+                              {{ ((lights_on_verify_active | bool(false))
+                                  or (lights_on_verify_unhandled | bool(false)))
+                                 and has_value(lights_on_verify_attempts)
+                                 and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 1
+                    default: []
                   - action: timer.cancel
                     target:
                       entity_id: "{{ lights_on_verify_t }}"
@@ -1890,13 +1934,15 @@ actions:
                   - condition: template
                     value_template: "{{ lights_on_verify_configured }}"
                 sequence:
-                  # Leave on-attempts > 0 if on-verify was active (set before cancel for mode:restart safety).
+                  # Leave on-attempts > 0 if on-verify was active or unhandled (set before cancel for mode:restart safety).
                   - choose:
                       - conditions:
                           - condition: template
                             value_template: >-
-                              {{ (lights_on_verify_active | bool(false))
-                                 and ((states(lights_on_verify_attempts) | int(0)) == 0) }}
+                              {{ ((lights_on_verify_active | bool(false))
+                                  or (lights_on_verify_unhandled | bool(false)))
+                                 and has_value(lights_on_verify_attempts)
+                                 and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
                         sequence:
                           - action: input_number.set_value
                             target:

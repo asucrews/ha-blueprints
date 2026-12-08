@@ -87,20 +87,33 @@ Controls lights and fan for a single room based on occupancy state changes from
     (default), `persistent_notification.create` posts a notification with a
     stable per-automation `notification_id` naming the automation and each
     unconfirmed light (dismissed on the next confirmed turn-on).
-  - Pending or failed on-verify (`lights_on_verify_timer` active or
-    `on_verify_attempts > 0`) prevents `manual_off_hold` so quick re-entry
-    after vacancy still attempts to turn lights on. `vacancy_began` (and the
-    `lights_off_delay` 0 immediate path) cancels `lights_on_verify_timer` while
-    leaving `on_verify_attempts > 0` (setting `1` if `0`); `on_verify_attempts`
-    resets to `0` only in `lights_off`, `manual_hold_release` clear,
-    `occupied_on` (before a new turn-on or when all lights are already `on`),
-    confirmed `lights_on_verify_done`, and startup cleanup.
+  - Pending, unhandled-expiry (`lights_on_verify_timer` `idle` with
+    `last_changed` under 5 s ago, `on_verify_attempts` at `0`, and not every
+    listed light `on`), or failed on-verify (`lights_on_verify_timer` active,
+    unhandled-expiry, or `on_verify_attempts > 0`) prevents `manual_off_hold`
+    so quick re-entry after vacancy still attempts to turn lights on. Both
+    vacancy guards (`vacancy_began` and the `lights_off_delay` 0 immediate path)
+    and the timer cancel at the top of `occupied_on` set `on_verify_attempts`
+    to `1` when it is `0` and `lights_on_verify_timer` is active or unhandled,
+    before cancelling `lights_on_verify_timer`. `on_verify_attempts` resets to
+    `0` only in `lights_off`, `manual_hold_release` clear, `occupied_on` (when
+    starting a new turn-on or when all lights are already `on`), confirmed
+    `lights_on_verify_done`, and startup cleanup.
   - **Accepted limits (on-verify):**
     - With on-verify on, `auto_tag_lights` is set before the turn-on call,
       while fan-on and cooldown steps still run after the call; if a turn-on
       call blocks past `lights_on_verify_delay` and `lights_on_verify_done`
       restarts the run, those post-call fan and cooldown steps can be skipped
       for that entry.
+    - If a person turns a light off inside the first verify window and the room
+      goes vacant within 5 s of that check (while `lights_on_verify_timer` is
+      `idle` under 5 s ago with `on_verify_attempts` at `0` and not every
+      listed light `on`), quick re-entry turns the lights on instead of holding
+      (errs toward light on).
+    - An occupancy recovery (`unavailable` → `on`) re-runs `occupied_on` and
+      moves `occupied_effective`'s `last_changed` cutoff forward, so a light a
+      person turned off earlier in the cycle can be retried (v3.5.1 also turned
+      it back on in that case).
     - A light that comes on late after a failed on-verify leaves
       `on_verify_attempts > 0`, so a person's off during that occupancy cycle
       does not hold until the next cycle (the late light still turns off at
@@ -177,8 +190,10 @@ Controls lights and fan for a single room based on occupancy state changes from
   (neither `soft_off_timer` nor `lights_verify_timer` is active or just finished
   with its finish step not yet run — `idle` with `last_changed` under 5 s ago
   and `auto_tag_lights` still `on`, or time-only if unset), and (when
-  on-verify is enabled and configured) `lights_on_verify_timer` not active with
-  `on_verify_attempts` at `0`. Checking that the
+  on-verify is enabled and configured) `lights_on_verify_timer` not active and
+  not unhandled (`idle` under 5 s ago with `on_verify_attempts` at `0` and not
+  every listed light `on`) with `on_verify_attempts` at `0` (and both helpers
+  having valid values). Checking that the
   timer just finished with its finish step not yet run (tag still on) closes
   both the soft-off-to-verify handoff race (occupancy returning between
   `soft_off_timer` going `idle` and `soft_off_done` arming `lights_verify_timer`)
