@@ -112,7 +112,7 @@ python blueprints/automation/witb_plus_actions_lights_fan/v2/generate_witb_plus_
 
 - `on_debounce` (default: `00:00:00`): occupancy ON debounce.
 - `cooldown_timer` (default: empty): optional ON action cooldown timer.
-- `cooldown_duration` (default: `00:00:30`): cooldown duration. Use at least 5 s when soft-off or off-verify is enabled (see the 5 s auto-off guard).
+- `cooldown_duration` (default: `00:00:30`): cooldown duration. In v3, use at least 6 s when soft-off or off-verify is enabled to mitigate the 5 s auto-off guard re-applying lights on quick leave and return (does not cover runs interrupted before cooldown starts or Home Assistant restarts).
 
 ## Hook Payload Contract (v3.1.0+, updated v3.3.0)
 

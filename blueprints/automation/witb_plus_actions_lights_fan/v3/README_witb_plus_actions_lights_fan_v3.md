@@ -199,11 +199,14 @@ Controls lights and fan for a single room based on occupancy state changes from
     `lights_claim_if_already_on` (unchanged; a 10% dim does not move
     `last_changed`).
   - **Cooldown with soft-off / off-verify (v3.6.1+):** configure
-    `cooldown_timer` with `cooldown_duration` of at least 5 s whenever soft-off
-    or off-verify is enabled; otherwise, leaving and returning within 5 s of an
-    `occupied_on` timer cancel falls inside the 5 s recently-finished auto-off
-    guard and can re-apply the day/night light level (startup config validation
-    warns if unset or under 5 s).
+    `cooldown_timer` with `cooldown_duration` of at least 6 s (5 s guard window
+    plus 1 s for whole-second timer truncation) whenever soft-off or off-verify
+    is enabled; otherwise, leaving and returning within 5 s of an `occupied_on`
+    timer cancel falls inside the 5 s recently-finished auto-off guard and can
+    re-apply the day/night light level (startup config validation warns if
+    unset or under 6 s). This is a mitigation, not a guarantee: if an
+    `occupied_on` run is interrupted before starting cooldown, or across a Home
+    Assistant restart, quick re-entry can still reach the 5 s window.
   Because each configured entity's state in
   `lights` is checked directly, a light group reporting `on` with only some
   member lights on counts as already on and is not turned on when no automatic
