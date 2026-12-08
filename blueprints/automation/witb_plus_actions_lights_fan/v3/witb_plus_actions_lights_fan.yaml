@@ -62,7 +62,8 @@ blueprint:
       • On-verify (opt-in, default off): when lights_on_verify_enabled,
         lights_on_verify_timer, and lights_on_verify_attempts_helper are all
         configured and occupied_on actually turns lights on, sets on-attempts to
-        0 and arms lights_on_verify_timer before the service call. On timer
+        0, turns auto_tag_lights on (if configured), and arms
+        lights_on_verify_timer before the service call. On timer
         expiry while occupied, checks each listed light against cutoff =
         floor(leg_end) - leg_length ('on', or 'off' with last_changed >= cutoff
         is confirmed; unavailable/unknown are not confirmed). Retries only
@@ -1600,6 +1601,17 @@ actions:
                               entity_id: "{{ lights_on_verify_attempts }}"
                             data:
                               value: 0
+                          # Set auto_tag_lights and arm timer BEFORE the turn-on call so a
+                          # blocking call restarted by lights_on_verify_done keeps ownership.
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ auto_tag_lights != '' }}"
+                                sequence:
+                                  - action: input_boolean.turn_on
+                                    target:
+                                      entity_id: "{{ auto_tag_lights }}"
+                            default: []
                           - action: timer.start
                             target:
                               entity_id: "{{ lights_on_verify_t }}"
@@ -2605,6 +2617,15 @@ actions:
                   - choose:
                       - conditions:
                           - condition: template
+                            value_template: "{{ auto_tag_lights != '' and is_state(auto_tag_lights, 'off') }}"
+                        sequence:
+                          - action: input_boolean.turn_on
+                            target:
+                              entity_id: "{{ auto_tag_lights }}"
+                    default: []
+                  - choose:
+                      - conditions:
+                          - condition: template
                             value_template: "{{ lights_on_script != '' }}"
                         sequence:
                           - action: script.turn_on
@@ -2651,9 +2672,9 @@ actions:
                                   {%- set fn = state_attr(eid, 'friendly_name') -%}
                                   {%- set st = states(eid) -%}
                                   {%- if fn is string and fn | length > 0 and fn != eid -%}
-                                    {%- set ns.lines = ns.lines + ['• ' ~ fn ~ ' (' ~ eid ~ '): ' ~ st] -%}
+                                    {%- set ns.lines = ns.lines + ['- ' ~ fn ~ ' (' ~ eid ~ '): ' ~ st] -%}
                                   {%- else -%}
-                                    {%- set ns.lines = ns.lines + ['• ' ~ eid ~ ': ' ~ st] -%}
+                                    {%- set ns.lines = ns.lines + ['- ' ~ eid ~ ': ' ~ st] -%}
                                   {%- endif -%}
                                 {%- endfor -%}
                                 {{ ns.lines | join('\n') }}
@@ -2662,7 +2683,7 @@ actions:
                               title: "WITB+ Actions: Light turn-on failed ({{ _auto_name }})"
                               message: >-
                                 {{ _auto_name }} could not confirm lights turned on after {{ _on_max | int(0) }}
-                                {{ 'retry' if (_on_max | int(0)) == 1 else 'retries' }}. Still unconfirmed:{{ '\n' ~ _unconfirmed_labels }}
+                                {{ 'retry' if (_on_max | int(0)) == 1 else 'retries' }}. Still unconfirmed:{{ '\n\n' ~ _unconfirmed_labels }}
                               notification_id: "{{ lights_on_verify_notification_id }}"
                     default: []
 

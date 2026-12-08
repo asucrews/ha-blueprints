@@ -30,11 +30,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
     notification when retries run out.
 - **`occupied_on` arming & already-on dismissal:**
   - When on-verify is enabled and configured and `_lights_to_turn_on` is
-    non-empty, `occupied_on` sets `lights_on_verify_attempts_helper` to `0` and
-    starts `lights_on_verify_timer` (`lights_on_verify_delay`) in that order
+    non-empty, `occupied_on` sets `lights_on_verify_attempts_helper` to `0`,
+    turns `auto_tag_lights` `on` (if set), and starts
+    `lights_on_verify_timer` (`lights_on_verify_delay`) in that order
     **before** calling `light.turn_on` or `lights_on_script` (restart-safe
-    under `mode: restart`). `auto_tag_lights` is still set so any late light is
-    turned off at vacancy.
+    under `mode: restart`, preserving ownership even if a blocking turn-on call
+    outlasts the verify delay).
   - When on-verify is enabled and configured and every listed light is already
     `on` at `occupied_on` (including when `lights_claim_if_already_on` is
     `false`), any pending on-verify timer is cancelled, `on_verify_attempts` is
@@ -57,7 +58,8 @@ Format: `[version] — date — summary`, followed by itemized changes.
     `on_verify_attempts > 0` (setting `1` if `0`).
   - **Unconfirmed remain with retries left (`attempts < retries`):**
     increments `on_verify_attempts`, restarts `lights_on_verify_timer`
-    (`lights_on_verify_retry_interval`) before the service call, and re-sends
+    (`lights_on_verify_retry_interval`), ensures `auto_tag_lights` is `on` (if
+    set and currently `off`) before the service call, and re-sends
     `light.turn_on` or `lights_on_script` (`reason: on_verify_retry`) to only
     the unconfirmed lights.
   - **Retries exhausted (`attempts >= retries`):** sets `on_verify_attempts` to
@@ -83,6 +85,10 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ### Known limits
 
+- With on-verify on, `auto_tag_lights` is set before the turn-on call, while
+  fan-on and cooldown steps still run after the call; if a turn-on call blocks
+  past `lights_on_verify_delay` and `lights_on_verify_done` restarts the run,
+  those post-call fan and cooldown steps can be skipped for that entry.
 - A light that comes on late after a failed on-verify leaves
   `on_verify_attempts > 0`, so a person turning it off during that occupancy
   cycle does not create a manual-off hold until the next cycle (the late light is

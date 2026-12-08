@@ -45,9 +45,12 @@ Controls lights and fan for a single room based on occupancy state changes from
   identical to v3.5.1):
   - When `occupied_on` actually sends lights ON (`_lights_to_turn_on` non-empty,
     either via `light.turn_on` or `lights_on_script`), it sets
-    `on_verify_attempts` to `0` and starts `lights_on_verify_timer` (default
-    `5 s`) before the service call (restart-safe under `mode: restart`).
-    `auto_tag_lights` is still set so any late light turns off at vacancy.
+    `on_verify_attempts` to `0`, turns `auto_tag_lights` `on` (if set), and
+    starts `lights_on_verify_timer` (default `5 s`) in that order before the
+    service call (restart-safe under `mode: restart`). Because
+    `auto_tag_lights` is set before the call, ownership is preserved even if a
+    blocking turn-on call outlasts `lights_on_verify_delay` and
+    `lights_on_verify_done` restarts the run.
   - When `lights_on_verify_timer` finishes while `occupied_effective` is `on`
     (`lights_on_verify_done`), the blueprint computes `cutoff = floor(leg_end) -
     leg_length` (`leg_end` from `trigger.event.data.finished_at`, else
@@ -67,7 +70,8 @@ Controls lights and fan for a single room based on occupancy state changes from
     if `0`).
   - Otherwise, while `attempts < lights_on_verify_retries` (default `2`), it
     increments `on_verify_attempts`, restarts `lights_on_verify_timer`
-    (`lights_on_verify_retry_interval`, default `10 s`) before the service call,
+    (`lights_on_verify_retry_interval`, default `10 s`), turns
+    `auto_tag_lights` `on` (if set and currently `off`) before the service call,
     and retries **only** the unconfirmed lights (passing `reason:
     on_verify_retry` when `lights_on_script` is used).
   - When retries run out (`attempts >= retries`), `on_verify_attempts` is left
@@ -84,6 +88,11 @@ Controls lights and fan for a single room based on occupancy state changes from
     `occupied_on` (before a new turn-on or when all lights are already `on`),
     confirmed `lights_on_verify_done`, and startup cleanup.
   - **Accepted limits (on-verify):**
+    - With on-verify on, `auto_tag_lights` is set before the turn-on call,
+      while fan-on and cooldown steps still run after the call; if a turn-on
+      call blocks past `lights_on_verify_delay` and `lights_on_verify_done`
+      restarts the run, those post-call fan and cooldown steps can be skipped
+      for that entry.
     - A light that comes on late after a failed on-verify leaves
       `on_verify_attempts > 0`, so a person's off during that occupancy cycle
       does not hold until the next cycle (the late light still turns off at
