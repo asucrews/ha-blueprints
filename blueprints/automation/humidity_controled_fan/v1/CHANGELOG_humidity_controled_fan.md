@@ -8,6 +8,17 @@ see the sections at the bottom of this file.
 
 ---
 
+## [1.1.2] — 2026-12-08
+
+### Fixed
+- **Fixed `_in_night_window` boolean fallback branch (#32):** replaced bare
+  `false` with `{{ false }}` when night mode is disabled so Home Assistant
+  parses `_in_night_window` as native boolean `False` instead of the truthy
+  string `'false'` (which caused `{{ not _in_night_window }}` to evaluate
+  `False` and block `turn_on` when night mode was off).
+
+---
+
 ## [1.1.1] — Unreleased
 
 ### Added

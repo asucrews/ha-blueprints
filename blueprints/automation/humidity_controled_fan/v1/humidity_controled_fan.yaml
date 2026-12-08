@@ -1,7 +1,7 @@
 blueprint:
-  name: Bathroom Fan From Humidity Delta (1.1.1)
+  name: Bathroom Fan From Humidity Delta (1.1.2)
   description: |
-    Version: 1.1.1 — see CHANGELOG_humidity_controled_fan.md for full version history.
+    Version: 1.1.2 — see CHANGELOG_humidity_controled_fan.md for full version history.
 
     Humidity-delta bathroom fan controller for a single room.
 
@@ -222,7 +222,7 @@ actions:
   - variables:
       _in_night_window: >
         {% if not _night_mode %}
-          false
+          {{ false }}
         {% else %}
           {% set s = _night_start %}
           {% set e = _night_end %}
