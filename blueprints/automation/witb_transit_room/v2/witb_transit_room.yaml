@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
-  name: WITB Transit Room (2.0.0)
+  name: WITB Transit Room (2.0.1)
   description: |
-    Version: 2.0.0 — see CHANGELOG_witb_transit_room.md for full version history.
+    Version: 2.0.1 — see CHANGELOG_witb_transit_room.md for full version history.
 
     WITB+ 4.4.0 minus doors, for transit rooms (stairs, hallways, open
     connectors) that have no door to anchor state. Uses PIR motion and optional
@@ -36,8 +36,8 @@ blueprint:
       • Long-running timer prevents permanently stuck occupied states.
       • When it finishes it clears if motion is off, mmWave allows it and no manual
         helper is ON; otherwise it restarts.
-      • Hard deadlock break: clears if motion has been off for 1.5× the failsafe
-        duration AND force_occupied is OFF.
+      • Hard deadlock break: clears if motion is off, motion has been off for
+        1.5× the failsafe duration, AND force_occupied / manual_occupied are OFF.
 
     CONTROLS (priority order)
       1. Automation Override ON → automation does nothing (full manual handoff).
@@ -634,7 +634,7 @@ action:
                       entity_id: "{{ occ }}"
 
               # --- CONDITION B: Hard Deadlock Break ---
-              # Clear if motion has been off for more than 1.5x the failsafe duration.
+              # Clear if motion is off and has been off for more than 1.5x the failsafe duration.
               # Handles unmonitored exits and a stuck mmWave.
               # Guarded against force_on (a forced-occupied room must not be cleared)
               # and manual_on (a connected room is still occupied).
@@ -643,6 +643,8 @@ action:
                     value_template: "{{ not force_on }}"
                   - condition: template
                     value_template: "{{ not manual_on }}"
+                  - condition: template
+                    value_template: "{{ is_state(motion, 'off') }}"
                   - condition: template
                     value_template: >
                       {% set last_m = states(last_motion) %}
