@@ -41,12 +41,16 @@ blueprint:
         `blocker_off`. `mode: restart` is safe because all light and LIFX
         commands are idempotent and a newer event should supersede an earlier
         settle delay.
-      • Only-on targeting (`HL-P14` scoped `expand()` exception): expands
-        configured `lights` (and `trigger.entity_id` on per-light triggers)
-        with `expand(...) | selectattr('state', 'eq', 'on')` immediately before
-        every `light.turn_on` call (after any settle delay or LIFX call), so
-        light groups only target currently-on members and lights that turn off
-        mid-run are never turned back on.
+      • Only-on targeting (`HL-P14` / `HL-P15` scoped `expand()` exception):
+        expands configured `lights` (and `trigger.entity_id` on per-light
+        triggers) immediately before every `light.turn_on` call (after any
+        settle delay or LIFX call), drops any expanded entity that still looks
+        like an aggregate (`entity_id` list attribute, `is_hue_group: true`,
+        or `lights` list attribute), and keeps only `"on"` individual lights.
+        Light groups only target currently-on members and lights that turn off
+        mid-run are never turned back on. When `light.turn_on` is skipped (or
+        aggregates are dropped), the reason is recorded as an aliased no-op
+        trace step even when an independent `lifx_light` call runs.
 
     CONTROLS (priority order)
       1. Automation Override ON, unavailable, or unknown → skips all actions.
@@ -56,7 +60,8 @@ blueprint:
          actions. When the last blocking entity transitions to `"off"`,
          reconciles currently-on lights to the active window state.
       3. Extra Conditions → evaluated in `actions:` before acting (and
-         re-checked after any settle delay).
+         re-checked after any settle delay and after every awaited service
+         call that can lead to another command).
       (Unavailable, unknown, or missing override/blocker entities fail closed
        and stop as a no-op; empty optional inputs pass. A deleted registry UUID
        fails automation validation at load/reload — see KNOWN LIMITS.)
@@ -66,20 +71,28 @@ blueprint:
         `SS-P11`): whole-group paths (`colour_start`, `white_time`, `ha_start`,
         `reloaded`, `override_off`, `blocker_off`, and manual UI runs) cannot
         expand registry UUIDs (`expand()` returns empty) and skip
-        `light.turn_on` with a logged stop reason (independent `lifx_light`
-        calls still run if `lifx_light` is natively `"on"`). Per-light
-        triggers (`turned_on`, `power_restored`, `white_override`) still work
-        when `lights` uses registry UUIDs because Home Assistant provides the
-        resolved `trigger.entity_id` (and expands groups to `"on"` members
-        only). Standard UI entity-ID lists expand normally on all paths.
+        `light.turn_on` with an aliased no-op trace step (and a stop reason if
+        no LIFX call runs; independent `lifx_light` calls still run if
+        `lifx_light` is natively `"on"`). Per-light triggers (`turned_on`,
+        `power_restored`, `white_override`) still work when `lights` uses
+        registry UUIDs because Home Assistant provides the resolved
+        `trigger.entity_id` (and expands groups to `"on"` members only).
+        Standard UI entity-ID lists expand normally on all paths.
       • `override_off` and `blocker_off` trigger when a configured gate entity
         changes `to: "off"` (including from `unavailable` or `unknown`),
         because offline gates fail closed. Reconcile only ever commands lights
         that are already `"on"`.
-      • Light groups: `expand()` flattens Home Assistant light groups into
-        their member entities on every path (including `trigger.entity_id` on
-        per-light triggers), so only members currently `"on"` are commanded
-        directly instead of the group entity.
+      • Light groups and integration groups (Hue rooms/zones): `expand()`
+        flattens Home Assistant light groups into their member entities on
+        every path (including `trigger.entity_id` on per-light triggers), so
+        only members currently `"on"` are commanded directly instead of the
+        group entity. Integration-level groups/aggregates (such as Hue rooms or
+        zones) survive `expand()` without an `entity_id` member list and would
+        otherwise forward `light.turn_on` to all bulbs; any expanded entity
+        with an `entity_id` list attribute, `is_hue_group: true`, or a
+        `lights` list attribute is therefore dropped on all paths with an
+        aliased no-op trace step. List individual lights in `lights`, not
+        integration groups.
       • Deleted registry UUID vs. missing state: Home Assistant rejects a
         deleted or unresolvable entity selected by registry UUID during
         automation validation at load/reload, so the automation will not load
@@ -113,8 +126,10 @@ blueprint:
           name: Lights
           description: >
             Lights to colour during the colour window and switch to white
-            outside it. Only lights that are already "on" are targeted; this
-            automation never turns on a light that is "off".
+            outside it. List individual lights (or HA Light Groups), not
+            integration groups such as Hue rooms/zones. Only lights that are
+            already "on" are targeted; this automation never turns on a light
+            that is "off".
           selector:
             entity:
               filter:
@@ -259,8 +274,8 @@ blueprint:
           name: Extra conditions (optional)
           description: >
             Optional additional conditions evaluated before acting (and
-            re-checked after any settle delay). Leave empty to apply no extra
-            conditions.
+            re-checked after any settle delay or awaited service call leading to
+            another command). Leave empty to apply no extra conditions.
           default: []
           selector:
             condition: {}
@@ -755,37 +770,104 @@ actions:
         continue_on_error: true
         target:
           entity_id: !input lifx_light
+      - if:
+          - condition: not
+            alias: Automation override is not active or offline after lifx.effect_stop
+            conditions:
+              - condition: state
+                entity_id: !input automation_override
+                match: any
+                state:
+                  - "on"
+                  - unknown
+                  - unavailable
+          - condition: not
+            alias: No blocking entity is active or offline after lifx.effect_stop
+            conditions:
+              - condition: state
+                entity_id: !input blocking_entities
+                match: any
+                state:
+                  - "on"
+                  - unknown
+                  - unavailable
+        then:
+          - if:
+              - condition: and
+                alias: Extra conditions after lifx.effect_stop
+                conditions: !input extra_conditions
+            then: []
+            else:
+              - stop: Extra conditions failed after lifx.effect_stop; no-op.
+        else:
+          - stop: >-
+              Automation override or blocking entity became active, offline, or
+              missing during lifx.effect_stop; no-op.
 
-  # Recompute currently-on expanded members immediately before light.turn_on in
-  # both windows (HL-P14: no native match: all fast path). Light groups expand
-  # to currently-on members only; registry UUIDs do not expand and only resolve
-  # via trigger.entity_id (also expanded) on per-light triggers.
+  # Recompute currently-on expanded non-aggregate members immediately before
+  # light.turn_on in both windows (HL-P14/HL-P15). Drop integration aggregates
+  # (entity_id list, is_hue_group: true, or lights list) after expand() on both
+  # whole-group and per-light trigger paths.
   - variables:
-      eval_on_lights: >-
+      eval_light_resolution: >-
         {%- if not has_lights -%}
-          []
+          {{ {'on_lights': [], 'dropped_aggregates': [], 'expanded_count': 0} }}
         {%- else -%}
           {%- set raw = lights_raw | default([], true) -%}
           {%- set items = [raw] if raw is string
               else (raw | list if raw is iterable and raw is not mapping
                     else []) -%}
-          {%- set expanded_on = expand(items)
-              | selectattr('state', 'eq', 'on')
-              | map(attribute='entity_id') | list -%}
-          {%- set trig_on = expand(trigger.entity_id)
-              | selectattr('state', 'eq', 'on')
-              | map(attribute='entity_id') | list
+          {%- set trig_states = expand(trigger.entity_id)
               if trigger_id in ['turned_on', 'power_restored', 'white_override']
                  and trigger is defined and trigger is not none
                  and trigger.entity_id is defined
                  and (trigger.entity_id | string | trim | length > 0)
               else [] -%}
-          {{ (expanded_on + trig_on) | unique | list }}
+          {%- set all_states = (expand(items) | list) + (trig_states | list) -%}
+          {%- set ns = namespace(on_lights=[], dropped=[], seen=[]) -%}
+          {%- for st in all_states -%}
+            {%- if st.entity_id not in ns.seen -%}
+              {%- set ns.seen = ns.seen + [st.entity_id] -%}
+              {%- set attrs = st.attributes | default({}, true) -%}
+              {%- set has_ent_list = 'entity_id' in attrs
+                  and attrs['entity_id'] is iterable
+                  and attrs['entity_id'] is not string
+                  and attrs['entity_id'] is not mapping -%}
+              {%- set is_hue = ('is_hue_group' in attrs)
+                  and (attrs['is_hue_group'] | bool(false)) -%}
+              {%- set has_lights_list = 'lights' in attrs
+                  and attrs['lights'] is iterable
+                  and attrs['lights'] is not string
+                  and attrs['lights'] is not mapping -%}
+              {%- if has_ent_list or is_hue or has_lights_list -%}
+                {%- set ns.dropped = ns.dropped + [st.entity_id] -%}
+              {%- elif st.state == 'on' -%}
+                {%- set ns.on_lights = ns.on_lights + [st.entity_id] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ {'on_lights': ns.on_lights,
+              'dropped_aggregates': ns.dropped,
+              'expanded_count': ns.seen | length} }}
         {%- endif -%}
+      eval_on_lights: "{{ eval_light_resolution['on_lights'] }}"
+      eval_dropped_aggregates: "{{ eval_light_resolution['dropped_aggregates'] }}"
+      eval_expanded_count: "{{ eval_light_resolution['expanded_count'] }}"
 
   - if:
       - condition: template
-        alias: At least one on light resolved
+        alias: Integration group or aggregate light entities were dropped
+        value_template: "{{ (eval_dropped_aggregates | length) > 0 }}"
+    then:
+      - alias: >-
+          Dropped integration group/aggregate lights (list individual lights,
+          not integration groups)
+        variables:
+          eval_skipped_aggregates: "{{ eval_dropped_aggregates }}"
+
+  - if:
+      - condition: template
+        alias: At least one non-aggregate on light resolved
         value_template: "{{ (eval_on_lights | length) > 0 }}"
     then:
       - if:
@@ -802,6 +884,39 @@ actions:
                 - "{{ eval_target_rgb[1] | int }}"
                 - "{{ eval_target_rgb[2] | int }}"
               brightness_pct: "{{ brightness_pct_val | int(100) }}"
+          - if:
+              - condition: not
+                alias: Automation override is not active or offline after RGB turn_on
+                conditions:
+                  - condition: state
+                    entity_id: !input automation_override
+                    match: any
+                    state:
+                      - "on"
+                      - unknown
+                      - unavailable
+              - condition: not
+                alias: No blocking entity is active or offline after RGB turn_on
+                conditions:
+                  - condition: state
+                    entity_id: !input blocking_entities
+                    match: any
+                    state:
+                      - "on"
+                      - unknown
+                      - unavailable
+            then:
+              - if:
+                  - condition: and
+                    alias: Extra conditions after RGB turn_on
+                    conditions: !input extra_conditions
+                then: []
+                else:
+                  - stop: Extra conditions failed after RGB light.turn_on; no-op.
+            else:
+              - stop: >-
+                  Automation override or blocking entity became active, offline,
+                  or missing during RGB light.turn_on; no-op.
         else:
           - action: light.turn_on
             target:
@@ -809,6 +924,40 @@ actions:
             data:
               color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
               brightness_pct: "{{ brightness_pct_val | int(100) }}"
+    else:
+      - choose:
+          - conditions:
+              - condition: template
+                alias: No lights configured
+                value_template: "{{ not has_lights }}"
+            sequence:
+              - alias: "Skipped light.turn_on: no lights configured"
+                variables:
+                  eval_light_skip_reason: no_lights_configured
+          - conditions:
+              - condition: template
+                alias: Configured lights did not expand (registry UUIDs or missing)
+                value_template: "{{ eval_expanded_count == 0 }}"
+            sequence:
+              - alias: >-
+                  Skipped light.turn_on: configured lights did not expand
+                  (registry UUIDs or missing entities)
+                variables:
+                  eval_light_skip_reason: uuid_or_no_expand
+          - conditions:
+              - condition: template
+                alias: Integration group or aggregate lights were dropped
+                value_template: "{{ (eval_dropped_aggregates | length) > 0 }}"
+            sequence:
+              - alias: >-
+                  Skipped light.turn_on: integration groups/aggregates were
+                  dropped and no individual lights are on
+                variables:
+                  eval_light_skip_reason: aggregates_dropped
+        default:
+          - alias: "Skipped light.turn_on: no configured lights are currently on"
+            variables:
+              eval_light_skip_reason: none_on
 
   # Inside colour window: LIFX effect runs after solid colour and
   # independently of whether any `lights` are on.
@@ -852,5 +1001,5 @@ actions:
     else:
       - stop: >-
           No configured lights or eligible LIFX light are currently on (or
-          lights use registry UUIDs that cannot expand); skipping
+          lights use registry UUIDs or dropped integration groups); skipping
           {{ 'colour' if eval_in_colour_window else 'white' }} apply.
