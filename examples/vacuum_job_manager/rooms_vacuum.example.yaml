@@ -13,6 +13,8 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_vacuum.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/vacuum_job_manager/rooms_vacuum.example.yaml --template blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml --dry-run
 
 template: vacuum_job_manager_package_template.yaml
 out: ./packages/vacuum

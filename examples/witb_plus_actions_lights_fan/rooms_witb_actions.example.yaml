@@ -16,10 +16,11 @@
 #   - name: "Living Room"
 #     area: "Living Room"
 #     no_fan: true      # room has no fan
-#     no_lux: true      # no lux gating needed
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_witb_actions.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/witb_plus_actions_lights_fan/rooms_witb_actions.example.yaml --template blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml --dry-run
 
 template: witb_plus_actions_lights_fan_package_template.yaml
 out: ./packages/witb_actions
@@ -36,7 +37,6 @@ rooms:
 
   - name: "Guest Bathroom"
     area: "Guest Bathroom"
-    no_lux: true
 
   - name: "Office"
     area: "Office"

@@ -1,5 +1,5 @@
 # rooms.yaml — Humidity Baseline + Delta Packages
-# Template: bathroom_humidity_baseline_delta_package_template.yaml
+# Template: humidity_controled_fan_package_template.yaml
 #
 # Generates adaptive humidity baseline and delta sensors for fan automation:
 #   sensor.room_slug_humidity_baseline  (EWA adaptive baseline)
@@ -22,8 +22,10 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_humidity.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/humidity_controlled/rooms_humidity.example.yaml --template blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml --dry-run
 
-template: bathroom_humidity_baseline_delta_package_template.yaml
+template: humidity_controled_fan_package_template.yaml
 out: ./packages/humidity
 areas_script: ./assign_areas_humidity.py
 key_suffix: _humidity_delta
