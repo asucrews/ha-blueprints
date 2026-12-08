@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.6.0)
+  name: V3 WITB+ Actions - Lights + Fan (3.6.1)
   description: |
-    Version: 3.6.0 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.6.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -214,7 +214,7 @@ blueprint:
 
         cooldown_duration:
           name: Cooldown duration
-          description: Duration used when starting cooldown_timer.
+          description: Duration used when starting cooldown_timer. Use at least 6 s when soft-off or off-verify is enabled; it reduces the chance of the 5 s auto-off guard re-applying lights after a quick leave and return.
           default: 00:00:30
           selector:
             duration: null
@@ -2806,6 +2806,24 @@ actions:
           - variables:
               _room_id: >-
                 {{ occ | replace('binary_sensor.', '') | replace('_occupied_effective', '') }}
+              _cooldown_raw: !input cooldown_duration
+              _cooldown_s: >-
+                {%- set r = _cooldown_raw -%}
+                {%- if r is mapping -%}
+                  {{ (r.get('days', 0) | float(0) * 86400) + (r.get('hours', 0) | float(0) * 3600) + (r.get('minutes', 0) | float(0) * 60) + (r.get('seconds', 0) | float(0)) + (r.get('milliseconds', 0) | float(0) / 1000) }}
+                {%- elif r is string -%}
+                  {%- set s = r | trim -%}
+                  {%- if ('inf' in s | lower) or ('nan' in s | lower) -%}
+                    0.0
+                  {%- else -%}
+                    {%- set td = as_timedelta(s) -%}
+                    {{ td.total_seconds() if td is not none else (s | float(0)) }}
+                  {%- endif -%}
+                {%- elif r is number and r is not boolean -%}
+                  {{ r | float(0) }}
+                {%- else -%}
+                  0.0
+                {%- endif -%}
               _issues: >-
                 {% set ns = namespace(items=[]) %}
                 {% if lights_soft_off_enabled and soft_off_t == '' %}
@@ -2819,6 +2837,9 @@ actions:
                 {% endif %}
                 {% if (lights_on_verify_enabled | bool(false)) and (lights_on_verify_t == '' or lights_on_verify_attempts == '') %}
                   {% set ns.items = ns.items + ['lights_on_verify_enabled is true but lights_on_verify_timer or lights_on_verify_attempts_helper is not configured (on-verify will be skipped)'] %}
+                {% endif %}
+                {% if ((lights_soft_off_enabled and soft_off_t != '') or (lights_off_verify_enabled and lights_verify_t != '')) and (cooldown_t == '' or (_cooldown_s | float(0)) < 6) %}
+                  {% set ns.items = ns.items + ['cooldown_timer is not configured or cooldown_duration is under 6 s while soft-off or off-verify is used (leaving and returning within 5 s of a cancelled auto-off can re-apply the light level; use a cooldown of at least 6 s, which reduces but does not remove the risk if the run is interrupted)'] %}
                 {% endif %}
                 {% if fan_turn_on_on_occupy and (fan_on_delay_seconds | float(0)) > 0 and fan_on_delay_t == '' %}
                   {% set ns.items = ns.items + ['fan_on_delay > 0 but fan_on_delay_timer is not configured (on-delay will be skipped, fan turns on immediately)'] %}

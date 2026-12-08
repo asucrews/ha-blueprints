@@ -1,6 +1,6 @@
 # WITB+ Actions - Lights + Fan (Legacy v2 Guide)
 
-> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.6.0`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty, `lights_on_script` receives only lights that are not already `on` (and is skipped when all listed lights are already `on`), excludes person re-ons (`on` with `last_changed >= latest_off + 2 s`) when `lights_verify_timer` is `active` (and not soft-off) and its cutoff (`floor(as_timestamp(finishes_at)) - duration + 2 s`) can be derived, or passes all listed lights during the verify recently-finished `idle` window, when `soft_off_timer` is in flight, or when the verify cutoff cannot be derived; in `v3.6.0+`, opt-in on-verify retries pass `reason: on_verify_retry` with only the unconfirmed lights.
+> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.6.1`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty, `lights_on_script` receives only lights that are not already `on` (and is skipped when all listed lights are already `on`), excludes person re-ons (`on` with `last_changed >= latest_off + 2 s`) when `lights_verify_timer` is `active` (and not soft-off) and its cutoff (`floor(as_timestamp(finishes_at)) - duration + 2 s`) can be derived, or passes all listed lights during the verify recently-finished `idle` window, when `soft_off_timer` is in flight, or when the verify cutoff cannot be derived; in `v3.6.0+`, opt-in on-verify retries pass `reason: on_verify_retry` with only the unconfirmed lights.
 
 ## Scope
 
@@ -112,7 +112,7 @@ python blueprints/automation/witb_plus_actions_lights_fan/v2/generate_witb_plus_
 
 - `on_debounce` (default: `00:00:00`): occupancy ON debounce.
 - `cooldown_timer` (default: empty): optional ON action cooldown timer.
-- `cooldown_duration` (default: `00:00:30`): cooldown duration.
+- `cooldown_duration` (default: `00:00:30`): cooldown duration. In v3, use at least 6 s when soft-off or off-verify is enabled to mitigate the 5 s auto-off guard re-applying lights on quick leave and return (does not cover runs interrupted before cooldown starts or Home Assistant restarts).
 
 ## Hook Payload Contract (v3.1.0+, updated v3.3.0)
 

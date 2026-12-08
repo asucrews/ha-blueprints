@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.6.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.6.1)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -198,6 +198,15 @@ Controls lights and fan for a single room based on occupancy state changes from
     listed lights are restored to the day/night level regardless of
     `lights_claim_if_already_on` (unchanged; a 10% dim does not move
     `last_changed`).
+  - **Cooldown with soft-off / off-verify (v3.6.1+):** configure
+    `cooldown_timer` with `cooldown_duration` of at least 6 s (5 s guard window
+    plus 1 s for whole-second timer truncation) whenever soft-off or off-verify
+    is enabled; otherwise, leaving and returning within 5 s of an `occupied_on`
+    timer cancel falls inside the 5 s recently-finished auto-off guard and can
+    re-apply the day/night light level (startup config validation warns if
+    unset or under 6 s). This is a mitigation, not a guarantee: if an
+    `occupied_on` run is interrupted before starting cooldown, or across a Home
+    Assistant restart, quick re-entry can still reach the 5 s window.
   Because each configured entity's state in
   `lights` is checked directly, a light group reporting `on` with only some
   member lights on counts as already on and is not turned on when no automatic
