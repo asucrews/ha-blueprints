@@ -26,22 +26,30 @@ blueprint:
         optional `blinds` (if any is `"open"`), checking curtains and blinds
         independently.
       • Recovery & reconcile (`ha_start`, `reloaded`, `override_off`,
-        `blocker_off`, and manual UI runs): close-only. Checks `sun.sun` at that
-        moment; if `elevation` is below `close_sun_elevation` and either
-        `rising` is `false` or current local time is before the earlier of
-        `weekday_open_time` and `weekend_open_time`, runs the close sequence.
-        Never opens covers on restart, reload, gating release, or manual run.
-      • Retries (`retry_count`, `retry_interval`): `retry_count` (default `3`)
-        counts the total send attempts including the initial send (default `3`
-        sends at `0`, `7.5`, and `15` min). After each send before the final
-        attempt, waits up to `retry_interval` (minimum 1 minute; values below
-        1 minute are floored to 1 minute) for pending groups to reach the
-        target state, stopping early as soon as no configured healthy group
-        still needs action (or if override/blockers activate). If one group
-        reaches target mid-window while its sibling still needs action, the loop
-        still waits out the deadline before re-sending to the remaining group.
-        On timeout, re-checks controls (and `open_conditions` for opening) and
-        re-sends only to groups that still report `"closed"` (when opening) or
+        `blocker_off`, and manual UI runs): close-only, single send with no
+        retry loop. Checks `sun.sun` at that moment; if `elevation` is below
+        `close_sun_elevation` and either `rising` is `false` or current local
+        time is before the earlier of `weekday_open_time` and
+        `weekend_open_time`, sends the close sequence once and ends
+        immediately (never holds the `mode: single` slot across a retry wait
+        or past a scheduled morning open). Never opens covers on restart,
+        reload, gating release, or manual run.
+      • Retries (`retry_count`, `retry_interval`): apply only to scheduled
+        `weekday_open`, `weekend_open`, and `evening_close` triggers (never to
+        recovery triggers). `retry_count` (default `3`) counts the total send
+        attempts including the initial send (default `3` sends at `0`, `7.5`,
+        and `15` min). `curtains` and `blinds` run in independent per-group
+        branches (`parallel:`): any group skipped (unavailable, unknown, or
+        missing) or already at target on the first send of a run is excluded
+        from that run's retry checks and sends. For each group that received
+        an initial send, after each send before the final attempt, that group's
+        branch waits up to `retry_interval` (minimum 1 minute; values below
+        1 minute are floored to 60 seconds) for its covers to leave `"closed"`
+        (open) or `"open"` (close), stopping its own branch early as soon as
+        its covers leave that state or if override/blockers activate, without
+        waiting for or disturbing its sibling. On timeout, re-checks controls
+        (and `open_conditions` for opening) and fresh group availability, and
+        re-sends only if that group still reports `"closed"` (when opening) or
         `"open"` (when closing).
       • Availability safety: all input cover and `workday_sensor` checks use
         native `condition: state` (supporting entity registry UUIDs). If any
@@ -94,27 +102,31 @@ blueprint:
       • Unavailable/unknown/missing cover groups: if any entity in a group is
         `unavailable`, `unknown`, or missing, that entire group is skipped
         without acting (and recorded in the trace at that group's availability
-        check) while a healthy sibling group still runs. A group unavailable at
-        startup stays as-is until the next qualifying trigger.
-      • Retry stopping condition, sibling wait, and wakeup cap: checks
-        `"closed"` (on open) or `"open"` (on close), so a cover reporting
-        `"opening"` or `"closing"` at a retry boundary is treated as no longer
-        needing a re-send. When one group reaches target mid-window while the
-        sibling still needs action, the loop still waits out the full
-        `retry_interval` deadline before re-sending to the remaining group
-        (unless that group also finishes or gating activates). `retry_interval`
+        check) while a healthy sibling group still runs. A group skipped (or
+        already at target) on the first send of a run stays excluded from that
+        run's retry checks and sends until the next qualifying trigger.
+      • Retry stopping condition, per-group independence, and wakeup cap:
+        checks `"closed"` (on open) or `"open"` (on close), so a cover
+        reporting `"opening"` or `"closing"` at a retry boundary is treated as
+        no longer needing a re-send. `curtains` and `blinds` retry in
+        independent `parallel:` branches, so one group reaching target stops
+        its own branch early without waiting for its sibling. `retry_interval`
         is floored to a minimum of 1 minute (`60` seconds); each wait window
         caps cover-state wakeups at `20` and then waits out any remaining time
         until the deadline while watching override/blockers.
       • Runs in `mode: single` (`max_exceeded: silent`): overlapping triggers
-        while a run (including its retry window, default up to 15 min) is
-        active are dropped silently. With overlapping morning/evening times, a
-        close trigger during an active morning retry loop would be dropped.
-      • A manual Run from the UI takes the close-only reconcile path (closing
-        any open covers only when `sun.sun` `elevation < close_sun_elevation`
-        and either `rising` is `false` or current local time is before the
-        earlier of `weekday_open_time` and `weekend_open_time`, while enforcing
-        override, blocking entities, and `extra_conditions`).
+        while a run (including a scheduled run's retry window, default up to
+        15 min) is active are dropped silently. Recovery triggers (`ha_start`,
+        `reloaded`, `override_off`, `blocker_off`, `manual`) never enter a
+        retry loop and exit immediately after at most one close send. With
+        overlapping morning/evening times, a close trigger during an active
+        morning retry loop would be dropped.
+      • A manual Run from the UI takes the close-only reconcile path (sending
+        close once with no retry loop when `sun.sun`
+        `elevation < close_sun_elevation` and either `rising` is `false` or
+        current local time is before the earlier of `weekday_open_time` and
+        `weekend_open_time`, while enforcing override, blocking entities, and
+        `extra_conditions`).
       • Tilt-only blinds (such as SwitchBot Blind Tilt) can report `"closed"`
         at both tilt extremes (`0` and `100`) and `"open"` near `50`, so
         `blinds` always receive `cover.set_cover_tilt_position` using
@@ -621,329 +633,199 @@ actions:
                         alias: Open-only conditions
                         conditions: !input open_conditions
                     then:
-                      - if:
-                          - condition: template
-                            alias: Curtains are configured
-                            value_template: "{{ has_curtains }}"
-                        then:
-                          - if:
-                              - condition: not
-                                alias: >-
-                                  No curtain is unavailable, unknown, or missing
-                                conditions:
-                                  - condition: state
-                                    entity_id: !input curtains
-                                    match: any
-                                    state:
-                                      - unavailable
-                                      - unknown
-                            then:
+                      # Run curtains and blinds in independent parallel branches
+                      # so each group's retry eligibility is scoped strictly to
+                      # its own first send without HA 2025.4 outer variable
+                      # propagation.
+                      - parallel:
+                          - sequence:
                               - if:
-                                  - condition: state
-                                    alias: At least one curtain is closed
-                                    entity_id: !input curtains
-                                    match: any
-                                    state: "closed"
-                                then:
-                                  - action: cover.open_cover
-                                    target:
-                                      entity_id: !input curtains
-                            else:
-                              - alias: Skipped unavailable, unknown, or missing curtain group
-                                variables:
-                                  curtains_skipped_reason: unavailable_unknown_or_missing
-                      - if:
-                          - condition: template
-                            alias: Blinds are configured
-                            value_template: "{{ has_blinds }}"
-                        then:
-                          - if:
-                              - condition: not
-                                alias: >-
-                                  No blind is unavailable, unknown, or missing
-                                conditions:
-                                  - condition: state
-                                    entity_id: !input blinds
-                                    match: any
-                                    state:
-                                      - unavailable
-                                      - unknown
-                            then:
-                              - if:
-                                  - condition: state
-                                    alias: At least one blind is closed
-                                    entity_id: !input blinds
-                                    match: any
-                                    state: "closed"
-                                then:
-                                  - action: cover.set_cover_tilt_position
-                                    target:
-                                      entity_id: !input blinds
-                                    data:
-                                      tilt_position: "{{ blind_open_tilt_val }}"
-                            else:
-                              - alias: Skipped unavailable, unknown, or missing blind group
-                                variables:
-                                  blinds_skipped_reason: unavailable_unknown_or_missing
-                      - if:
-                          - condition: or
-                            alias: At least one healthy cover group still needs opening
-                            conditions:
-                              - condition: and
-                                conditions:
                                   - condition: template
+                                    alias: Curtains are configured
                                     value_template: "{{ has_curtains }}"
-                                  - condition: not
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input curtains
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                  - condition: state
-                                    entity_id: !input curtains
-                                    match: any
-                                    state: "closed"
-                              - condition: and
-                                conditions:
-                                  - condition: template
-                                    value_template: "{{ has_blinds }}"
-                                  - condition: not
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input blinds
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                  - condition: state
-                                    entity_id: !input blinds
-                                    match: any
-                                    state: "closed"
-                        then:
-                          - if:
-                              - condition: template
-                                alias: Retries are enabled
-                                value_template: "{{ (retry_loops_val | int(0)) > 0 }}"
-                            then:
-                              - repeat:
-                                  count: "{{ retry_loops_val | int(0) }}"
-                                  sequence:
-                                    - variables:
-                                        wait_deadline_ts: >-
-                                          {{ now().timestamp() + (retry_interval_sec | float(450)) }}
-                                    - repeat:
-                                        while:
-                                          - condition: template
-                                            alias: Wait window has time remaining
-                                            value_template: >-
-                                              {{ now().timestamp() < (wait_deadline_ts | float(0))
-                                                 and repeat.index <= 20 }}
-                                        sequence:
+                                then:
+                                  - if:
+                                      - condition: not
+                                        alias: >-
+                                          No curtain is unavailable, unknown,
+                                          or missing
+                                        conditions:
+                                          - condition: state
+                                            entity_id: !input curtains
+                                            match: any
+                                            state:
+                                              - unavailable
+                                              - unknown
+                                    then:
+                                      - if:
+                                          - condition: state
+                                            alias: At least one curtain is closed
+                                            entity_id: !input curtains
+                                            match: any
+                                            state: "closed"
+                                        then:
+                                          - action: cover.open_cover
+                                            target:
+                                              entity_id: !input curtains
                                           - if:
-                                              - condition: or
-                                                alias: >-
-                                                  At least one healthy cover group still needs opening
-                                                conditions:
-                                                  - condition: and
-                                                    conditions:
-                                                      - condition: template
-                                                        value_template: "{{ has_curtains }}"
-                                                      - condition: not
-                                                        conditions:
-                                                          - condition: state
-                                                            entity_id: !input curtains
-                                                            match: any
-                                                            state:
-                                                              - unavailable
-                                                              - unknown
-                                                      - condition: state
-                                                        entity_id: !input curtains
-                                                        match: any
-                                                        state: "closed"
-                                                  - condition: and
-                                                    conditions:
-                                                      - condition: template
-                                                        value_template: "{{ has_blinds }}"
-                                                      - condition: not
-                                                        conditions:
-                                                          - condition: state
-                                                            entity_id: !input blinds
-                                                            match: any
-                                                            state:
-                                                              - unavailable
-                                                              - unknown
-                                                      - condition: state
-                                                        entity_id: !input blinds
-                                                        match: any
-                                                        state: "closed"
+                                              - condition: template
+                                                alias: Retries are enabled
+                                                value_template: >-
+                                                  {{ (retry_loops_val | int(0)) > 0 }}
                                             then:
-                                              - wait_for_trigger:
-                                                  - trigger: state
-                                                    id: curtains_changed
-                                                    enabled: "{{ has_curtains }}"
-                                                    entity_id: !input curtains
-                                                    to:
-                                                      - "open"
-                                                      - unavailable
-                                                      - unknown
-                                                  - trigger: state
-                                                    id: blinds_changed
-                                                    enabled: "{{ has_blinds }}"
-                                                    entity_id: !input blinds
-                                                    to:
-                                                      - "open"
-                                                      - unavailable
-                                                      - unknown
-                                                  - trigger: state
-                                                    id: control_active
-                                                    enabled: "{{ has_automation_override }}"
-                                                    entity_id: !input automation_override
-                                                    to: "on"
-                                                  - trigger: state
-                                                    id: blocker_active
-                                                    enabled: "{{ has_blocking_entities }}"
-                                                    entity_id: !input blocking_entities
-                                                    to: "on"
-                                                timeout:
-                                                  seconds: >-
-                                                    {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                                continue_on_timeout: true
-                                              - if:
-                                                  - condition: template
-                                                    alias: Override or blocker became active while waiting
-                                                    value_template: >-
-                                                      {{ wait.trigger is not none
-                                                         and wait.trigger.id in ['control_active', 'blocker_active'] }}
-                                                then:
-                                                  - stop: >-
-                                                      Automation override or blocking entity became active;
-                                                      stopping open retries.
-                                              - if:
-                                                  - condition: template
-                                                    alias: Wait timed out before deadline timestamp
-                                                    value_template: >-
-                                                      {{ wait.trigger is none
-                                                         and now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                                then:
-                                                  - delay:
-                                                      seconds: >-
-                                                        {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                            else:
-                                              - stop: >-
-                                                  All healthy cover groups opened (or became
-                                                  unavailable/missing); stopping retries early.
-                                    - if:
-                                        - condition: template
-                                          alias: Inner wakeup limit reached before open wait deadline
-                                          value_template: >-
-                                            {{ now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                      then:
-                                        - wait_for_trigger:
-                                            - trigger: state
-                                              id: control_active
-                                              enabled: "{{ has_automation_override }}"
-                                              entity_id: !input automation_override
-                                              to: "on"
-                                            - trigger: state
-                                              id: blocker_active
-                                              enabled: "{{ has_blocking_entities }}"
-                                              entity_id: !input blocking_entities
-                                              to: "on"
-                                          timeout:
-                                            seconds: >-
-                                              {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                          continue_on_timeout: true
-                                        - if:
-                                            - condition: template
-                                              alias: Override or blocker became active while waiting out open deadline
-                                              value_template: >-
-                                                {{ wait.trigger is not none
-                                                   and wait.trigger.id in ['control_active', 'blocker_active'] }}
-                                          then:
-                                            - stop: >-
-                                                Automation override or blocking entity became active;
-                                                stopping open retries.
-                                        - if:
-                                            - condition: template
-                                              alias: Open wait still before deadline timestamp
-                                              value_template: >-
-                                                {{ now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                          then:
-                                            - delay:
-                                                seconds: >-
-                                                  {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                    - if:
-                                        - condition: or
-                                          alias: At least one healthy cover group still needs opening
-                                          conditions:
-                                            - condition: and
-                                              conditions:
-                                                - condition: template
-                                                  value_template: "{{ has_curtains }}"
-                                                - condition: not
-                                                  conditions:
-                                                    - condition: state
-                                                      entity_id: !input curtains
-                                                      match: any
-                                                      state:
-                                                        - unavailable
-                                                        - unknown
-                                                - condition: state
-                                                  entity_id: !input curtains
-                                                  match: any
-                                                  state: "closed"
-                                            - condition: and
-                                              conditions:
-                                                - condition: template
-                                                  value_template: "{{ has_blinds }}"
-                                                - condition: not
-                                                  conditions:
-                                                    - condition: state
-                                                      entity_id: !input blinds
-                                                      match: any
-                                                      state:
-                                                        - unavailable
-                                                        - unknown
-                                                - condition: state
-                                                  entity_id: !input blinds
-                                                  match: any
-                                                  state: "closed"
-                                      then:
-                                        - if:
-                                            - condition: not
-                                              alias: Automation override is not active
-                                              conditions:
-                                                - condition: state
-                                                  entity_id: !input automation_override
-                                                  match: any
-                                                  state: "on"
-                                            - condition: not
-                                              alias: No blocking entity is active
-                                              conditions:
-                                                - condition: state
-                                                  entity_id: !input blocking_entities
-                                                  match: any
-                                                  state: "on"
-                                          then:
-                                            - if:
-                                                - condition: and
-                                                  alias: Extra conditions
-                                                  conditions: !input extra_conditions
-                                                - condition: and
-                                                  alias: Open-only conditions
-                                                  conditions: !input open_conditions
-                                              then:
-                                                - if:
-                                                    - condition: template
-                                                      alias: Curtains are configured
-                                                      value_template: "{{ has_curtains }}"
-                                                  then:
+                                              - repeat:
+                                                  count: "{{ retry_loops_val | int(0) }}"
+                                                  sequence:
+                                                    - variables:
+                                                        wait_deadline_ts: >-
+                                                          {{ now().timestamp()
+                                                             + (retry_interval_sec | float(450)) }}
+                                                    - repeat:
+                                                        while:
+                                                          - condition: template
+                                                            alias: Wait window has time remaining
+                                                            value_template: >-
+                                                              {{ now().timestamp()
+                                                                 < (wait_deadline_ts | float(0))
+                                                                 and repeat.index <= 20 }}
+                                                        sequence:
+                                                          - if:
+                                                              - condition: not
+                                                                alias: >-
+                                                                  No curtain is unavailable,
+                                                                  unknown, or missing
+                                                                conditions:
+                                                                  - condition: state
+                                                                    entity_id: !input curtains
+                                                                    match: any
+                                                                    state:
+                                                                      - unavailable
+                                                                      - unknown
+                                                              - condition: state
+                                                                alias: >-
+                                                                  At least one curtain is
+                                                                  still closed
+                                                                entity_id: !input curtains
+                                                                match: any
+                                                                state: "closed"
+                                                            then:
+                                                              - wait_for_trigger:
+                                                                  - trigger: state
+                                                                    id: curtains_changed
+                                                                    entity_id: !input curtains
+                                                                    to:
+                                                                      - "open"
+                                                                      - unavailable
+                                                                      - unknown
+                                                                  - trigger: state
+                                                                    id: control_active
+                                                                    enabled: "{{ has_automation_override }}"
+                                                                    entity_id: !input automation_override
+                                                                    to: "on"
+                                                                  - trigger: state
+                                                                    id: blocker_active
+                                                                    enabled: "{{ has_blocking_entities }}"
+                                                                    entity_id: !input blocking_entities
+                                                                    to: "on"
+                                                                timeout:
+                                                                  seconds: >-
+                                                                    {{ [(wait_deadline_ts | float(0))
+                                                                        - now().timestamp(), 0.001] | max }}
+                                                                continue_on_timeout: true
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Override or blocker became
+                                                                      active while waiting
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is not none
+                                                                         and wait.trigger.id in [
+                                                                           'control_active',
+                                                                           'blocker_active'
+                                                                         ] }}
+                                                                then:
+                                                                  - stop: >-
+                                                                      Automation override or blocking
+                                                                      entity became active; stopping
+                                                                      curtain open retries.
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Wait timed out before
+                                                                      deadline timestamp
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is none
+                                                                         and now().timestamp()
+                                                                         < (wait_deadline_ts | float(0)) }}
+                                                                then:
+                                                                  - delay:
+                                                                      seconds: >-
+                                                                        {{ [(wait_deadline_ts | float(0))
+                                                                            - now().timestamp(), 0.001] | max }}
+                                                            else:
+                                                              - stop: >-
+                                                                  Curtain group opened (or became
+                                                                  unavailable/missing); stopping
+                                                                  curtain retries early.
+                                                    - if:
+                                                        - condition: template
+                                                          alias: >-
+                                                            Inner wakeup limit reached before
+                                                            curtain open wait deadline
+                                                          value_template: >-
+                                                            {{ now().timestamp()
+                                                               < (wait_deadline_ts | float(0)) }}
+                                                      then:
+                                                        - wait_for_trigger:
+                                                            - trigger: state
+                                                              id: control_active
+                                                              enabled: "{{ has_automation_override }}"
+                                                              entity_id: !input automation_override
+                                                              to: "on"
+                                                            - trigger: state
+                                                              id: blocker_active
+                                                              enabled: "{{ has_blocking_entities }}"
+                                                              entity_id: !input blocking_entities
+                                                              to: "on"
+                                                          timeout:
+                                                            seconds: >-
+                                                              {{ [(wait_deadline_ts | float(0))
+                                                                  - now().timestamp(), 0.001] | max }}
+                                                          continue_on_timeout: true
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Override or blocker became active
+                                                                while waiting out curtain deadline
+                                                              value_template: >-
+                                                                {{ wait.trigger is not none
+                                                                   and wait.trigger.id in [
+                                                                     'control_active',
+                                                                     'blocker_active'
+                                                                   ] }}
+                                                          then:
+                                                            - stop: >-
+                                                                Automation override or blocking
+                                                                entity became active; stopping
+                                                                curtain open retries.
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Curtain open wait still before
+                                                                deadline timestamp
+                                                              value_template: >-
+                                                                {{ now().timestamp()
+                                                                   < (wait_deadline_ts | float(0)) }}
+                                                          then:
+                                                            - delay:
+                                                                seconds: >-
+                                                                  {{ [(wait_deadline_ts | float(0))
+                                                                      - now().timestamp(), 0.001] | max }}
                                                     - if:
                                                         - condition: not
                                                           alias: >-
-                                                            No curtain is unavailable, unknown, or missing
+                                                            No curtain is unavailable, unknown,
+                                                            or missing
                                                           conditions:
                                                             - condition: state
                                                               entity_id: !input curtains
@@ -954,29 +836,312 @@ actions:
                                                       then:
                                                         - if:
                                                             - condition: state
-                                                              alias: At least one curtain is closed
+                                                              alias: At least one curtain is still closed
                                                               entity_id: !input curtains
                                                               match: any
                                                               state: "closed"
                                                           then:
-                                                            - action: cover.open_cover
-                                                              target:
-                                                                entity_id: !input curtains
+                                                            - if:
+                                                                - condition: not
+                                                                  alias: >-
+                                                                    Automation override is not
+                                                                    active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input automation_override
+                                                                      match: any
+                                                                      state: "on"
+                                                                - condition: not
+                                                                  alias: No blocking entity is active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input blocking_entities
+                                                                      match: any
+                                                                      state: "on"
+                                                              then:
+                                                                - if:
+                                                                    - condition: and
+                                                                      alias: Extra conditions
+                                                                      conditions: !input extra_conditions
+                                                                    - condition: and
+                                                                      alias: Open-only conditions
+                                                                      conditions: !input open_conditions
+                                                                  then:
+                                                                    - if:
+                                                                        - condition: not
+                                                                          alias: >-
+                                                                            No curtain is
+                                                                            unavailable, unknown,
+                                                                            or missing
+                                                                          conditions:
+                                                                            - condition: state
+                                                                              entity_id: !input curtains
+                                                                              match: any
+                                                                              state:
+                                                                                - unavailable
+                                                                                - unknown
+                                                                      then:
+                                                                        - if:
+                                                                            - condition: state
+                                                                              alias: >-
+                                                                                At least one curtain
+                                                                                is closed
+                                                                              entity_id: !input curtains
+                                                                              match: any
+                                                                              state: "closed"
+                                                                          then:
+                                                                            - action: cover.open_cover
+                                                                              target:
+                                                                                entity_id: !input curtains
+                                                                          else:
+                                                                            - stop: >-
+                                                                                Curtain group left
+                                                                                closed state;
+                                                                                stopping retries
+                                                                                early.
+                                                                      else:
+                                                                        - alias: >-
+                                                                            Skipped unavailable,
+                                                                            unknown, or missing
+                                                                            curtain group during
+                                                                            open retry
+                                                                          variables:
+                                                                            curtains_skipped_reason: >-
+                                                                              unavailable_unknown_or_missing
+                                                                        - stop: >-
+                                                                            Curtain group became
+                                                                            unavailable or missing
+                                                                            during open retry;
+                                                                            stopping curtain retries.
+                                                                  else:
+                                                                    - stop: >-
+                                                                        Extra or open-only
+                                                                        conditions failed during
+                                                                        retry; stopping curtain
+                                                                        open retries.
+                                                              else:
+                                                                - stop: >-
+                                                                    Automation override or blocking
+                                                                    entity is active or missing
+                                                                    during retry; stopping curtain
+                                                                    open retries.
+                                                          else:
+                                                            - stop: >-
+                                                                Curtain group opened (or is no
+                                                                longer closed); stopping curtain
+                                                                retries early.
                                                       else:
                                                         - alias: >-
                                                             Skipped unavailable, unknown, or missing
                                                             curtain group during open retry
                                                           variables:
-                                                            curtains_skipped_reason: unavailable_unknown_or_missing
-                                                - if:
-                                                    - condition: template
-                                                      alias: Blinds are configured
-                                                      value_template: "{{ has_blinds }}"
-                                                  then:
+                                                            curtains_skipped_reason: >-
+                                                              unavailable_unknown_or_missing
+                                                        - stop: >-
+                                                            Curtain group became unavailable or
+                                                            missing during open retry; stopping
+                                                            curtain retries.
+                                        else:
+                                          - stop: >-
+                                              Curtain group is already open (or not closed); no
+                                              open action needed.
+                                    else:
+                                      - alias: Skipped unavailable, unknown, or missing curtain group
+                                        variables:
+                                          curtains_skipped_reason: unavailable_unknown_or_missing
+                                      - stop: Skipped unavailable, unknown, or missing curtain group.
+                                else:
+                                  - stop: Curtains not configured; skipping curtain open.
+                          - sequence:
+                              - if:
+                                  - condition: template
+                                    alias: Blinds are configured
+                                    value_template: "{{ has_blinds }}"
+                                then:
+                                  - if:
+                                      - condition: not
+                                        alias: >-
+                                          No blind is unavailable, unknown, or
+                                          missing
+                                        conditions:
+                                          - condition: state
+                                            entity_id: !input blinds
+                                            match: any
+                                            state:
+                                              - unavailable
+                                              - unknown
+                                    then:
+                                      - if:
+                                          - condition: state
+                                            alias: At least one blind is closed
+                                            entity_id: !input blinds
+                                            match: any
+                                            state: "closed"
+                                        then:
+                                          - action: cover.set_cover_tilt_position
+                                            target:
+                                              entity_id: !input blinds
+                                            data:
+                                              tilt_position: "{{ blind_open_tilt_val }}"
+                                          - if:
+                                              - condition: template
+                                                alias: Retries are enabled
+                                                value_template: >-
+                                                  {{ (retry_loops_val | int(0)) > 0 }}
+                                            then:
+                                              - repeat:
+                                                  count: "{{ retry_loops_val | int(0) }}"
+                                                  sequence:
+                                                    - variables:
+                                                        wait_deadline_ts: >-
+                                                          {{ now().timestamp()
+                                                             + (retry_interval_sec | float(450)) }}
+                                                    - repeat:
+                                                        while:
+                                                          - condition: template
+                                                            alias: Wait window has time remaining
+                                                            value_template: >-
+                                                              {{ now().timestamp()
+                                                                 < (wait_deadline_ts | float(0))
+                                                                 and repeat.index <= 20 }}
+                                                        sequence:
+                                                          - if:
+                                                              - condition: not
+                                                                alias: >-
+                                                                  No blind is unavailable, unknown,
+                                                                  or missing
+                                                                conditions:
+                                                                  - condition: state
+                                                                    entity_id: !input blinds
+                                                                    match: any
+                                                                    state:
+                                                                      - unavailable
+                                                                      - unknown
+                                                              - condition: state
+                                                                alias: >-
+                                                                  At least one blind is still
+                                                                  closed
+                                                                entity_id: !input blinds
+                                                                match: any
+                                                                state: "closed"
+                                                            then:
+                                                              - wait_for_trigger:
+                                                                  - trigger: state
+                                                                    id: blinds_changed
+                                                                    entity_id: !input blinds
+                                                                    to:
+                                                                      - "open"
+                                                                      - unavailable
+                                                                      - unknown
+                                                                  - trigger: state
+                                                                    id: control_active
+                                                                    enabled: "{{ has_automation_override }}"
+                                                                    entity_id: !input automation_override
+                                                                    to: "on"
+                                                                  - trigger: state
+                                                                    id: blocker_active
+                                                                    enabled: "{{ has_blocking_entities }}"
+                                                                    entity_id: !input blocking_entities
+                                                                    to: "on"
+                                                                timeout:
+                                                                  seconds: >-
+                                                                    {{ [(wait_deadline_ts | float(0))
+                                                                        - now().timestamp(), 0.001] | max }}
+                                                                continue_on_timeout: true
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Override or blocker became
+                                                                      active while waiting
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is not none
+                                                                         and wait.trigger.id in [
+                                                                           'control_active',
+                                                                           'blocker_active'
+                                                                         ] }}
+                                                                then:
+                                                                  - stop: >-
+                                                                      Automation override or blocking
+                                                                      entity became active; stopping
+                                                                      blind open retries.
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Wait timed out before
+                                                                      deadline timestamp
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is none
+                                                                         and now().timestamp()
+                                                                         < (wait_deadline_ts | float(0)) }}
+                                                                then:
+                                                                  - delay:
+                                                                      seconds: >-
+                                                                        {{ [(wait_deadline_ts | float(0))
+                                                                            - now().timestamp(), 0.001] | max }}
+                                                            else:
+                                                              - stop: >-
+                                                                  Blind group opened (or became
+                                                                  unavailable/missing); stopping
+                                                                  blind retries early.
+                                                    - if:
+                                                        - condition: template
+                                                          alias: >-
+                                                            Inner wakeup limit reached before
+                                                            blind open wait deadline
+                                                          value_template: >-
+                                                            {{ now().timestamp()
+                                                               < (wait_deadline_ts | float(0)) }}
+                                                      then:
+                                                        - wait_for_trigger:
+                                                            - trigger: state
+                                                              id: control_active
+                                                              enabled: "{{ has_automation_override }}"
+                                                              entity_id: !input automation_override
+                                                              to: "on"
+                                                            - trigger: state
+                                                              id: blocker_active
+                                                              enabled: "{{ has_blocking_entities }}"
+                                                              entity_id: !input blocking_entities
+                                                              to: "on"
+                                                          timeout:
+                                                            seconds: >-
+                                                              {{ [(wait_deadline_ts | float(0))
+                                                                  - now().timestamp(), 0.001] | max }}
+                                                          continue_on_timeout: true
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Override or blocker became active
+                                                                while waiting out blind deadline
+                                                              value_template: >-
+                                                                {{ wait.trigger is not none
+                                                                   and wait.trigger.id in [
+                                                                     'control_active',
+                                                                     'blocker_active'
+                                                                   ] }}
+                                                          then:
+                                                            - stop: >-
+                                                                Automation override or blocking
+                                                                entity became active; stopping
+                                                                blind open retries.
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Blind open wait still before
+                                                                deadline timestamp
+                                                              value_template: >-
+                                                                {{ now().timestamp()
+                                                                   < (wait_deadline_ts | float(0)) }}
+                                                          then:
+                                                            - delay:
+                                                                seconds: >-
+                                                                  {{ [(wait_deadline_ts | float(0))
+                                                                      - now().timestamp(), 0.001] | max }}
                                                     - if:
                                                         - condition: not
                                                           alias: >-
-                                                            No blind is unavailable, unknown, or missing
+                                                            No blind is unavailable, unknown, or
+                                                            missing
                                                           conditions:
                                                             - condition: state
                                                               entity_id: !input blinds
@@ -987,94 +1152,126 @@ actions:
                                                       then:
                                                         - if:
                                                             - condition: state
-                                                              alias: At least one blind is closed
+                                                              alias: At least one blind is still closed
                                                               entity_id: !input blinds
                                                               match: any
                                                               state: "closed"
                                                           then:
-                                                            - action: cover.set_cover_tilt_position
-                                                              target:
-                                                                entity_id: !input blinds
-                                                              data:
-                                                                tilt_position: "{{ blind_open_tilt_val }}"
+                                                            - if:
+                                                                - condition: not
+                                                                  alias: >-
+                                                                    Automation override is not
+                                                                    active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input automation_override
+                                                                      match: any
+                                                                      state: "on"
+                                                                - condition: not
+                                                                  alias: No blocking entity is active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input blocking_entities
+                                                                      match: any
+                                                                      state: "on"
+                                                              then:
+                                                                - if:
+                                                                    - condition: and
+                                                                      alias: Extra conditions
+                                                                      conditions: !input extra_conditions
+                                                                    - condition: and
+                                                                      alias: Open-only conditions
+                                                                      conditions: !input open_conditions
+                                                                  then:
+                                                                    - if:
+                                                                        - condition: not
+                                                                          alias: >-
+                                                                            No blind is
+                                                                            unavailable, unknown,
+                                                                            or missing
+                                                                          conditions:
+                                                                            - condition: state
+                                                                              entity_id: !input blinds
+                                                                              match: any
+                                                                              state:
+                                                                                - unavailable
+                                                                                - unknown
+                                                                      then:
+                                                                        - if:
+                                                                            - condition: state
+                                                                              alias: >-
+                                                                                At least one blind
+                                                                                is closed
+                                                                              entity_id: !input blinds
+                                                                              match: any
+                                                                              state: "closed"
+                                                                          then:
+                                                                            - action: >-
+                                                                                cover.set_cover_tilt_position
+                                                                              target:
+                                                                                entity_id: !input blinds
+                                                                              data:
+                                                                                tilt_position: >-
+                                                                                  {{ blind_open_tilt_val }}
+                                                                          else:
+                                                                            - stop: >-
+                                                                                Blind group left
+                                                                                closed state;
+                                                                                stopping retries
+                                                                                early.
+                                                                      else:
+                                                                        - alias: >-
+                                                                            Skipped unavailable,
+                                                                            unknown, or missing
+                                                                            blind group during
+                                                                            open retry
+                                                                          variables:
+                                                                            blinds_skipped_reason: >-
+                                                                              unavailable_unknown_or_missing
+                                                                        - stop: >-
+                                                                            Blind group became
+                                                                            unavailable or missing
+                                                                            during open retry;
+                                                                            stopping blind retries.
+                                                                  else:
+                                                                    - stop: >-
+                                                                        Extra or open-only
+                                                                        conditions failed during
+                                                                        retry; stopping blind
+                                                                        open retries.
+                                                              else:
+                                                                - stop: >-
+                                                                    Automation override or blocking
+                                                                    entity is active or missing
+                                                                    during retry; stopping blind
+                                                                    open retries.
+                                                          else:
+                                                            - stop: >-
+                                                                Blind group opened (or is no longer
+                                                                closed); stopping blind retries
+                                                                early.
                                                       else:
                                                         - alias: >-
                                                             Skipped unavailable, unknown, or missing
                                                             blind group during open retry
                                                           variables:
-                                                            blinds_skipped_reason: unavailable_unknown_or_missing
-                                              else:
-                                                - stop: >-
-                                                    Extra or open-only conditions failed during retry;
-                                                    stopping open retries.
-                                          else:
-                                            - stop: >-
-                                                Automation override or blocking entity is active or
-                                                missing during retry; stopping open retries.
-                                      else:
-                                        - stop: >-
-                                            All healthy cover groups opened (or became
-                                            unavailable/missing); stopping retries early.
-                        else:
-                          - if:
-                              - condition: template
-                                alias: Curtains are configured
-                                value_template: "{{ has_curtains }}"
-                            then:
-                              - if:
-                                  - condition: not
-                                    alias: >-
-                                      No curtain is unavailable, unknown, or
-                                      missing
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input curtains
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                then:
-                                  - if:
-                                      - condition: template
-                                        alias: Blinds are configured
-                                        value_template: "{{ has_blinds }}"
-                                    then:
-                                      - if:
-                                          - condition: not
-                                            alias: >-
-                                              No blind is unavailable, unknown,
-                                              or missing
-                                            conditions:
-                                              - condition: state
-                                                entity_id: !input blinds
-                                                match: any
-                                                state:
-                                                  - unavailable
-                                                  - unknown
-                                        then:
-                                          - stop: >-
-                                              All configured cover groups are
-                                              already open (or not closed); no
-                                              open action needed.
+                                                            blinds_skipped_reason: >-
+                                                              unavailable_unknown_or_missing
+                                                        - stop: >-
+                                                            Blind group became unavailable or
+                                                            missing during open retry; stopping
+                                                            blind retries.
                                         else:
                                           - stop: >-
-                                              Skipped unavailable, unknown, or
-                                              missing blind group; no remaining
-                                              covers need opening.
+                                              Blind group is already open (or not closed); no open
+                                              action needed.
                                     else:
-                                      - stop: >-
-                                          All configured cover groups are
-                                          already open (or not closed); no open
-                                          action needed.
+                                      - alias: Skipped unavailable, unknown, or missing blind group
+                                        variables:
+                                          blinds_skipped_reason: unavailable_unknown_or_missing
+                                      - stop: Skipped unavailable, unknown, or missing blind group.
                                 else:
-                                  - stop: >-
-                                      Skipped unavailable, unknown, or missing
-                                      curtain group; no remaining covers need
-                                      opening.
-                            else:
-                              - stop: >-
-                                  No cover groups configured or needing open;
-                                  no open action needed.
+                                  - stop: Blinds not configured; skipping blind open.
                     else:
                       - stop: Open-only conditions failed; skipping morning open.
 
@@ -1099,326 +1296,202 @@ actions:
                              if trigger_id == 'evening_close'
                              else sun_is_in_close_recovery_window }}
                     then:
-                      - if:
-                          - condition: template
-                            alias: Curtains are configured
-                            value_template: "{{ has_curtains }}"
-                        then:
-                          - if:
-                              - condition: not
-                                alias: >-
-                                  No curtain is unavailable, unknown, or missing
-                                conditions:
-                                  - condition: state
-                                    entity_id: !input curtains
-                                    match: any
-                                    state:
-                                      - unavailable
-                                      - unknown
-                            then:
+                      # Run curtains and blinds in independent parallel branches
+                      # so each group's retry eligibility is scoped strictly to
+                      # its own first send without HA 2025.4 outer variable
+                      # propagation; only scheduled evening_close retries.
+                      - parallel:
+                          - sequence:
                               - if:
-                                  - condition: state
-                                    alias: At least one curtain is open
-                                    entity_id: !input curtains
-                                    match: any
-                                    state: "open"
-                                then:
-                                  - action: cover.close_cover
-                                    target:
-                                      entity_id: !input curtains
-                            else:
-                              - alias: Skipped unavailable, unknown, or missing curtain group
-                                variables:
-                                  curtains_skipped_reason: unavailable_unknown_or_missing
-                      - if:
-                          - condition: template
-                            alias: Blinds are configured
-                            value_template: "{{ has_blinds }}"
-                        then:
-                          - if:
-                              - condition: not
-                                alias: >-
-                                  No blind is unavailable, unknown, or missing
-                                conditions:
-                                  - condition: state
-                                    entity_id: !input blinds
-                                    match: any
-                                    state:
-                                      - unavailable
-                                      - unknown
-                            then:
-                              - if:
-                                  - condition: state
-                                    alias: At least one blind is open
-                                    entity_id: !input blinds
-                                    match: any
-                                    state: "open"
-                                then:
-                                  - action: cover.set_cover_tilt_position
-                                    target:
-                                      entity_id: !input blinds
-                                    data:
-                                      tilt_position: "{{ blind_close_tilt_val }}"
-                            else:
-                              - alias: Skipped unavailable, unknown, or missing blind group
-                                variables:
-                                  blinds_skipped_reason: unavailable_unknown_or_missing
-                      - if:
-                          - condition: or
-                            alias: At least one healthy cover group still needs closing
-                            conditions:
-                              - condition: and
-                                conditions:
                                   - condition: template
+                                    alias: Curtains are configured
                                     value_template: "{{ has_curtains }}"
-                                  - condition: not
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input curtains
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                  - condition: state
-                                    entity_id: !input curtains
-                                    match: any
-                                    state: "open"
-                              - condition: and
-                                conditions:
-                                  - condition: template
-                                    value_template: "{{ has_blinds }}"
-                                  - condition: not
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input blinds
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                  - condition: state
-                                    entity_id: !input blinds
-                                    match: any
-                                    state: "open"
-                        then:
-                          - if:
-                              - condition: template
-                                alias: Retries are enabled
-                                value_template: "{{ (retry_loops_val | int(0)) > 0 }}"
-                            then:
-                              - repeat:
-                                  count: "{{ retry_loops_val | int(0) }}"
-                                  sequence:
-                                    - variables:
-                                        wait_deadline_ts: >-
-                                          {{ now().timestamp() + (retry_interval_sec | float(450)) }}
-                                    - repeat:
-                                        while:
-                                          - condition: template
-                                            alias: Wait window has time remaining
-                                            value_template: >-
-                                              {{ now().timestamp() < (wait_deadline_ts | float(0))
-                                                 and repeat.index <= 20 }}
-                                        sequence:
+                                then:
+                                  - if:
+                                      - condition: not
+                                        alias: >-
+                                          No curtain is unavailable, unknown,
+                                          or missing
+                                        conditions:
+                                          - condition: state
+                                            entity_id: !input curtains
+                                            match: any
+                                            state:
+                                              - unavailable
+                                              - unknown
+                                    then:
+                                      - if:
+                                          - condition: state
+                                            alias: At least one curtain is open
+                                            entity_id: !input curtains
+                                            match: any
+                                            state: "open"
+                                        then:
+                                          - action: cover.close_cover
+                                            target:
+                                              entity_id: !input curtains
                                           - if:
-                                              - condition: or
+                                              - condition: template
                                                 alias: >-
-                                                  At least one healthy cover group still needs closing
-                                                conditions:
-                                                  - condition: and
-                                                    conditions:
-                                                      - condition: template
-                                                        value_template: "{{ has_curtains }}"
-                                                      - condition: not
-                                                        conditions:
-                                                          - condition: state
-                                                            entity_id: !input curtains
-                                                            match: any
-                                                            state:
-                                                              - unavailable
-                                                              - unknown
-                                                      - condition: state
-                                                        entity_id: !input curtains
-                                                        match: any
-                                                        state: "open"
-                                                  - condition: and
-                                                    conditions:
-                                                      - condition: template
-                                                        value_template: "{{ has_blinds }}"
-                                                      - condition: not
-                                                        conditions:
-                                                          - condition: state
-                                                            entity_id: !input blinds
-                                                            match: any
-                                                            state:
-                                                              - unavailable
-                                                              - unknown
-                                                      - condition: state
-                                                        entity_id: !input blinds
-                                                        match: any
-                                                        state: "open"
+                                                  Scheduled evening close with
+                                                  retries enabled
+                                                value_template: >-
+                                                  {{ trigger_id == 'evening_close'
+                                                     and (retry_loops_val | int(0)) > 0 }}
                                             then:
-                                              - wait_for_trigger:
-                                                  - trigger: state
-                                                    id: curtains_changed
-                                                    enabled: "{{ has_curtains }}"
-                                                    entity_id: !input curtains
-                                                    to:
-                                                      - "closed"
-                                                      - unavailable
-                                                      - unknown
-                                                  - trigger: state
-                                                    id: blinds_changed
-                                                    enabled: "{{ has_blinds }}"
-                                                    entity_id: !input blinds
-                                                    to:
-                                                      - "closed"
-                                                      - unavailable
-                                                      - unknown
-                                                  - trigger: state
-                                                    id: control_active
-                                                    enabled: "{{ has_automation_override }}"
-                                                    entity_id: !input automation_override
-                                                    to: "on"
-                                                  - trigger: state
-                                                    id: blocker_active
-                                                    enabled: "{{ has_blocking_entities }}"
-                                                    entity_id: !input blocking_entities
-                                                    to: "on"
-                                                timeout:
-                                                  seconds: >-
-                                                    {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                                continue_on_timeout: true
-                                              - if:
-                                                  - condition: template
-                                                    alias: Override or blocker became active while waiting
-                                                    value_template: >-
-                                                      {{ wait.trigger is not none
-                                                         and wait.trigger.id in ['control_active', 'blocker_active'] }}
-                                                then:
-                                                  - stop: >-
-                                                      Automation override or blocking entity became active;
-                                                      stopping close retries.
-                                              - if:
-                                                  - condition: template
-                                                    alias: Wait timed out before deadline timestamp
-                                                    value_template: >-
-                                                      {{ wait.trigger is none
-                                                         and now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                                then:
-                                                  - delay:
-                                                      seconds: >-
-                                                        {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                            else:
-                                              - stop: >-
-                                                  All healthy cover groups closed (or became
-                                                  unavailable/missing); stopping retries early.
-                                    - if:
-                                        - condition: template
-                                          alias: Inner wakeup limit reached before close wait deadline
-                                          value_template: >-
-                                            {{ now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                      then:
-                                        - wait_for_trigger:
-                                            - trigger: state
-                                              id: control_active
-                                              enabled: "{{ has_automation_override }}"
-                                              entity_id: !input automation_override
-                                              to: "on"
-                                            - trigger: state
-                                              id: blocker_active
-                                              enabled: "{{ has_blocking_entities }}"
-                                              entity_id: !input blocking_entities
-                                              to: "on"
-                                          timeout:
-                                            seconds: >-
-                                              {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                          continue_on_timeout: true
-                                        - if:
-                                            - condition: template
-                                              alias: Override or blocker became active while waiting out close deadline
-                                              value_template: >-
-                                                {{ wait.trigger is not none
-                                                   and wait.trigger.id in ['control_active', 'blocker_active'] }}
-                                          then:
-                                            - stop: >-
-                                                Automation override or blocking entity became active;
-                                                stopping close retries.
-                                        - if:
-                                            - condition: template
-                                              alias: Close wait still before deadline timestamp
-                                              value_template: >-
-                                                {{ now().timestamp() < (wait_deadline_ts | float(0)) }}
-                                          then:
-                                            - delay:
-                                                seconds: >-
-                                                  {{ [(wait_deadline_ts | float(0)) - now().timestamp(), 0.001] | max }}
-                                    - if:
-                                        - condition: or
-                                          alias: At least one healthy cover group still needs closing
-                                          conditions:
-                                            - condition: and
-                                              conditions:
-                                                - condition: template
-                                                  value_template: "{{ has_curtains }}"
-                                                - condition: not
-                                                  conditions:
-                                                    - condition: state
-                                                      entity_id: !input curtains
-                                                      match: any
-                                                      state:
-                                                        - unavailable
-                                                        - unknown
-                                                - condition: state
-                                                  entity_id: !input curtains
-                                                  match: any
-                                                  state: "open"
-                                            - condition: and
-                                              conditions:
-                                                - condition: template
-                                                  value_template: "{{ has_blinds }}"
-                                                - condition: not
-                                                  conditions:
-                                                    - condition: state
-                                                      entity_id: !input blinds
-                                                      match: any
-                                                      state:
-                                                        - unavailable
-                                                        - unknown
-                                                - condition: state
-                                                  entity_id: !input blinds
-                                                  match: any
-                                                  state: "open"
-                                      then:
-                                        - if:
-                                            - condition: not
-                                              alias: Automation override is not active
-                                              conditions:
-                                                - condition: state
-                                                  entity_id: !input automation_override
-                                                  match: any
-                                                  state: "on"
-                                            - condition: not
-                                              alias: No blocking entity is active
-                                              conditions:
-                                                - condition: state
-                                                  entity_id: !input blocking_entities
-                                                  match: any
-                                                  state: "on"
-                                          then:
-                                            - if:
-                                                - condition: and
-                                                  alias: Extra conditions
-                                                  conditions: !input extra_conditions
-                                              then:
-                                                - if:
-                                                    - condition: template
-                                                      alias: Curtains are configured
-                                                      value_template: "{{ has_curtains }}"
-                                                  then:
+                                              - repeat:
+                                                  count: "{{ retry_loops_val | int(0) }}"
+                                                  sequence:
+                                                    - variables:
+                                                        wait_deadline_ts: >-
+                                                          {{ now().timestamp()
+                                                             + (retry_interval_sec | float(450)) }}
+                                                    - repeat:
+                                                        while:
+                                                          - condition: template
+                                                            alias: Wait window has time remaining
+                                                            value_template: >-
+                                                              {{ now().timestamp()
+                                                                 < (wait_deadline_ts | float(0))
+                                                                 and repeat.index <= 20 }}
+                                                        sequence:
+                                                          - if:
+                                                              - condition: not
+                                                                alias: >-
+                                                                  No curtain is unavailable,
+                                                                  unknown, or missing
+                                                                conditions:
+                                                                  - condition: state
+                                                                    entity_id: !input curtains
+                                                                    match: any
+                                                                    state:
+                                                                      - unavailable
+                                                                      - unknown
+                                                              - condition: state
+                                                                alias: >-
+                                                                  At least one curtain is
+                                                                  still open
+                                                                entity_id: !input curtains
+                                                                match: any
+                                                                state: "open"
+                                                            then:
+                                                              - wait_for_trigger:
+                                                                  - trigger: state
+                                                                    id: curtains_changed
+                                                                    entity_id: !input curtains
+                                                                    to:
+                                                                      - "closed"
+                                                                      - unavailable
+                                                                      - unknown
+                                                                  - trigger: state
+                                                                    id: control_active
+                                                                    enabled: "{{ has_automation_override }}"
+                                                                    entity_id: !input automation_override
+                                                                    to: "on"
+                                                                  - trigger: state
+                                                                    id: blocker_active
+                                                                    enabled: "{{ has_blocking_entities }}"
+                                                                    entity_id: !input blocking_entities
+                                                                    to: "on"
+                                                                timeout:
+                                                                  seconds: >-
+                                                                    {{ [(wait_deadline_ts | float(0))
+                                                                        - now().timestamp(), 0.001] | max }}
+                                                                continue_on_timeout: true
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Override or blocker became
+                                                                      active while waiting
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is not none
+                                                                         and wait.trigger.id in [
+                                                                           'control_active',
+                                                                           'blocker_active'
+                                                                         ] }}
+                                                                then:
+                                                                  - stop: >-
+                                                                      Automation override or blocking
+                                                                      entity became active; stopping
+                                                                      curtain close retries.
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Wait timed out before
+                                                                      deadline timestamp
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is none
+                                                                         and now().timestamp()
+                                                                         < (wait_deadline_ts | float(0)) }}
+                                                                then:
+                                                                  - delay:
+                                                                      seconds: >-
+                                                                        {{ [(wait_deadline_ts | float(0))
+                                                                            - now().timestamp(), 0.001] | max }}
+                                                            else:
+                                                              - stop: >-
+                                                                  Curtain group closed (or became
+                                                                  unavailable/missing); stopping
+                                                                  curtain retries early.
+                                                    - if:
+                                                        - condition: template
+                                                          alias: >-
+                                                            Inner wakeup limit reached before
+                                                            curtain close wait deadline
+                                                          value_template: >-
+                                                            {{ now().timestamp()
+                                                               < (wait_deadline_ts | float(0)) }}
+                                                      then:
+                                                        - wait_for_trigger:
+                                                            - trigger: state
+                                                              id: control_active
+                                                              enabled: "{{ has_automation_override }}"
+                                                              entity_id: !input automation_override
+                                                              to: "on"
+                                                            - trigger: state
+                                                              id: blocker_active
+                                                              enabled: "{{ has_blocking_entities }}"
+                                                              entity_id: !input blocking_entities
+                                                              to: "on"
+                                                          timeout:
+                                                            seconds: >-
+                                                              {{ [(wait_deadline_ts | float(0))
+                                                                  - now().timestamp(), 0.001] | max }}
+                                                          continue_on_timeout: true
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Override or blocker became active
+                                                                while waiting out curtain deadline
+                                                              value_template: >-
+                                                                {{ wait.trigger is not none
+                                                                   and wait.trigger.id in [
+                                                                     'control_active',
+                                                                     'blocker_active'
+                                                                   ] }}
+                                                          then:
+                                                            - stop: >-
+                                                                Automation override or blocking
+                                                                entity became active; stopping
+                                                                curtain close retries.
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Curtain close wait still before
+                                                                deadline timestamp
+                                                              value_template: >-
+                                                                {{ now().timestamp()
+                                                                   < (wait_deadline_ts | float(0)) }}
+                                                          then:
+                                                            - delay:
+                                                                seconds: >-
+                                                                  {{ [(wait_deadline_ts | float(0))
+                                                                      - now().timestamp(), 0.001] | max }}
                                                     - if:
                                                         - condition: not
                                                           alias: >-
-                                                            No curtain is unavailable, unknown, or missing
+                                                            No curtain is unavailable, unknown,
+                                                            or missing
                                                           conditions:
                                                             - condition: state
                                                               entity_id: !input curtains
@@ -1429,29 +1502,311 @@ actions:
                                                       then:
                                                         - if:
                                                             - condition: state
-                                                              alias: At least one curtain is open
+                                                              alias: At least one curtain is still open
                                                               entity_id: !input curtains
                                                               match: any
                                                               state: "open"
                                                           then:
-                                                            - action: cover.close_cover
-                                                              target:
-                                                                entity_id: !input curtains
+                                                            - if:
+                                                                - condition: not
+                                                                  alias: >-
+                                                                    Automation override is not
+                                                                    active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input automation_override
+                                                                      match: any
+                                                                      state: "on"
+                                                                - condition: not
+                                                                  alias: No blocking entity is active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input blocking_entities
+                                                                      match: any
+                                                                      state: "on"
+                                                              then:
+                                                                - if:
+                                                                    - condition: and
+                                                                      alias: Extra conditions
+                                                                      conditions: !input extra_conditions
+                                                                  then:
+                                                                    - if:
+                                                                        - condition: not
+                                                                          alias: >-
+                                                                            No curtain is
+                                                                            unavailable, unknown,
+                                                                            or missing
+                                                                          conditions:
+                                                                            - condition: state
+                                                                              entity_id: !input curtains
+                                                                              match: any
+                                                                              state:
+                                                                                - unavailable
+                                                                                - unknown
+                                                                      then:
+                                                                        - if:
+                                                                            - condition: state
+                                                                              alias: >-
+                                                                                At least one curtain
+                                                                                is open
+                                                                              entity_id: !input curtains
+                                                                              match: any
+                                                                              state: "open"
+                                                                          then:
+                                                                            - action: cover.close_cover
+                                                                              target:
+                                                                                entity_id: !input curtains
+                                                                          else:
+                                                                            - stop: >-
+                                                                                Curtain group left
+                                                                                open state;
+                                                                                stopping retries
+                                                                                early.
+                                                                      else:
+                                                                        - alias: >-
+                                                                            Skipped unavailable,
+                                                                            unknown, or missing
+                                                                            curtain group during
+                                                                            close retry
+                                                                          variables:
+                                                                            curtains_skipped_reason: >-
+                                                                              unavailable_unknown_or_missing
+                                                                        - stop: >-
+                                                                            Curtain group became
+                                                                            unavailable or missing
+                                                                            during close retry;
+                                                                            stopping curtain retries.
+                                                                  else:
+                                                                    - stop: >-
+                                                                        Extra conditions failed
+                                                                        during retry; stopping
+                                                                        curtain close retries.
+                                                              else:
+                                                                - stop: >-
+                                                                    Automation override or blocking
+                                                                    entity is active or missing
+                                                                    during retry; stopping curtain
+                                                                    close retries.
+                                                          else:
+                                                            - stop: >-
+                                                                Curtain group closed (or is no
+                                                                longer open); stopping curtain
+                                                                retries early.
                                                       else:
                                                         - alias: >-
                                                             Skipped unavailable, unknown, or missing
                                                             curtain group during close retry
                                                           variables:
-                                                            curtains_skipped_reason: unavailable_unknown_or_missing
-                                                - if:
-                                                    - condition: template
-                                                      alias: Blinds are configured
-                                                      value_template: "{{ has_blinds }}"
-                                                  then:
+                                                            curtains_skipped_reason: >-
+                                                              unavailable_unknown_or_missing
+                                                        - stop: >-
+                                                            Curtain group became unavailable or
+                                                            missing during close retry; stopping
+                                                            curtain retries.
+                                        else:
+                                          - stop: >-
+                                              Curtain group is already closed (or not open); no
+                                              close action needed.
+                                    else:
+                                      - alias: Skipped unavailable, unknown, or missing curtain group
+                                        variables:
+                                          curtains_skipped_reason: unavailable_unknown_or_missing
+                                      - stop: Skipped unavailable, unknown, or missing curtain group.
+                                else:
+                                  - stop: Curtains not configured; skipping curtain close.
+                          - sequence:
+                              - if:
+                                  - condition: template
+                                    alias: Blinds are configured
+                                    value_template: "{{ has_blinds }}"
+                                then:
+                                  - if:
+                                      - condition: not
+                                        alias: >-
+                                          No blind is unavailable, unknown, or
+                                          missing
+                                        conditions:
+                                          - condition: state
+                                            entity_id: !input blinds
+                                            match: any
+                                            state:
+                                              - unavailable
+                                              - unknown
+                                    then:
+                                      - if:
+                                          - condition: state
+                                            alias: At least one blind is open
+                                            entity_id: !input blinds
+                                            match: any
+                                            state: "open"
+                                        then:
+                                          - action: cover.set_cover_tilt_position
+                                            target:
+                                              entity_id: !input blinds
+                                            data:
+                                              tilt_position: "{{ blind_close_tilt_val }}"
+                                          - if:
+                                              - condition: template
+                                                alias: >-
+                                                  Scheduled evening close with
+                                                  retries enabled
+                                                value_template: >-
+                                                  {{ trigger_id == 'evening_close'
+                                                     and (retry_loops_val | int(0)) > 0 }}
+                                            then:
+                                              - repeat:
+                                                  count: "{{ retry_loops_val | int(0) }}"
+                                                  sequence:
+                                                    - variables:
+                                                        wait_deadline_ts: >-
+                                                          {{ now().timestamp()
+                                                             + (retry_interval_sec | float(450)) }}
+                                                    - repeat:
+                                                        while:
+                                                          - condition: template
+                                                            alias: Wait window has time remaining
+                                                            value_template: >-
+                                                              {{ now().timestamp()
+                                                                 < (wait_deadline_ts | float(0))
+                                                                 and repeat.index <= 20 }}
+                                                        sequence:
+                                                          - if:
+                                                              - condition: not
+                                                                alias: >-
+                                                                  No blind is unavailable, unknown,
+                                                                  or missing
+                                                                conditions:
+                                                                  - condition: state
+                                                                    entity_id: !input blinds
+                                                                    match: any
+                                                                    state:
+                                                                      - unavailable
+                                                                      - unknown
+                                                              - condition: state
+                                                                alias: >-
+                                                                  At least one blind is still
+                                                                  open
+                                                                entity_id: !input blinds
+                                                                match: any
+                                                                state: "open"
+                                                            then:
+                                                              - wait_for_trigger:
+                                                                  - trigger: state
+                                                                    id: blinds_changed
+                                                                    entity_id: !input blinds
+                                                                    to:
+                                                                      - "closed"
+                                                                      - unavailable
+                                                                      - unknown
+                                                                  - trigger: state
+                                                                    id: control_active
+                                                                    enabled: "{{ has_automation_override }}"
+                                                                    entity_id: !input automation_override
+                                                                    to: "on"
+                                                                  - trigger: state
+                                                                    id: blocker_active
+                                                                    enabled: "{{ has_blocking_entities }}"
+                                                                    entity_id: !input blocking_entities
+                                                                    to: "on"
+                                                                timeout:
+                                                                  seconds: >-
+                                                                    {{ [(wait_deadline_ts | float(0))
+                                                                        - now().timestamp(), 0.001] | max }}
+                                                                continue_on_timeout: true
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Override or blocker became
+                                                                      active while waiting
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is not none
+                                                                         and wait.trigger.id in [
+                                                                           'control_active',
+                                                                           'blocker_active'
+                                                                         ] }}
+                                                                then:
+                                                                  - stop: >-
+                                                                      Automation override or blocking
+                                                                      entity became active; stopping
+                                                                      blind close retries.
+                                                              - if:
+                                                                  - condition: template
+                                                                    alias: >-
+                                                                      Wait timed out before
+                                                                      deadline timestamp
+                                                                    value_template: >-
+                                                                      {{ wait.trigger is none
+                                                                         and now().timestamp()
+                                                                         < (wait_deadline_ts | float(0)) }}
+                                                                then:
+                                                                  - delay:
+                                                                      seconds: >-
+                                                                        {{ [(wait_deadline_ts | float(0))
+                                                                            - now().timestamp(), 0.001] | max }}
+                                                            else:
+                                                              - stop: >-
+                                                                  Blind group closed (or became
+                                                                  unavailable/missing); stopping
+                                                                  blind retries early.
+                                                    - if:
+                                                        - condition: template
+                                                          alias: >-
+                                                            Inner wakeup limit reached before
+                                                            blind close wait deadline
+                                                          value_template: >-
+                                                            {{ now().timestamp()
+                                                               < (wait_deadline_ts | float(0)) }}
+                                                      then:
+                                                        - wait_for_trigger:
+                                                            - trigger: state
+                                                              id: control_active
+                                                              enabled: "{{ has_automation_override }}"
+                                                              entity_id: !input automation_override
+                                                              to: "on"
+                                                            - trigger: state
+                                                              id: blocker_active
+                                                              enabled: "{{ has_blocking_entities }}"
+                                                              entity_id: !input blocking_entities
+                                                              to: "on"
+                                                          timeout:
+                                                            seconds: >-
+                                                              {{ [(wait_deadline_ts | float(0))
+                                                                  - now().timestamp(), 0.001] | max }}
+                                                          continue_on_timeout: true
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Override or blocker became active
+                                                                while waiting out blind deadline
+                                                              value_template: >-
+                                                                {{ wait.trigger is not none
+                                                                   and wait.trigger.id in [
+                                                                     'control_active',
+                                                                     'blocker_active'
+                                                                   ] }}
+                                                          then:
+                                                            - stop: >-
+                                                                Automation override or blocking
+                                                                entity became active; stopping
+                                                                blind close retries.
+                                                        - if:
+                                                            - condition: template
+                                                              alias: >-
+                                                                Blind close wait still before
+                                                                deadline timestamp
+                                                              value_template: >-
+                                                                {{ now().timestamp()
+                                                                   < (wait_deadline_ts | float(0)) }}
+                                                          then:
+                                                            - delay:
+                                                                seconds: >-
+                                                                  {{ [(wait_deadline_ts | float(0))
+                                                                      - now().timestamp(), 0.001] | max }}
                                                     - if:
                                                         - condition: not
                                                           alias: >-
-                                                            No blind is unavailable, unknown, or missing
+                                                            No blind is unavailable, unknown, or
+                                                            missing
                                                           conditions:
                                                             - condition: state
                                                               entity_id: !input blinds
@@ -1462,94 +1817,122 @@ actions:
                                                       then:
                                                         - if:
                                                             - condition: state
-                                                              alias: At least one blind is open
+                                                              alias: At least one blind is still open
                                                               entity_id: !input blinds
                                                               match: any
                                                               state: "open"
                                                           then:
-                                                            - action: cover.set_cover_tilt_position
-                                                              target:
-                                                                entity_id: !input blinds
-                                                              data:
-                                                                tilt_position: "{{ blind_close_tilt_val }}"
+                                                            - if:
+                                                                - condition: not
+                                                                  alias: >-
+                                                                    Automation override is not
+                                                                    active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input automation_override
+                                                                      match: any
+                                                                      state: "on"
+                                                                - condition: not
+                                                                  alias: No blocking entity is active
+                                                                  conditions:
+                                                                    - condition: state
+                                                                      entity_id: !input blocking_entities
+                                                                      match: any
+                                                                      state: "on"
+                                                              then:
+                                                                - if:
+                                                                    - condition: and
+                                                                      alias: Extra conditions
+                                                                      conditions: !input extra_conditions
+                                                                  then:
+                                                                    - if:
+                                                                        - condition: not
+                                                                          alias: >-
+                                                                            No blind is
+                                                                            unavailable, unknown,
+                                                                            or missing
+                                                                          conditions:
+                                                                            - condition: state
+                                                                              entity_id: !input blinds
+                                                                              match: any
+                                                                              state:
+                                                                                - unavailable
+                                                                                - unknown
+                                                                      then:
+                                                                        - if:
+                                                                            - condition: state
+                                                                              alias: >-
+                                                                                At least one blind
+                                                                                is open
+                                                                              entity_id: !input blinds
+                                                                              match: any
+                                                                              state: "open"
+                                                                          then:
+                                                                            - action: >-
+                                                                                cover.set_cover_tilt_position
+                                                                              target:
+                                                                                entity_id: !input blinds
+                                                                              data:
+                                                                                tilt_position: >-
+                                                                                  {{ blind_close_tilt_val }}
+                                                                          else:
+                                                                            - stop: >-
+                                                                                Blind group left
+                                                                                open state;
+                                                                                stopping retries
+                                                                                early.
+                                                                      else:
+                                                                        - alias: >-
+                                                                            Skipped unavailable,
+                                                                            unknown, or missing
+                                                                            blind group during
+                                                                            close retry
+                                                                          variables:
+                                                                            blinds_skipped_reason: >-
+                                                                              unavailable_unknown_or_missing
+                                                                        - stop: >-
+                                                                            Blind group became
+                                                                            unavailable or missing
+                                                                            during close retry;
+                                                                            stopping blind retries.
+                                                                  else:
+                                                                    - stop: >-
+                                                                        Extra conditions failed
+                                                                        during retry; stopping
+                                                                        blind close retries.
+                                                              else:
+                                                                - stop: >-
+                                                                    Automation override or blocking
+                                                                    entity is active or missing
+                                                                    during retry; stopping blind
+                                                                    close retries.
+                                                          else:
+                                                            - stop: >-
+                                                                Blind group closed (or is no longer
+                                                                open); stopping blind retries
+                                                                early.
                                                       else:
                                                         - alias: >-
                                                             Skipped unavailable, unknown, or missing
                                                             blind group during close retry
                                                           variables:
-                                                            blinds_skipped_reason: unavailable_unknown_or_missing
-                                              else:
-                                                - stop: >-
-                                                    Extra conditions failed during retry; stopping close
-                                                    retries.
-                                          else:
-                                            - stop: >-
-                                                Automation override or blocking entity is active or
-                                                missing during retry; stopping close retries.
-                                      else:
-                                        - stop: >-
-                                            All healthy cover groups closed (or became
-                                            unavailable/missing); stopping retries early.
-                        else:
-                          - if:
-                              - condition: template
-                                alias: Curtains are configured
-                                value_template: "{{ has_curtains }}"
-                            then:
-                              - if:
-                                  - condition: not
-                                    alias: >-
-                                      No curtain is unavailable, unknown, or
-                                      missing
-                                    conditions:
-                                      - condition: state
-                                        entity_id: !input curtains
-                                        match: any
-                                        state:
-                                          - unavailable
-                                          - unknown
-                                then:
-                                  - if:
-                                      - condition: template
-                                        alias: Blinds are configured
-                                        value_template: "{{ has_blinds }}"
-                                    then:
-                                      - if:
-                                          - condition: not
-                                            alias: >-
-                                              No blind is unavailable, unknown,
-                                              or missing
-                                            conditions:
-                                              - condition: state
-                                                entity_id: !input blinds
-                                                match: any
-                                                state:
-                                                  - unavailable
-                                                  - unknown
-                                        then:
-                                          - stop: >-
-                                              All configured cover groups are
-                                              already closed (or not open); no
-                                              close action needed.
+                                                            blinds_skipped_reason: >-
+                                                              unavailable_unknown_or_missing
+                                                        - stop: >-
+                                                            Blind group became unavailable or
+                                                            missing during close retry; stopping
+                                                            blind retries.
                                         else:
                                           - stop: >-
-                                              Skipped unavailable, unknown, or
-                                              missing blind group; no remaining
-                                              covers need closing.
+                                              Blind group is already closed (or not open); no close
+                                              action needed.
                                     else:
-                                      - stop: >-
-                                          All configured cover groups are
-                                          already closed (or not open); no
-                                          close action needed.
+                                      - alias: Skipped unavailable, unknown, or missing blind group
+                                        variables:
+                                          blinds_skipped_reason: unavailable_unknown_or_missing
+                                      - stop: Skipped unavailable, unknown, or missing blind group.
                                 else:
-                                  - stop: >-
-                                      Skipped unavailable, unknown, or missing
-                                      curtain group; no remaining covers need
-                                      closing.
-                            else:
-                              - stop: >-
-                                  No cover groups configured or needing close;
-                                  no close action needed.
+                                  - stop: Blinds not configured; skipping blind close.
                     else:
                       - stop: >-
                           Sun is not below close threshold in the close or
