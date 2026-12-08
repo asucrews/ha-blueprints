@@ -7,7 +7,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | Blueprint | Type | Version | Min HA | Docs |
 | --- | --- | --- | --- | --- |
 | `witb_plus.yaml` | automation | `v4.6.0` | `2026.3.0` | `witb_plus.md` |
-| `witb_plus_actions_lights_fan.yaml` | automation | `v3.5.0` | `2026.3.0` | `witb_plus_actions_lights_fan.md` |
+| `witb_plus_actions_lights_fan.yaml` | automation | `v3.5.0` | `2026.3.0` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (legacy v2: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
 | `humidity_controled_fan.yaml` | automation | `v1.1.0` | `2023.4.0` | `bathroom_fan_from_humidity_delta.md` |
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.1` | `2026.3.0` | `witb_transit_room.md` |
@@ -34,10 +34,11 @@ This folder contains implementation-focused documentation for the active bluepri
    - Companion helpers template: `blueprints/automation/witb_plus/v4/witb_plus_package_template.yaml`
    - Generator: `blueprints/generate_witb_packages_templated.py`
 
-2. [WITB+ Actions - Lights + Fan](./witb_plus_actions_lights_fan.md)
+2. [WITB+ Actions - Lights + Fan (v3)](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)
    - Source: `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
    - Companion helpers template: `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml`
    - Generator: `blueprints/generate_witb_packages_templated.py`
+   - Legacy v2 guide: [witb_plus_actions_lights_fan.md](./witb_plus_actions_lights_fan.md)
 
 3. [Bathroom Fan From Humidity Delta](./bathroom_fan_from_humidity_delta.md)
    - Source: `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
