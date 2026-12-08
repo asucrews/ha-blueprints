@@ -6,7 +6,7 @@ Blueprint source:
 No companion package template or helper entities are required.
 
 Files:
-- `living_room_automation.yaml` — generic automation instance controlling living room curtains and tilt-only blinds on a weekday/weekend morning schedule, closing at civil sunset, sending up to 3 total attempts (`0`, `7.5`, and `15` minutes with a `00:07:30` interval), and skipping morning open when a home alarm panel is `armed_away`.
+- `living_room_automation.yaml` — generic automation instance controlling living room curtains and tilt-only blinds on a weekday/weekend morning schedule, closing at civil sunset, sending up to 3 total attempts (`0`, `7.5`, and `15` minutes with a `00:07:30` interval), and skipping morning open when a home alarm panel is `armed_away`, `unknown`, or `unavailable`.
 
 How to use:
 1. Copy `living_room_automation.yaml` into your Home Assistant automations configuration (or create an automation from `Curtains & Blinds (1.0.0)` in the UI).

@@ -2,9 +2,9 @@
   alias: Living Room Curtains and Blinds
   description: >
     Example Curtains & Blinds automation opening curtains and tilting blinds on
-    a weekday/weekend morning schedule (unless the home alarm is armed away),
-    closing them when sun elevation crosses below -0.833 degrees, and sending
-    up to 3 total attempts (0, 7.5, and 15 minutes).
+    a weekday/weekend morning schedule (unless the home alarm is armed away,
+    unknown, or unavailable), closing them when sun elevation crosses below
+    -0.833 degrees, and sending up to 3 total attempts (0, 7.5, and 15 minutes).
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
     path: YOUR_NAMESPACE/curtains_and_blinds.yaml
@@ -29,4 +29,7 @@
           conditions:
             - condition: state
               entity_id: alarm_control_panel.home_alarm
-              state: armed_away
+              state:
+                - armed_away
+                - unknown
+                - unavailable

@@ -31,9 +31,10 @@ blueprint:
         `close_sun_elevation` and either `rising` is `false` or current local
         time is before the earlier of `weekday_open_time` and
         `weekend_open_time`, sends the close sequence once and ends
-        immediately (never holds the `mode: single` slot across a retry wait
-        or past a scheduled morning open). Never opens covers on restart,
-        reload, gating release, or manual run.
+        immediately (never holds the queue across a retry wait or past a
+        scheduled morning open, so a scheduled open arriving during recovery
+        runs right after it). Never opens covers on restart, reload, gating
+        release, or manual run.
       • Retries (`retry_count`, `retry_interval`): apply only to scheduled
         `weekday_open`, `weekend_open`, and `evening_close` triggers (never to
         recovery triggers). `retry_count` (default `3`) counts the total send
@@ -59,27 +60,30 @@ blueprint:
         proceeds.
 
     CONTROLS (priority order)
-      1. Automation Override ON → skips all actions. When turned OFF
-         (`on` → `off`), reconciles evening/night close.
-      2. Blocking Entities (any ON) → skips all actions. When the last one
-         turns OFF (`on` → `off`), reconciles evening/night close.
+      1. Automation Override ON, unavailable, or unknown → skips all actions.
+         When it transitions to `"off"` (including from `unavailable` or
+         `unknown`), reconciles evening/night close (close-only).
+      2. Blocking Entities (any ON, unavailable, or unknown) → skips all
+         actions. When the last blocking entity transitions to `"off"`
+         (including from `unavailable` or `unknown`), reconciles evening/night
+         close (close-only).
       3. Extra Conditions → evaluated once in `actions:` before acting (and
          re-checked before each retry).
       4. Open-Only Conditions → evaluated only on morning open paths (and
          re-checked before each open retry); never blocks evening close or
          recovery.
-      (Unavailable or unknown override/blocker states count as OFF; a valid
-       configured entity ID with no current state fails closed at runtime and
-       skips/stops, whereas a deleted registry UUID fails automation validation
-       at load/reload — see KNOWN LIMITS.)
+      (Unavailable, unknown, or missing override/blocker entities fail closed
+       and skip/stop as a no-op; empty optional inputs pass. A deleted
+       registry UUID fails automation validation at load/reload — see KNOWN
+       LIMITS.)
 
     KNOWN LIMITS (v1.0.0)
-      • `override_off` and `blocker_off` only trigger on `from: "on"` to `"off"`
-        (so `unavailable`/`unknown` → `"off"` and initial publication do not
-        reconcile when gating never changed). Accepted gap: if an active
-        override or blocker goes `on` → `unavailable` → `off`, the block
-        releases without a reconcile; the next scheduled or manual event
-        catches up.
+      • `override_off` and `blocker_off` trigger on any state transition `to:
+        "off"` (including from `"on"`, `"unavailable"`, `"unknown"`, or initial
+        state) when configured. Because recovery is close-only (never opens),
+        a transition from `unavailable` or `unknown` to `"off"` safely
+        reconciles evening/night close once all override and blocking entities
+        are `"off"` and never opens covers.
       • Deleted registry UUID vs. missing state: Home Assistant rejects a
         deleted or unresolvable entity selected by registry UUID during
         automation validation at load/reload, so the automation will not load
@@ -105,6 +109,11 @@ blueprint:
         check) while a healthy sibling group still runs. A group skipped (or
         already at target) on the first send of a run stays excluded from that
         run's retry checks and sends until the next qualifying trigger.
+      • Parallel-branch traces: `curtains` and `blinds` run in independent
+        `parallel:` branches, so branch-level `stop` reasons and
+        `*_skipped_reason` variables are recorded on each branch step in Home
+        Assistant traces rather than as a top-level automation stop, and the
+        overall run finishes cleanly once both branches complete.
       • Retry stopping condition, per-group independence, and wakeup cap:
         checks `"closed"` (on open) or `"open"` (on close), so a cover
         reporting `"opening"` or `"closing"` at a retry boundary is treated as
@@ -114,13 +123,15 @@ blueprint:
         is floored to a minimum of 1 minute (`60` seconds); each wait window
         caps cover-state wakeups at `20` and then waits out any remaining time
         until the deadline while watching override/blockers.
-      • Runs in `mode: single` (`max_exceeded: silent`): overlapping triggers
-        while a run (including a scheduled run's retry window, default up to
-        15 min) is active are dropped silently. Recovery triggers (`ha_start`,
+      • Runs in `mode: queued` (`max: 3`, `max_exceeded: silent`): a scheduled
+        open that fires while a close or recovery run is still in progress
+        (including a slow cover service call) waits in the queue and runs right
+        after it instead of being dropped. Recovery triggers (`ha_start`,
         `reloaded`, `override_off`, `blocker_off`, `manual`) never enter a
-        retry loop and exit immediately after at most one close send. With
-        overlapping morning/evening times, a close trigger during an active
-        morning retry loop would be dropped.
+        retry loop and exit immediately after at most one close send, and any
+        queued recovery run is close-only and state-checked. Up to 3 runs
+        (1 active plus 2 queued) are kept; extra triggers beyond 3 are dropped
+        silently.
       • A manual Run from the UI takes the close-only reconcile path (sending
         close once with no retry loop when `sun.sun`
         `elevation < close_sun_elevation` and either `rising` is `false` or
@@ -285,9 +296,10 @@ blueprint:
         automation_override:
           name: Automation override (optional)
           description: >
-            Optional input_boolean. When ON, all cover commands are skipped.
-            When turned OFF, reconciles evening/night close. Leave empty to
-            disable. Unavailable or unknown states count as OFF.
+            Optional input_boolean. When ON, unavailable, unknown, or missing,
+            all cover commands are skipped (fail closed). When it transitions to
+            "off" (including from unavailable or unknown), reconciles
+            evening/night close (close-only). Leave empty to disable.
           default: []
           selector:
             entity:
@@ -297,9 +309,10 @@ blueprint:
           name: Blocking entities (optional)
           description: >
             Optional input_boolean or binary_sensor entities. When ANY are ON,
-            all cover commands are skipped. When the last one turns OFF,
-            reconciles evening/night close. Leave empty to disable. Unavailable
-            or unknown states count as OFF.
+            unavailable, unknown, or missing, all cover commands are skipped
+            (fail closed). When the last one transitions to "off" (including
+            from unavailable or unknown), reconciles evening/night close
+            (close-only). Leave empty to disable.
           default: []
           selector:
             entity:
@@ -326,9 +339,11 @@ blueprint:
           selector:
             condition: {}
 
-# single drops overlapping triggers while a run (or its retry loop) is active,
-# because the active loop is already driving the group to its target state.
-mode: single
+# queued lets a scheduled open waiting behind an active close or recovery run
+# execute right after it instead of being dropped; queued recovery runs are
+# close-only and state-checked, and max: 3 bounds queue depth.
+mode: queued
+max: 3
 max_exceeded: silent
 
 trigger_variables:
@@ -501,7 +516,6 @@ triggers:
   - trigger: state
     id: override_off
     entity_id: !input automation_override
-    from: "on"
     to: "off"
     enabled: >-
       {{ (automation_override_tv is string
@@ -513,7 +527,6 @@ triggers:
   - trigger: state
     id: blocker_off
     entity_id: !input blocking_entities
-    from: "on"
     to: "off"
     enabled: >-
       {{ (blocking_entities_tv is string
@@ -524,23 +537,30 @@ triggers:
                   | reject('eq', '') | list | length > 0)) }}
 
 conditions:
-  # match: any returns False for [] so empty optional inputs pass under not.
+  # match: any returns False for [] so empty optional inputs pass under not,
+  # while on, unknown, unavailable, or missing configured inputs fail closed.
   - condition: not
-    alias: Automation override is not active
+    alias: Automation override is not active or offline
     conditions:
       - condition: state
         entity_id: !input automation_override
         match: any
-        state: "on"
+        state:
+          - "on"
+          - unknown
+          - unavailable
   - condition: not
-    alias: No blocking entity is active
+    alias: No blocking entity is active or offline
     conditions:
       - condition: state
         entity_id: !input blocking_entities
         match: any
-        state: "on"
+        state:
+          - "on"
+          - unknown
+          - unavailable
   # Short-circuit day/rising checks here so a non-matching time trigger
-  # never acquires the single-mode lock (e.g. if both open times match).
+  # never enters the queue (e.g. if both open times match).
   - condition: or
     alias: Weekday open requires workday sensor on
     conditions:
@@ -568,21 +588,27 @@ conditions:
 actions:
   - if:
       # Positive-match form (mirroring top-level conditions) fails closed
-      # if a configured override or blocking entity is missing.
+      # if a configured override or blocking entity is on, offline, or missing.
       - condition: not
-        alias: Automation override is not active
+        alias: Automation override is not active or offline
         conditions:
           - condition: state
             entity_id: !input automation_override
             match: any
-            state: "on"
+            state:
+              - "on"
+              - unknown
+              - unavailable
       - condition: not
-        alias: No blocking entity is active
+        alias: No blocking entity is active or offline
         conditions:
           - condition: state
             entity_id: !input blocking_entities
             match: any
-            state: "on"
+            state:
+              - "on"
+              - unknown
+              - unavailable
     then:
       - if:
           - condition: and
@@ -721,12 +747,18 @@ actions:
                                                                     id: control_active
                                                                     enabled: "{{ has_automation_override }}"
                                                                     entity_id: !input automation_override
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                   - trigger: state
                                                                     id: blocker_active
                                                                     enabled: "{{ has_blocking_entities }}"
                                                                     entity_id: !input blocking_entities
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                 timeout:
                                                                   seconds: >-
                                                                     {{ [(wait_deadline_ts | float(0))
@@ -736,7 +768,7 @@ actions:
                                                                   - condition: template
                                                                     alias: >-
                                                                       Override or blocker became
-                                                                      active while waiting
+                                                                      active or offline while waiting
                                                                     value_template: >-
                                                                       {{ wait.trigger is not none
                                                                          and wait.trigger.id in [
@@ -746,7 +778,8 @@ actions:
                                                                 then:
                                                                   - stop: >-
                                                                       Automation override or blocking
-                                                                      entity became active; stopping
+                                                                      entity became active or offline;
+                                                                      stopping
                                                                       curtain open retries.
                                                               - if:
                                                                   - condition: template
@@ -781,12 +814,18 @@ actions:
                                                               id: control_active
                                                               enabled: "{{ has_automation_override }}"
                                                               entity_id: !input automation_override
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                             - trigger: state
                                                               id: blocker_active
                                                               enabled: "{{ has_blocking_entities }}"
                                                               entity_id: !input blocking_entities
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                           timeout:
                                                             seconds: >-
                                                               {{ [(wait_deadline_ts | float(0))
@@ -796,7 +835,8 @@ actions:
                                                             - condition: template
                                                               alias: >-
                                                                 Override or blocker became active
-                                                                while waiting out curtain deadline
+                                                                or offline while waiting out
+                                                                curtain deadline
                                                               value_template: >-
                                                                 {{ wait.trigger is not none
                                                                    and wait.trigger.id in [
@@ -806,7 +846,8 @@ actions:
                                                           then:
                                                             - stop: >-
                                                                 Automation override or blocking
-                                                                entity became active; stopping
+                                                                entity became active or offline;
+                                                                stopping
                                                                 curtain open retries.
                                                         - if:
                                                             - condition: template
@@ -845,19 +886,27 @@ actions:
                                                                 - condition: not
                                                                   alias: >-
                                                                     Automation override is not
-                                                                    active
+                                                                    active or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input automation_override
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                                 - condition: not
-                                                                  alias: No blocking entity is active
+                                                                  alias: >-
+                                                                    No blocking entity is active
+                                                                    or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input blocking_entities
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                               then:
                                                                 - if:
                                                                     - condition: and
@@ -922,8 +971,8 @@ actions:
                                                               else:
                                                                 - stop: >-
                                                                     Automation override or blocking
-                                                                    entity is active or missing
-                                                                    during retry; stopping curtain
+                                                                    entity is active, offline, or
+                                                                    missing during retry; stopping curtain
                                                                     open retries.
                                                           else:
                                                             - stop: >-
@@ -1037,12 +1086,18 @@ actions:
                                                                     id: control_active
                                                                     enabled: "{{ has_automation_override }}"
                                                                     entity_id: !input automation_override
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                   - trigger: state
                                                                     id: blocker_active
                                                                     enabled: "{{ has_blocking_entities }}"
                                                                     entity_id: !input blocking_entities
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                 timeout:
                                                                   seconds: >-
                                                                     {{ [(wait_deadline_ts | float(0))
@@ -1052,7 +1107,7 @@ actions:
                                                                   - condition: template
                                                                     alias: >-
                                                                       Override or blocker became
-                                                                      active while waiting
+                                                                      active or offline while waiting
                                                                     value_template: >-
                                                                       {{ wait.trigger is not none
                                                                          and wait.trigger.id in [
@@ -1062,7 +1117,8 @@ actions:
                                                                 then:
                                                                   - stop: >-
                                                                       Automation override or blocking
-                                                                      entity became active; stopping
+                                                                      entity became active or offline;
+                                                                      stopping
                                                                       blind open retries.
                                                               - if:
                                                                   - condition: template
@@ -1097,12 +1153,18 @@ actions:
                                                               id: control_active
                                                               enabled: "{{ has_automation_override }}"
                                                               entity_id: !input automation_override
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                             - trigger: state
                                                               id: blocker_active
                                                               enabled: "{{ has_blocking_entities }}"
                                                               entity_id: !input blocking_entities
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                           timeout:
                                                             seconds: >-
                                                               {{ [(wait_deadline_ts | float(0))
@@ -1112,7 +1174,8 @@ actions:
                                                             - condition: template
                                                               alias: >-
                                                                 Override or blocker became active
-                                                                while waiting out blind deadline
+                                                                or offline while waiting out blind
+                                                                deadline
                                                               value_template: >-
                                                                 {{ wait.trigger is not none
                                                                    and wait.trigger.id in [
@@ -1122,7 +1185,8 @@ actions:
                                                           then:
                                                             - stop: >-
                                                                 Automation override or blocking
-                                                                entity became active; stopping
+                                                                entity became active or offline;
+                                                                stopping
                                                                 blind open retries.
                                                         - if:
                                                             - condition: template
@@ -1161,19 +1225,27 @@ actions:
                                                                 - condition: not
                                                                   alias: >-
                                                                     Automation override is not
-                                                                    active
+                                                                    active or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input automation_override
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                                 - condition: not
-                                                                  alias: No blocking entity is active
+                                                                  alias: >-
+                                                                    No blocking entity is active
+                                                                    or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input blocking_entities
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                               then:
                                                                 - if:
                                                                     - condition: and
@@ -1242,8 +1314,8 @@ actions:
                                                               else:
                                                                 - stop: >-
                                                                     Automation override or blocking
-                                                                    entity is active or missing
-                                                                    during retry; stopping blind
+                                                                    entity is active, offline, or
+                                                                    missing during retry; stopping blind
                                                                     open retries.
                                                           else:
                                                             - stop: >-
@@ -1387,12 +1459,18 @@ actions:
                                                                     id: control_active
                                                                     enabled: "{{ has_automation_override }}"
                                                                     entity_id: !input automation_override
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                   - trigger: state
                                                                     id: blocker_active
                                                                     enabled: "{{ has_blocking_entities }}"
                                                                     entity_id: !input blocking_entities
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                 timeout:
                                                                   seconds: >-
                                                                     {{ [(wait_deadline_ts | float(0))
@@ -1402,7 +1480,7 @@ actions:
                                                                   - condition: template
                                                                     alias: >-
                                                                       Override or blocker became
-                                                                      active while waiting
+                                                                      active or offline while waiting
                                                                     value_template: >-
                                                                       {{ wait.trigger is not none
                                                                          and wait.trigger.id in [
@@ -1412,7 +1490,8 @@ actions:
                                                                 then:
                                                                   - stop: >-
                                                                       Automation override or blocking
-                                                                      entity became active; stopping
+                                                                      entity became active or offline;
+                                                                      stopping
                                                                       curtain close retries.
                                                               - if:
                                                                   - condition: template
@@ -1447,12 +1526,18 @@ actions:
                                                               id: control_active
                                                               enabled: "{{ has_automation_override }}"
                                                               entity_id: !input automation_override
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                             - trigger: state
                                                               id: blocker_active
                                                               enabled: "{{ has_blocking_entities }}"
                                                               entity_id: !input blocking_entities
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                           timeout:
                                                             seconds: >-
                                                               {{ [(wait_deadline_ts | float(0))
@@ -1462,7 +1547,8 @@ actions:
                                                             - condition: template
                                                               alias: >-
                                                                 Override or blocker became active
-                                                                while waiting out curtain deadline
+                                                                or offline while waiting out
+                                                                curtain deadline
                                                               value_template: >-
                                                                 {{ wait.trigger is not none
                                                                    and wait.trigger.id in [
@@ -1472,7 +1558,8 @@ actions:
                                                           then:
                                                             - stop: >-
                                                                 Automation override or blocking
-                                                                entity became active; stopping
+                                                                entity became active or offline;
+                                                                stopping
                                                                 curtain close retries.
                                                         - if:
                                                             - condition: template
@@ -1511,19 +1598,27 @@ actions:
                                                                 - condition: not
                                                                   alias: >-
                                                                     Automation override is not
-                                                                    active
+                                                                    active or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input automation_override
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                                 - condition: not
-                                                                  alias: No blocking entity is active
+                                                                  alias: >-
+                                                                    No blocking entity is active
+                                                                    or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input blocking_entities
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                               then:
                                                                 - if:
                                                                     - condition: and
@@ -1584,8 +1679,8 @@ actions:
                                                               else:
                                                                 - stop: >-
                                                                     Automation override or blocking
-                                                                    entity is active or missing
-                                                                    during retry; stopping curtain
+                                                                    entity is active, offline, or
+                                                                    missing during retry; stopping curtain
                                                                     close retries.
                                                           else:
                                                             - stop: >-
@@ -1702,12 +1797,18 @@ actions:
                                                                     id: control_active
                                                                     enabled: "{{ has_automation_override }}"
                                                                     entity_id: !input automation_override
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                   - trigger: state
                                                                     id: blocker_active
                                                                     enabled: "{{ has_blocking_entities }}"
                                                                     entity_id: !input blocking_entities
-                                                                    to: "on"
+                                                                    to:
+                                                                      - "on"
+                                                                      - unknown
+                                                                      - unavailable
                                                                 timeout:
                                                                   seconds: >-
                                                                     {{ [(wait_deadline_ts | float(0))
@@ -1717,7 +1818,7 @@ actions:
                                                                   - condition: template
                                                                     alias: >-
                                                                       Override or blocker became
-                                                                      active while waiting
+                                                                      active or offline while waiting
                                                                     value_template: >-
                                                                       {{ wait.trigger is not none
                                                                          and wait.trigger.id in [
@@ -1727,7 +1828,8 @@ actions:
                                                                 then:
                                                                   - stop: >-
                                                                       Automation override or blocking
-                                                                      entity became active; stopping
+                                                                      entity became active or offline;
+                                                                      stopping
                                                                       blind close retries.
                                                               - if:
                                                                   - condition: template
@@ -1762,12 +1864,18 @@ actions:
                                                               id: control_active
                                                               enabled: "{{ has_automation_override }}"
                                                               entity_id: !input automation_override
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                             - trigger: state
                                                               id: blocker_active
                                                               enabled: "{{ has_blocking_entities }}"
                                                               entity_id: !input blocking_entities
-                                                              to: "on"
+                                                              to:
+                                                                - "on"
+                                                                - unknown
+                                                                - unavailable
                                                           timeout:
                                                             seconds: >-
                                                               {{ [(wait_deadline_ts | float(0))
@@ -1777,7 +1885,8 @@ actions:
                                                             - condition: template
                                                               alias: >-
                                                                 Override or blocker became active
-                                                                while waiting out blind deadline
+                                                                or offline while waiting out blind
+                                                                deadline
                                                               value_template: >-
                                                                 {{ wait.trigger is not none
                                                                    and wait.trigger.id in [
@@ -1787,7 +1896,8 @@ actions:
                                                           then:
                                                             - stop: >-
                                                                 Automation override or blocking
-                                                                entity became active; stopping
+                                                                entity became active or offline;
+                                                                stopping
                                                                 blind close retries.
                                                         - if:
                                                             - condition: template
@@ -1826,19 +1936,27 @@ actions:
                                                                 - condition: not
                                                                   alias: >-
                                                                     Automation override is not
-                                                                    active
+                                                                    active or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input automation_override
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                                 - condition: not
-                                                                  alias: No blocking entity is active
+                                                                  alias: >-
+                                                                    No blocking entity is active
+                                                                    or offline
                                                                   conditions:
                                                                     - condition: state
                                                                       entity_id: !input blocking_entities
                                                                       match: any
-                                                                      state: "on"
+                                                                      state:
+                                                                        - "on"
+                                                                        - unknown
+                                                                        - unavailable
                                                               then:
                                                                 - if:
                                                                     - condition: and
@@ -1903,8 +2021,8 @@ actions:
                                                               else:
                                                                 - stop: >-
                                                                     Automation override or blocking
-                                                                    entity is active or missing
-                                                                    during retry; stopping blind
+                                                                    entity is active, offline, or
+                                                                    missing during retry; stopping blind
                                                                     close retries.
                                                           else:
                                                             - stop: >-
@@ -1944,4 +2062,5 @@ actions:
           - stop: Extra conditions failed; no-op.
     else:
       - stop: >-
-          Automation override or blocking entity is active or missing; no-op.
+          Automation override or blocking entity is active, offline, or missing;
+          no-op.
