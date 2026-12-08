@@ -1,5 +1,15 @@
 # CHANGELOG — WITB Transit Room (v2)
 
+## v2.0.2 — 2026-12-08 — Render native boolean false in optional-input variables (#2)
+
+### Fixed
+
+- **Optional-input variable fallback branches** (`ov_on`, `force_on`, `manual_on`): replace
+  bare `false` with `{{ false }}` so Home Assistant's variable parser evaluates omitted
+  optional inputs to native boolean `False` instead of the truthy string `'false'` (which
+  caused `{{ not ov_on }}`, `{{ not force_on }}`, and `{{ not manual_on }}` guards to
+  evaluate `False` when those inputs were left empty).
+
 ## v2.0.1 — 2026-12-07 — Require motion off in failsafe deadlock break
 
 ### Fixed
