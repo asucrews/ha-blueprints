@@ -869,6 +869,19 @@ actions:
                                                       became active or offline while waiting
                                                       out moving curtain deadline; stopping
                                                       curtain open.
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Moving curtain wait still before
+                                                      deadline timestamp
+                                                    value_template: >-
+                                                      {{ now().timestamp()
+                                                         < (moving_wait_deadline_ts | float(0)) }}
+                                                then:
+                                                  - delay:
+                                                      seconds: >-
+                                                        {{ [(moving_wait_deadline_ts | float(0))
+                                                            - now().timestamp(), 0.001] | max }}
                                           - if:
                                               - condition: not
                                                 alias: >-
@@ -1484,6 +1497,19 @@ actions:
                                                       became active or offline while waiting
                                                       out moving blind deadline; stopping
                                                       blind open.
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Moving blind wait still before
+                                                      deadline timestamp
+                                                    value_template: >-
+                                                      {{ now().timestamp()
+                                                         < (moving_wait_deadline_ts | float(0)) }}
+                                                then:
+                                                  - delay:
+                                                      seconds: >-
+                                                        {{ [(moving_wait_deadline_ts | float(0))
+                                                            - now().timestamp(), 0.001] | max }}
                                           - if:
                                               - condition: not
                                                 alias: >-
@@ -2155,6 +2181,19 @@ actions:
                                                       became active or offline while waiting
                                                       out moving curtain deadline; stopping
                                                       curtain close.
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Moving curtain wait still before
+                                                      deadline timestamp
+                                                    value_template: >-
+                                                      {{ now().timestamp()
+                                                         < (moving_wait_deadline_ts | float(0)) }}
+                                                then:
+                                                  - delay:
+                                                      seconds: >-
+                                                        {{ [(moving_wait_deadline_ts | float(0))
+                                                            - now().timestamp(), 0.001] | max }}
                                           - if:
                                               - condition: not
                                                 alias: >-
@@ -2774,6 +2813,19 @@ actions:
                                                       became active or offline while waiting
                                                       out moving blind deadline; stopping
                                                       blind close.
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Moving blind wait still before
+                                                      deadline timestamp
+                                                    value_template: >-
+                                                      {{ now().timestamp()
+                                                         < (moving_wait_deadline_ts | float(0)) }}
+                                                then:
+                                                  - delay:
+                                                      seconds: >-
+                                                        {{ [(moving_wait_deadline_ts | float(0))
+                                                            - now().timestamp(), 0.001] | max }}
                                           - if:
                                               - condition: not
                                                 alias: >-
