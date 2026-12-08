@@ -1,6 +1,6 @@
 # Holiday Lights v1
 
-Automation blueprint (`v1.0.0`) for monthly holiday RGB colours during a daily
+Automation blueprint (`v1.0.1`) for monthly holiday RGB colours during a daily
 colour window, white light outside that window, white-override re-application
 during colour hours, optional moving LIFX theme effects, and optional
 override/blocker/condition gating. Only lights that are already `"on"` are
@@ -8,7 +8,7 @@ commanded; no helper entities or companion package template are required.
 
 ## Files
 
-- `holiday_lights.yaml` — automation blueprint (`v1.0.0`).
+- `holiday_lights.yaml` — automation blueprint (`v1.0.1`).
 - `CHANGELOG_holiday_lights.md` — version history.
 
 ## What the Blueprint Does
@@ -65,7 +65,7 @@ commanded; no helper entities or companion package template are required.
 
 ## Setup
 
-1. Create an automation from `Holiday Lights (1.0.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Holiday Lights (1.0.1)` in the Home Assistant UI (or YAML).
 2. Select `lights`, review `month_colors`, and adjust `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin` as needed.
 3. Optionally configure `lifx_light`, `lifx_effect_enabled`, and `month_themes` under **LIFX effects (optional)** (leave `lifx_light` empty if you do not use LIFX).
 4. Optionally configure **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

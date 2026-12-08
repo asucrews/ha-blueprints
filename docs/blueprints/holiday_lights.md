@@ -1,6 +1,6 @@
 # Holiday Lights
 
-Implementation documentation for `holiday_lights.yaml` (`v1.0.0`).
+Implementation documentation for `holiday_lights.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -87,5 +87,5 @@ Applies monthly RGB holiday colours to already-on lights during a configurable d
 
 1. Confirm your target light entities are in Home Assistant and support RGB colour (`rgb_color`) and white colour temperature (`color_temp_kelvin`).
 2. Install `blueprints/automation/holiday_lights/v1/holiday_lights.yaml`.
-3. Create an automation from `Holiday Lights (1.0.0)` and select `lights`, `month_colors`, `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin`.
+3. Create an automation from `Holiday Lights (1.0.1)` and select `lights`, `month_colors`, `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin`.
 4. Optionally configure **LIFX effects (optional)** (`lifx_light`, `lifx_effect_enabled`, `month_themes`) and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).
