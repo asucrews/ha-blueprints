@@ -5,6 +5,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.0.3] — 2026-12-08 — Render native boolean false in optional-input variables (lights-only variant) (#2)
+
+### Fixed
+
+- **Optional-input variable fallback branches** (`manual_off_hold`, `_lights_still_on`):
+  replace bare `false` with `{{ false }}` so Home Assistant's variable parser evaluates
+  omitted optional inputs to native boolean `False` instead of the truthy string
+  `'false'` (which caused `{{ not manual_off_hold }}` and `{{ not _lights_still_on }}`
+  guards to evaluate `False` when `auto_tag_lights` or `lights` were left empty).
+
+---
+
 ## [3.5.0] — 2026-12-07 — Preserve existing brightness, auto-off hold isolation, and re-on verify stop
 
 ### Fixed
