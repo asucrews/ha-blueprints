@@ -1,6 +1,6 @@
 # WITB+ Actions - Lights + Fan (Legacy v2 Guide)
 
-> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.5.0`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty and no automatic off is in flight, `lights_on_script` receives only non-on lights plus automation-owned `on` lights (`context.parent_id` set), omitting person-owned `on` lights (and is skipped when only person-owned lights are `on`).
+> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.5.0`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty, `lights_on_script` receives only lights that are not already `on` (and is skipped when all listed lights are already `on`), or all listed lights when an automatic off was in flight (soft-off/verify active, or verify finished under 5 s ago).
 
 ## Scope
 

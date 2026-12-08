@@ -23,8 +23,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
     `lights_verify_recently_finished` (`lights_verify_timer` is `idle` with
     `last_changed` under 5 s ago) and `auto_off_in_flight` (`soft_off_active or
     lights_verify_active or lights_verify_recently_finished`), closing the
-    timer-idle-before-event race window without relying on `context.parent_id`
-    (which would misclassify wall dimmers routed through an HA automation).
+    timer-idle-before-event race window via timer state rather than
+    `context.parent_id` (which would misclassify wall dimmers routed through an
+    HA automation).
   - `manual_off_hold` requires `auto_tag_lights` on, `not any_light_on`, and
     `not auto_off_in_flight`. A person turning lights off while occupied (when
     no automatic off is in flight) still holds as before.
