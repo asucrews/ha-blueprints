@@ -5,6 +5,49 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.5.1] — 2026-12-08 — Preserve person re-ons during off-verification on occupancy return
+
+### Fixed
+
+- **Keep person re-ons made during off-verification when occupancy returns (`occupied_on`).**
+  Previously, whenever `auto_off_in_flight` was `true` at run start, `occupied_on`
+  restored every listed light at the day/night level regardless of
+  `lights_claim_if_already_on`. When a person turned a light back on at a chosen
+  brightness while vacant during the off-verification window (for example, when
+  a wall-on light also asserts occupancy), `occupied_on` cancelled
+  `lights_verify_timer` and overwrote the chosen brightness before
+  `lights_verify_done` could run. Now, at run start (before `occupied_on` cancels
+  `lights_verify_timer` and resets `lights_verify_attempts_helper`):
+  - When the in-flight cause is `lights_verify_timer` (`lights_verify_active` or
+    `lights_verify_recently_finished`, and not `soft_off_in_flight`),
+    `occupied_on` derives the latest automatic off-command timestamp from the
+    verify timer itself (`finishes_at - attempt_duration` when `active`, or
+    `timer.last_changed - attempt_duration` during the recently-finished `idle`
+    window, where `attempt_duration` is `lights_off_verify_delay` on attempt `0`
+    and `lights_off_verify_retry_interval` on retry attempts `>= 1`) and sets
+    the person-on cutoff to `latest_off + 2 s` (consistent with
+    `lights_verify_done`).
+  - Each listed light that is `'on'` with `last_changed >= cutoff` is treated as
+    a person's re-on and kept (excluded from `_lights_to_turn_on`, not passed
+    to `light.turn_on` or `lights_on_script`). Every other light (`'off'`,
+    `'unavailable'`, `'unknown'`, or `'on'` since before the cutoff — e.g. still
+    fading or a missed off) is restored at the day/night level. If the cutoff
+    cannot be derived reliably, `occupied_on` falls back to restoring all listed
+    lights.
+  - When `soft_off_timer` is in flight (`soft_off_active` or
+    `soft_off_recently_finished`), behavior is unchanged: all listed lights are
+    restored at the day/night level.
+  - **Tag handling (`auto_tag_lights`):** if `lights_claim_if_already_on` is
+    `true` (or any light is turned on by the run), `auto_tag_lights` is turned
+    `on` when at least one light is kept or turned on; if
+    `lights_claim_if_already_on` is `false` and every listed light was kept
+    (nothing turned on by the run), `auto_tag_lights` is cleared (`turn_off`) so
+    the person retains ownership, matching no-auto-off-in-flight behavior.
+  - `lights_verify_timer` cancellation and `lights_verify_attempts_helper` reset
+    in `occupied_on` are unchanged.
+- Updated blueprint `description`, input descriptions (`lights_on_script`,
+  `lights_claim_if_already_on`), v3 README, and compatibility docs for `3.5.1`.
+
 ## [3.5.0] — 2026-12-07 — Preserve existing brightness, auto-off hold isolation, and re-on verify stop
 
 ### Fixed
