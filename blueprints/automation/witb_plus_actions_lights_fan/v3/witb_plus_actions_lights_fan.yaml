@@ -21,36 +21,36 @@ blueprint:
 
     LIGHTS
       • Turns lights ON when the room becomes occupied (gated by light_gating_entity).
-      • Claim already-ON lights: when lights_claim_if_already_on is true, sets
-        auto_tag_lights without re-sending light.turn_on or lights_on_script for
-        person-owned ON lights (state 'on' with context.parent_id none), so a
-        person's brightness is preserved. Lights that are off/non-on or currently
-        'on' with an automation/script context.parent_id (e.g., fading from an
-        automatic off, at the 10% soft-off level, or from an earlier automation
-        turn-on) are turned on at the day/night level; when an automatic off was
-        in flight at run start (soft_off_timer or lights_verify_timer active), all
-        lights are restored to the day/night level regardless of
-        lights_claim_if_already_on. With lights_claim_if_already_on false, no
-        automatic off in flight, and only person-on lights on, the ON branch is
-        skipped.
+      • Claim already-ON lights: when lights_claim_if_already_on is true and no
+        automatic off was in flight at run start, sets auto_tag_lights without
+        re-sending light.turn_on or lights_on_script for lights that are already
+        'on', preserving existing brightness (only off/non-on lights are turned
+        on). When an automatic off was in flight at run start (soft_off_timer
+        active, lights_verify_timer active, or lights_verify_timer idle with
+        last_changed under 5 s ago), all listed lights are restored to the
+        day/night level regardless of lights_claim_if_already_on. With
+        lights_claim_if_already_on false, no automatic off in flight, and any
+        light already 'on', the ON branch is skipped.
       • Day and night brightness profiles with configurable transition speeds.
       • Soft-Off warning: dims to 10% then starts soft_off_timer before full off.
       • Verify: arms lights_verify_timer before turn-off and before each retry
-        (up to N retries). Stops and clears auto_tag_lights if a light went off
-        and was turned back on by a person (no parent_id, after the off cutoff);
-        still retries missed or unavailable lights (a person re-on within ~2 s of
-        the automatic off gets one retry off).
+        (up to N retries). Stops and clears auto_tag_lights if any listed light
+        is 'on' with last_changed at or after the off cutoff (computed off time
+        + 2 s), regardless of how it was turned back on (wall switch, dashboard,
+        or dimmer automation); still retries missed or unavailable lights (a
+        re-on within ~2 s of the automatic off gets one retry off).
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
-        Hold requires auto_tag_lights on, no light on, no automatic off timer
-        active, and at least one listed light currently 'off' with
-        context.parent_id none (a person's off). Automatic offs (vacancy off,
-        soft-off, off-verify) write parent_id on the off report and never hold,
-        even after verify expires or with verify disabled. Limit: HA keeps a
-        service call's context on device state reports for only a few seconds;
-        a device whose final off report arrives much later looks like a person's
-        off and holds (active soft-off/verify timers still cover it while running).
+        Hold requires auto_tag_lights on, no light on, and no automatic off in
+        flight (soft_off_timer active, lights_verify_timer active, or
+        lights_verify_timer idle with last_changed under 5 s ago). Limits: (1)
+        with verify disabled and no soft-off, there is no in-flight signal, so
+        re-entry before a slow-fading light reports 'off' can leave the room
+        dark; (2) after an HA restart mid-off, timers reset to idle (not
+        restored) while auto_tag_lights is restored, so a light that then reads
+        'off' holds like a person's off until the next vacant cycle (or startup
+        cleanup) clears auto_tag_lights.
       • Bed suppress: if a bed sensor is configured and someone is in bed, lights
         will not auto-turn ON from occupancy re-assertion.
 
@@ -203,15 +203,16 @@ blueprint:
           description: >
             Optional script called instead of light.turn_on on occupancy. Receives
             variables: lights, brightness_pct, transition, is_night, reason,
-            occupancy_entity. When lights is non-empty, only lights that are not
-            already on or are currently on with an automation/script parent_id
-            are passed (unless an automatic off was in flight at run start, i.e.
-            soft_off_timer or lights_verify_timer was active, which passes all
-            lights); if only person-on lights (parent_id none) are on, the script
-            is not called (only auto_tag_lights is set when
-            lights_claim_if_already_on is true). When lights_claim_if_already_on
-            is false, no automatic off is in flight, and only person-on lights
-            are on, the ON branch does not run.
+            occupancy_entity. When lights is non-empty and no automatic off was
+            in flight at run start (soft_off_timer active, lights_verify_timer
+            active, or lights_verify_timer idle with last_changed under 5 s ago),
+            only lights that are not already on are passed; if all lights are
+            already on, the script is not called (only auto_tag_lights is set
+            when lights_claim_if_already_on is true). When
+            lights_claim_if_already_on is false, no automatic off is in flight,
+            and any light is already on, the ON branch does not run. When an
+            automatic off was in flight at run start, all listed lights are
+            passed regardless of lights_claim_if_already_on.
           default: ''
           selector:
             entity:
@@ -278,17 +279,15 @@ blueprint:
           name: 'Lights: claim ownership if already ON'
           description: >
             If true (default), the blueprint claims ownership (sets auto_tag_lights)
-            of person-owned lights (state 'on' with context.parent_id none) when
-            the room becomes occupied without re-sending light.turn_on or
-            lights_on_script, keeping the person's brightness. Lights that are
-            off/non-on or currently 'on' with an automation/script parent_id
-            (e.g., fading from an automatic off, at 10% soft-off, or from an
-            earlier automation turn-on) still turn on at the day/night level.
-            When an automatic off was in flight at run start (soft_off_timer or
-            lights_verify_timer active), all lights are restored to the day/night
-            level regardless of this setting. Set false only if you want the
-            blueprint to leave pre-existing person-owned light state alone and
-            not take ownership.
+            of lights that were already on when the room becomes occupied without
+            re-sending light.turn_on or lights_on_script, keeping existing
+            brightness (lights that are off still turn on at the day/night level).
+            When an automatic off was in flight at run start (soft_off_timer active,
+            lights_verify_timer active, or lights_verify_timer idle with
+            last_changed under 5 s ago), all listed lights are restored to the
+            day/night level regardless of this setting. Set false only if you want
+            the blueprint to leave pre-existing light state alone and not take
+            ownership when no automatic off is in flight.
           default: true
           selector:
             boolean: null
@@ -1031,8 +1030,20 @@ variables:
   lights_verify_active: >-
     {{ lights_verify_t != '' and is_state(lights_verify_t, 'active') }}
 
+  lights_verify_recently_finished: >-
+    {% if lights_verify_t != ''
+          and is_state(lights_verify_t, 'idle')
+          and states[lights_verify_t] is defined
+          and states[lights_verify_t] is not none
+          and states[lights_verify_t].last_changed is defined
+          and states[lights_verify_t].last_changed is not none %}
+      {{ (now() - states[lights_verify_t].last_changed).total_seconds() < 5 }}
+    {% else %}
+      false
+    {% endif %}
+
   auto_off_in_flight: >-
-    {{ soft_off_active or lights_verify_active }}
+    {{ soft_off_active or lights_verify_active or lights_verify_recently_finished }}
 
   override_ok: >-
     {{ override_b == '' or is_state(override_b, 'off') }}
@@ -1117,45 +1128,6 @@ variables:
       false
     {% endif %}
 
-  person_off_light: >-
-    {% set ns = namespace(found=false) %}
-    {% for eid in lights_list %}
-      {% set s = states[eid] %}
-      {% if s is defined and s is not none
-            and s.state == 'off'
-            and s.context is defined and s.context is not none
-            and s.context.parent_id is defined and s.context.parent_id is none %}
-        {% set ns.found = true %}
-      {% endif %}
-    {% endfor %}
-    {{ ns.found }}
-
-  automation_owned_on_lights: >-
-    {% set ns = namespace(ids=[]) %}
-    {% for eid in lights_list %}
-      {% set s = states[eid] %}
-      {% if s is defined and s is not none
-            and s.state == 'on'
-            and s.context is defined and s.context is not none
-            and s.context.parent_id is defined and s.context.parent_id is not none %}
-        {% set ns.ids = ns.ids + [eid] %}
-      {% endif %}
-    {% endfor %}
-    {{ ns.ids }}
-
-  person_on_lights: >-
-    {% set ns = namespace(ids=[]) %}
-    {% for eid in lights_list %}
-      {% set s = states[eid] %}
-      {% if s is defined and s is not none
-            and s.state == 'on'
-            and s.context is defined and s.context is not none
-            and s.context.parent_id is defined and s.context.parent_id is none %}
-        {% set ns.ids = ns.ids + [eid] %}
-      {% endif %}
-    {% endfor %}
-    {{ ns.ids }}
-
   bed_occupied_entity: !input bed_occupied
   suppress_lights_on_when_in_bed: !input suppress_lights_on_when_in_bed
 
@@ -1168,8 +1140,7 @@ variables:
     {% if auto_tag_lights != '' and states(auto_tag_lights) not in ['unknown', 'unavailable'] %}
       {{ is_state(auto_tag_lights, 'on')
          and (not any_light_on)
-         and (not auto_off_in_flight)
-         and person_off_light }}
+         and (not auto_off_in_flight) }}
     {% else %}
       false
     {% endif %}
@@ -1309,7 +1280,7 @@ actions:
                   - condition: template
                     value_template: "{{ lights_ok_to_turn_on }}"
                   - condition: template
-                    value_template: "{{ auto_off_in_flight or lights_claim_if_already_on or (not any_light_on) or (automation_owned_on_lights | length > 0) }}"
+                    value_template: "{{ auto_off_in_flight or lights_claim_if_already_on or (not any_light_on) }}"
                   - condition: template
                     value_template: "{{ not manual_off_hold }}"
                   - condition: template
@@ -1323,7 +1294,7 @@ actions:
                         {% else %}
                           {% set ns = namespace(ids=[]) %}
                           {% for eid in _lights_list %}
-                            {% if (not is_state(eid, 'on')) or (eid in automation_owned_on_lights) %}
+                            {% if not is_state(eid, 'on') %}
                               {% set ns.ids = ns.ids + [eid] %}
                             {% endif %}
                           {% endfor %}
@@ -1975,17 +1946,16 @@ actions:
               # person's re-on.
               _person_on_cutoff_ts: "{{ (_auto_off_ts | float(0)) + 2 }}"
               _lights_still_on: >-
-                {% if lights | length > 0 %}
-                  {{ expand(lights) | selectattr('state', 'in', ['on', 'unavailable', 'unknown']) | list | count > 0 }}
+                {% if lights_list | length > 0 %}
+                  {{ expand(lights_list) | selectattr('state', 'in', ['on', 'unavailable', 'unknown']) | list | count > 0 }}
                 {% else %}
                   false
                 {% endif %}
               _person_turned_on: >-
-                {% if lights | length > 0 %}
+                {% if lights_list | length > 0 %}
                   {% set ns = namespace(found=false) %}
-                  {% for s in expand(lights) %}
+                  {% for s in expand(lights_list) %}
                     {% if s.state == 'on'
-                          and (s.context is defined and s.context is not none and s.context.parent_id is none)
                           and (s.last_changed is defined and s.last_changed is not none and s.last_changed.timestamp() >= (_person_on_cutoff_ts | float(0))) %}
                       {% set ns.found = true %}
                     {% endif %}
