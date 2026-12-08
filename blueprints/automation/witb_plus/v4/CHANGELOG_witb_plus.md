@@ -16,6 +16,11 @@ Format: `[version] — date — summary`, followed by itemized changes.
     trigger is attached.
   - Requires `door_entry_enabled` (`door_open_asserts_occupancy: true` and
     `door_entry_pending_helper` set); otherwise has no effect.
+  - Top-level `condition:` gates `manual_light_on` (`door_entry_enabled`,
+    `occupancy_helper` `'off'`, `from_state` `'off'`, `to_state` `'on'`, and
+    `to_state.context.parent_id is none`; other triggers unaffected) so ignored light
+    events cannot interrupt an in-flight `mode: restart` run. Block `5a1` retains the same
+    guards as defense-in-depth.
   - **Block `5a1`** (after block `5a` and before `5a2`): when vacant (`occupancy_helper` is
     `off`), `door_entry_enabled` is true, and `trigger.to_state.context.parent_id` is `none`
     (manual switch/dashboard turn-on, excluding automation/script actions and excluding
@@ -25,6 +30,7 @@ Format: `[version] — date — summary`, followed by itemized changes.
     `last_motion`, matching block `5a`). Motion or mmWave confirms via block `4`/`4b`;
     otherwise block `5a2` clears when `exit_eval_timer` finishes. When already occupied, no
     change.
+- Blueprint `description` updated to reference `CHANGELOG_witb_plus.md`.
 
 ### Fixed
 
