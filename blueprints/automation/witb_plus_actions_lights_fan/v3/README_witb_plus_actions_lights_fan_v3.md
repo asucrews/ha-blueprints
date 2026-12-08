@@ -37,30 +37,52 @@ Controls lights and fan for a single room based on occupancy state changes from
   distinguish recovery from a person's turn-on; `auto_tag_lights` is cleared,
   `lights_verify_attempts` is reset, retries stop, and the light stays ON until the
   next `occupied` → `vacant` cycle.
-- **Lights claim** — `lights_claim_if_already_on` (default `true`): the blueprint
-  claims ownership (`auto_tag_lights`) of lights that were already on when the room
-  became occupied without re-sending `light.turn_on` or `lights_on_script` (preserving
-  the person's brightness), unless an automatic off was in flight at run start
-  (`soft_off_timer` or `lights_verify_timer` was active, in which case all listed
-  lights are restored to the day/night level regardless of
-  `lights_claim_if_already_on`). Lights that are off still turn on at the day/night
-  level. Because each configured entity's state in `lights` is checked directly, a
+- **Lights claim** — `lights_claim_if_already_on` (default `true`): ownership is
+  determined from each light's current state `context.parent_id` with active
+  auto-off timers as backup. When no automatic off was in flight at run start
+  (`soft_off_timer` and `lights_verify_timer` idle) and `lights_claim_if_already_on`
+  is `true`, the blueprint claims ownership (`auto_tag_lights`) of person-owned
+  `on` lights (`context.parent_id` `none`) without re-sending `light.turn_on` or
+  `lights_on_script` (preserving the person's brightness). Lights that are not
+  `on` or are currently `on` with an automation/script `context.parent_id` (for
+  example, still fading down after an automatic off with verify disabled, at the
+  10% soft-off level, or from an earlier automation turn-on) are turned on at the
+  day/night level. When an automatic off was in flight at run start
+  (`soft_off_timer` or `lights_verify_timer` was active), all listed lights are
+  restored to the day/night level regardless of `lights_claim_if_already_on`.
+  Because each configured entity's state in `lights` is checked directly, a
   light group reporting `on` with only some member lights on counts as already on
-  and is not turned on (when no automatic off is in flight). Set `false` only if you
-  want the automation to leave pre-existing light state alone when no automatic off
-  is in flight (when `false`, no automatic off is in flight, and any light is already
-  on, the ON branch is skipped completely).
+  and is not turned on when its `parent_id` is `none` (and no automatic off is
+  in flight). Set `false` only if you want the automation to leave pre-existing
+  person-owned light state alone when no automatic off is in flight (when
+  `false`, no automatic off is in flight, no automation-owned light is `on`,
+  and any person-owned light is already `on`, the ON branch is skipped completely;
+  if an automation-owned light is still `on`, e.g. fading from an automatic off,
+  it is still restored).
 - **Fan claim** — `fan_claim_if_already_on` (default `true`): same ownership
   semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
-  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Automatic offs
-  (vacancy off, soft-off, off-verify) never count as a manual off, so occupancy
-  returning at any point after an automatic off turns lights back on. Optional
+  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Hold requires
+  `auto_tag_lights` on, no listed light on, no automatic off timer active
+  (`soft_off_timer` / `lights_verify_timer` idle), and at least one listed light
+  currently `off` with `context.parent_id` `none` (a person's off). Automatic
+  offs (vacancy off, soft-off, off-verify) write `parent_id` on the off report
+  and never count as a manual off, even after verify expires or with verify
+  disabled, so occupancy returning after an automatic off turns lights back on.
+  Known limit: Home Assistant attaches a service call's context to device state
+  reports for only a few seconds; a device whose final `off` report arrives much
+  later has `parent_id` `none` and looks like a person's off (active soft-off
+  and verify timers still cover that window while running). Optional
   `manual_off_hold_release` (default `00:00:00`, disabled) clears `auto_tag_lights`
   earlier after vacancy only when no blocking entity is on, all lights are off,
   and none are `unavailable`/`unknown`, cancelling any active soft-off/verify
   timers and starting `fan_runon_timer` under the same conditions as the vacancy
   lights-already-off path (without turning lights off).
+- **Top-level finish-event gating** — `lights_verify_done`, `soft_off_done`,
+  `fan_runon_done` (all require `occupied_effective` `off`), and
+  `fan_on_delay_done` (requires `occupied_effective` `on`) are gated in the
+  top-level `conditions:` block so stale `timer.finished` events arriving right
+  as occupancy flips cannot restart and cancel an in-flight occupancy-change run.
 - **Blocking entities** — optional `blocking_entities` hold off vacancy-off
   actions while any blocker is ON. When a blocker turns OFF after the room has
   already been vacant for at least `lights_off_delay` (and all blockers are now
@@ -112,7 +134,7 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 Notes:
 - **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
-- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and no automatic off was in flight at run start (neither `soft_off_timer` nor `lights_verify_timer` was active), only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false` and any light is already `on`, the ON branch does not run). When an automatic off was in flight at run start, all listed lights are passed to `lights_on_script` regardless of `lights_claim_if_already_on`. When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
+- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and no automatic off was in flight at run start (neither `soft_off_timer` nor `lights_verify_timer` was active), only lights that are not currently `on` or are `on` with an automation/script `context.parent_id` (such as fading from an automatic off) are passed in `lights` to `lights_on_script`; if only person-owned lights (`parent_id` `none`) are `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false`, no automatic off is in flight, and no automation-owned light is `on`, the ON branch does not run). When an automatic off was in flight at run start, all listed lights are passed to `lights_on_script` regardless of `lights_claim_if_already_on`. When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 

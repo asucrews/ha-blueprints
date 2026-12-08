@@ -9,40 +9,63 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ### Fixed
 
-- **Automatic offs no longer trigger `manual_off_hold` and re-entry restores in-flight offs.**
-  Previously, `auto_tag_lights` stayed `on` until `lights_verify_done` completed, so
-  occupancy returning while `lights_verify_timer` (or `soft_off_timer`) was active caused
-  `occupied_on` to cancel the timer and see `manual_off_hold` (`auto_tag_lights` on and all
-  lights off) as `true` — or, if the light still reported `on` mid-transition, skip sending
-  an ON command — leaving the lights off:
-  - `auto_off_in_flight` (`soft_off_active or lights_verify_active` at run start, before
-    cancels) is `true` when either timer is active: `manual_off_hold` evaluates to `false`,
-    the outer lights-on gate passes, and all listed lights are restored (or all listed
-    lights are passed to `lights_on_script`) at the day/night level regardless of
-    `lights_claim_if_already_on`.
-  - Direct-off (`lights_off`), `soft_off_done`, and `lights_verify_done` retries now arm or
+- **Automatic offs no longer trigger `manual_off_hold` and re-entry restores in-flight or fading offs (context ownership + timers as backup).**
+  Previously, relying only on `auto_tag_lights` and active timers left two race/edge
+  windows: (1) Home Assistant sets `lights_verify_timer` to `idle` before dispatching
+  `timer.finished`, so `occupied_on` running in that window saw `auto_tag_lights` on,
+  lights off, and both timers idle (`manual_off_hold` = `true`), while the subsequent
+  `lights_verify_done` could also cancel `occupied_on` under `mode: restart` before its
+  in-branch vacancy check ran; and (2) with soft-off and verify disabled, clearing
+  `auto_tag_lights` before turning off left a dimmer still fading (`on`) skipped on
+  re-entry. Now ownership is tracked from state `context.parent_id` with timers as backup:
+  - Run-start variables normalize `lights` (`lights_list`) and compute
+    `person_off_light` (any listed light `'off'` with `context.parent_id` `none`),
+    `automation_owned_on_lights` (`'on'` with `context.parent_id` not `none`), and
+    `person_on_lights` (`'on'` with `context.parent_id` `none`), handling missing
+    states or `none` contexts safely.
+  - `manual_off_hold` now requires `auto_tag_lights` on, `not any_light_on`,
+    `not auto_off_in_flight`, AND `person_off_light`. An off caused by this automation
+    or script (`parent_id` set) never holds — during verify, in the verify-expiry window,
+    or with verify disabled. Known limit: HA attaches a service call's context to
+    device state reports for only a few seconds; a device whose final `off` report
+    arrives much later looks like a person's off and holds (active `soft_off_timer` /
+    `lights_verify_timer` still cover that window while running).
+  - `occupied_on` turns on all non-on lights plus `automation_owned_on_lights` (and
+    all listed lights when `auto_off_in_flight` is `true`), passing the outer gate
+    whenever `auto_off_in_flight or lights_claim_if_already_on or (not any_light_on) or (automation_owned_on_lights | length > 0)`.
+    This restores dimmers still fading from an automatic off even when verify is
+    disabled and `lights_claim_if_already_on` is `false`, while still skipping when
+    `lights_claim_if_already_on` is `false` and only person-owned lights are on (3.4.0 parity).
+  - Direct-off (`lights_off`), `soft_off_done`, and `lights_verify_done` retries arm or
     restart `lights_verify_timer` (or clear `auto_tag_lights` when verify is disabled on
     initial off) before calling `light.turn_off` / `lights_off_script`, so a `mode: restart`
     cancellation from `occupied_on` mid-turn-off never leaves `auto_tag_lights` on with
     verify idle.
+  - Top-level `conditions:` now gate `lights_verify_done`, `soft_off_done`, and
+    `fan_runon_done` on `occupied_effective` being `'off'`, and `fan_on_delay_done` on
+    `occupied_effective` being `'on'`, so no-op `timer.finished` events cannot restart
+    and cancel an active occupancy-change run.
   - A person turning lights off at the switch while occupied (both timers idle,
-    `auto_tag_lights` on) still holds as before.
+    `auto_tag_lights` on, `context.parent_id` `none`) still holds as before.
 - Blueprint `description` updated to reference `CHANGELOG_witb_plus_actions_lights_fan.md`
-  and reflect the final timer-before-off ordering.
+  and document the timer-before-off ordering, context-ownership rule, and retention limit.
 - `source_url` fixed (carried from unreleased metadata fix).
 
 ### Changed
 
 - **Claim already-on lights without re-sending `light.turn_on` / `lights_on_script`.**
   When no automatic off is in flight at run start (`not auto_off_in_flight`) and
-  `lights_claim_if_already_on` is `true` in `occupied_on`, lights that are already `on` are
-  claimed by turning `auto_tag_lights` on without calling `light.turn_on` or
-  `lights_on_script`, preserving the person's brightness. Only lights not currently `on` are
-  turned on (or passed in the `lights` payload to `lights_on_script`; when `lights` is
-  empty, `lights_on_script` is still called as before). When `lights_claim_if_already_on` is
-  `false` and `not auto_off_in_flight` and any light is already `on`, the ON branch does not
-  run (exact 3.4.0 parity). When `auto_off_in_flight` is `true`, all listed lights are
-  restored at the day/night level regardless of `lights_claim_if_already_on`.
+  `lights_claim_if_already_on` is `true` in `occupied_on`, person-owned `on` lights
+  (`context.parent_id` `none`) are claimed by turning `auto_tag_lights` on without
+  calling `light.turn_on` or `lights_on_script`, preserving the person's brightness.
+  Only lights not currently `on` or currently `on` with an automation/script
+  `context.parent_id` (`automation_owned_on_lights`) are turned on (or passed in the
+  `lights` payload to `lights_on_script`; when `lights` is empty, `lights_on_script` is
+  still called as before). When `lights_claim_if_already_on` is `false`,
+  `not auto_off_in_flight`, `automation_owned_on_lights` is empty, and any light is
+  already `on`, the ON branch does not run (3.4.0 parity). When `auto_off_in_flight` is
+  `true`, all listed lights are restored at the day/night level regardless of
+  `lights_claim_if_already_on`.
 - **`lights_verify_done` stops when a person turns a light back on.** While
   `occupied_effective` is `off`, if any light in `lights` is `on` with `context.parent_id`
   `none` and `last_changed` at or after the automatic off cutoff
