@@ -14,6 +14,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
   omitted optional inputs to native boolean `False` instead of the truthy string
   `'false'` (which caused `{{ not manual_off_hold }}` and `{{ not _lights_still_on }}`
   guards to evaluate `False` when `auto_tag_lights` or `lights` were left empty).
+- When `lights` is empty (script-only setup), the off-verify step now passes on the
+  first check instead of re-calling `lights_off_script` until retries run out.
+- With no auto-tag helper configured, the manual-off hold no longer blocks lights-on.
 
 ---
 
