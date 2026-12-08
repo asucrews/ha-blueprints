@@ -15,7 +15,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
     verification when both `lights_on_verify_timer` and
     `lights_on_verify_attempts_helper` are configured.
   - `lights_on_verify_timer` (`timer` entity, `timer.<slug>_actions_lights_on_verify`):
-    drives the initial delay and retry intervals without blocking.
+    drives the initial delay and retry intervals without blocking (configured with
+    `restore: false` so a post-restart expiry cannot falsely confirm against
+    reset `last_changed`).
   - `lights_on_verify_attempts_helper` (`input_number` entity,
     `input_number.<slug>_actions_on_verify_attempts`, min `0`, max `12`, step `1`):
     persists pending check and confirmation state across runs (`0` = no pending

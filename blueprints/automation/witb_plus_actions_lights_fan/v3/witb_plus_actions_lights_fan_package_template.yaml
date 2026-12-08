@@ -161,11 +161,12 @@ room_witb_actions:
 
     # v3.6.0: Drives the post-on verify delay and retry intervals.
     # Required when lights_on_verify_enabled is true.
+    # Keep restore: false so a post-restart expiry cannot falsely confirm against reset last_changed.
     room_slug_actions_lights_on_verify:
       name: "Room Friendly Name lights on verify"
       icon: mdi:lightbulb-check-outline
       duration: "00:00:05"
-      restore: true
+      restore: false
     # --- END lights ---
 
     # --- BEGIN fan ---

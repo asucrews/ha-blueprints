@@ -107,7 +107,10 @@ Controls lights and fan for a single room based on occupancy state changes from
     entity's `last_changed` (in varying order) and a re-armed check could
     falsely confirm a still-off light; the pending `on_verify_attempts` value
     remains (suppressing `manual_off_hold`, erring toward light on) until the
-    next non-excluded trigger re-arms it or the cycle ends.
+    next non-excluded trigger re-arms it or the cycle ends. Configure
+    `lights_on_verify_timer` with `restore: false` for the same reason so a
+    timer active before a restart stays `idle` after startup instead of firing
+    against reset `last_changed`.
   - Pending or failed on-verify (when enabled and configured:
     `lights_on_verify_timer` active, `on_verify_attempts != 0`, or either helper
     missing a valid value) prevents `manual_off_hold` so quick re-entry after
@@ -321,7 +324,7 @@ Package files provide helper entities such as:
 | `timer.<slug>_actions_cooldown` | ON-debounce cooldown timer |
 | `timer.<slug>_actions_soft_off` | **v3** — drives 15 s soft-off dim warning |
 | `timer.<slug>_actions_lights_verify` | **v3** — drives post-off verify/retry delay |
-| `timer.<slug>_actions_lights_on_verify` | **v3.6.0 (optional)** — drives post-on verify/retry delay |
+| `timer.<slug>_actions_lights_on_verify` | **v3.6.0 (optional)** — drives post-on verify/retry delay (`restore: false` so it stays `idle` across restarts) |
 | `timer.<slug>_actions_fan_runon` | Fan run-on countdown timer |
 | `timer.<slug>_actions_fan_on_delay` | **v3** — drives fan on-delay without blocking |
 | `input_number.<slug>_actions_brightness_day_pct` | Day brightness % |
@@ -373,7 +376,7 @@ Does **not** generate automations — those are created from blueprints in the H
    - `fan_runon_timer` → `timer.<slug>_actions_fan_runon`
    - `fan_on_delay_timer` → `timer.<slug>_actions_fan_on_delay`
    - `verify_attempts` → `input_number.<slug>_actions_verify_attempts`
-   - (Optional on-verify) `lights_on_verify_timer` → `timer.<slug>_actions_lights_on_verify`, `lights_on_verify_attempts_helper` → `input_number.<slug>_actions_on_verify_attempts` (no `*_active` binary sensor)
+   - (Optional on-verify) `lights_on_verify_timer` → `timer.<slug>_actions_lights_on_verify` (`restore: false`), `lights_on_verify_attempts_helper` → `input_number.<slug>_actions_on_verify_attempts` (no `*_active` binary sensor)
    - `night_start_helper` / `night_end_helper` → corresponding `input_datetime` helpers
    - Brightness and fan % helpers → corresponding `input_number` helpers
    - `light_gating_entity` → your external lux/sun gate sensor (optional)
