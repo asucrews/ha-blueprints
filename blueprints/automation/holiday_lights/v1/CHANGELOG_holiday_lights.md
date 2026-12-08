@@ -1,5 +1,9 @@
 # CHANGELOG — Holiday Lights
 
+## v1.0.1
+
+- **Fixed `eval_in_colour_window` and `eval_has_valid_theme` boolean fallback branches (#32):** replaced bare `false` branches with `{{ false }}` so Home Assistant parses them as native boolean `False` instead of the truthy string `'false'`. Previously, an invalid `month_themes` map or a colour-day month without a theme entry caused `eval_has_valid_theme` to read truthy and issue an empty-theme `lifx.effect_move` call, and invalid or equal window times caused `eval_in_colour_window` to read truthy.
+
 ## v1.0.0
 
 Initial release.

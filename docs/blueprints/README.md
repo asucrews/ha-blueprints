@@ -8,7 +8,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | --- | --- | --- | --- | --- |
 | `witb_plus.yaml` | automation | `v4.6.1` | `2026.3.0` | `witb_plus.md` |
 | `witb_plus_actions_lights_fan.yaml` | automation | `v3.6.0` | `2026.3.0` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (legacy v2: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
-| `humidity_controled_fan.yaml` | automation | `v1.1.0` | `2023.4.0` | `bathroom_fan_from_humidity_delta.md` |
+| `humidity_controled_fan.yaml` | automation | `v1.1.2` | `2023.4.0` | `bathroom_fan_from_humidity_delta.md` |
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.2` | `2026.3.0` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
@@ -25,7 +25,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
 | `zwave_scene_switch.yaml` | automation | `v1.1.0` | `2024.10.0` | `zwave_scene_switch.md` |
 | `curtains_and_blinds.yaml` | automation | `v1.0.0` | `2024.10.0` | `curtains_and_blinds.md` |
-| `holiday_lights.yaml` | automation | `v1.0.0` | `2024.10.0` | `holiday_lights.md` |
+| `holiday_lights.yaml` | automation | `v1.0.1` | `2024.10.0` | `holiday_lights.md` |
 | `zooz_zen37_remote.yaml` | automation | `v1.0.0` | `2024.10.0` | `zooz_zen37_remote.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
