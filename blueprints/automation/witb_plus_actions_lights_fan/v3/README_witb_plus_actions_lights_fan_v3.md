@@ -27,14 +27,21 @@ Controls lights and fan for a single room based on occupancy state changes from
   times if lights are still reporting ON or unavailable. If a light went off after the
   automatic off and was turned back ON by a person (no `parent_id`), verify stops
   without retrying, clears `auto_tag_lights`, resets `lights_verify_attempts`, and
-  leaves the light ON.
+  leaves the light ON. Note: a light recovering from `unavailable` or `unknown` to
+  `on` inside the verify window also has `parent_id` `none` and a recent
+  `last_changed`, so verify cannot distinguish recovery from a person's turn-on;
+  `auto_tag_lights` is cleared, `lights_verify_attempts` is reset, retries stop, and
+  the light stays ON until the next `occupied` → `vacant` cycle.
 - **Lights claim** — `lights_claim_if_already_on` (default `true`): the blueprint
   claims ownership (`auto_tag_lights`) of lights that were already on when the room
   became occupied without re-sending `light.turn_on` or `lights_on_script` (preserving
   the person's brightness), unless `soft_off_timer` was active at run start (in which
   case lights are restored to the day/night level). Lights that are off still turn on
-  at the day/night level. Set `false` only if you want the automation to leave
-  pre-existing light state alone entirely.
+  at the day/night level. Because each configured entity's state in `lights` is
+  checked directly, a light group reporting `on` with only some member lights on
+  counts as already on and is not turned on. Set `false` only if you want the
+  automation to leave pre-existing light state alone entirely (when `false` and any
+  light is already on, the ON branch is skipped completely, including during soft-off).
 - **Fan claim** — `fan_claim_if_already_on` (default `true`): same ownership
   semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
@@ -97,7 +104,7 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 Notes:
 - **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
-- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and `soft_off_timer` was not active at run start, only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on`, `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`). When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
+- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and `not (lights_claim_if_already_on and soft_off_timer was active at run start)`, only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false` and any light is already `on`, the ON branch does not run). When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 

@@ -189,9 +189,11 @@ blueprint:
             Optional script called instead of light.turn_on on occupancy. Receives
             variables: lights, brightness_pct, transition, is_night, reason,
             occupancy_entity. When lights is non-empty, only lights that are not
-            already on are passed (unless soft_off_timer was active at run start);
-            if all lights are already on, the script is not called (only
-            auto_tag_lights is set when lights_claim_if_already_on is true).
+            already on are passed (unless lights_claim_if_already_on is true and
+            soft_off_timer was active at run start); if all lights are already on,
+            the script is not called (only auto_tag_lights is set when
+            lights_claim_if_already_on is true). When lights_claim_if_already_on
+            is false and any light is already on, the ON branch does not run.
           default: ''
           selector:
             entity:
@@ -1233,7 +1235,7 @@ actions:
                   - condition: template
                     value_template: "{{ lights_ok_to_turn_on }}"
                   - condition: template
-                    value_template: "{{ lights_claim_if_already_on or (not any_light_on) or soft_off_active }}"
+                    value_template: "{{ lights_claim_if_already_on or (not any_light_on) }}"
                   - condition: template
                     value_template: "{{ not manual_off_hold }}"
                   - condition: template
@@ -1242,7 +1244,7 @@ actions:
                   - variables:
                       _lights_list: "{{ [lights] if lights is string else (lights | list if lights is iterable else []) }}"
                       _lights_to_turn_on: >-
-                        {% if soft_off_active %}
+                        {% if lights_claim_if_already_on and soft_off_active %}
                           {{ _lights_list }}
                         {% else %}
                           {% set ns = namespace(ids=[]) %}
@@ -1858,6 +1860,8 @@ actions:
             value_template: "{{ override_ok }}"
           - condition: template
             value_template: "{{ force_ok }}"
+          - condition: template
+            value_template: "{{ is_state(occ, 'off') }}"
         sequence:
           - variables:
               _attempts_now: >-
@@ -1940,8 +1944,6 @@ actions:
                     default: []
               - conditions:
                   - condition: template
-                    value_template: "{{ is_state(occ, 'off') }}"
-                  - condition: template
                     value_template: "{{ _lights_still_on and (not _person_turned_on) and _attempts_now < _max }}"
                 sequence:
                   - choose:
@@ -1984,8 +1986,6 @@ actions:
                     data:
                       duration: !input lights_off_verify_retry_interval
               - conditions:
-                  - condition: template
-                    value_template: "{{ is_state(occ, 'off') }}"
                   - condition: template
                     value_template: "{{ _lights_still_on and (not _person_turned_on) and _attempts_now >= _max }}"
                 sequence:
