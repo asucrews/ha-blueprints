@@ -13,7 +13,7 @@ Template-driven generator for Home Assistant merge_named packages for:
 
 Supports per-room configuration overrides via config file.
 
-Current version: v4.4
+Current version: v4.4.1
 See CHANGELOG_generate_witb_packages_templated.md for full change history.
 """
 
@@ -837,16 +837,16 @@ Examples:
   python generate_witb_packages_templated.py \\
     --config automation/witb_transit_room/v2/rooms.yaml
 
-  # Legacy v1 transit template (flat, no feature blocks):
+  # Legacy v1 transit template (flat, no feature blocks; file in v1/):
   python generate_witb_packages_templated.py \\
-    --template transit_helpers_package_template.yaml \\
+    --template witb_transit_room_package_template.yaml \\
     --rooms "Hallway" "Stairs" \\
     --key-suffix _transit \\
     --out ./packages/transit
 
   # Lux template with per-room sensor tokens:
   python generate_witb_packages_templated.py \\
-    --template room_lux_baseline_delta_package_template.yaml \\
+    --template lux_sensor_sync_package_template.yaml \\
     --config rooms.yaml \\
     --out ./packages/lux
 
@@ -865,7 +865,7 @@ Per-room config override example (rooms.yaml):
     - name: Bathroom
 
 Per-room tokens example (rooms.yaml for lux template):
-  template: room_lux_baseline_delta_package_template.yaml
+  template: lux_sensor_sync_package_template.yaml
   out: ./packages/lux
   key_suffix: _lux_delta
   rooms:

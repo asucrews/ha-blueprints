@@ -1,5 +1,12 @@
 # CHANGELOG — generate_witb_packages_templated.py
 
+## v4.4.1 — Help epilog uses current template names
+
+- Updated the `--help` epilog examples to reference `witb_transit_room_package_template.yaml`
+  (noting the legacy v1 file in `v1/`) and `lux_sensor_sync_package_template.yaml` instead of
+  the retired `transit_helpers_package_template.yaml` and `room_lux_baseline_delta_package_template.yaml`
+  names.
+
 ## v4.4 — Opt-in tuning helpers for humidity and lux templates
 
 - Moved `tuning_helpers` from `_STATIC_FEATURES` to `_STATIC_OPT_IN_FEATURES` so
