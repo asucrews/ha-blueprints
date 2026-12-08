@@ -28,7 +28,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 ## Always-On Window (v1.1.0, optional)
 
 - **Start:** at the window start (or after a Home Assistant restart or an automation save/reload inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
-- **During:** motion (or going dark while motion is `on`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
+- **During:** motion (or going dark while motion is `on` and `light_entity` has been `off` for at least `30 s`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
 - **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
 - **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
 - **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
@@ -45,8 +45,9 @@ If a run is cut off partway (automation save/reload, entity rename, Home Assista
 
 If the room goes dark while `motion_sensor` is already `on` (for example, room lights are switched off while someone is present), a template trigger (`id: dark`) fires once numeric `illuminance_sensor` stays at or below `lux_threshold` for `3 s`.
 
-- Outside the always-on window, `dark` while `motion_sensor` is `on` starts a fresh motion cycle under the same checks as `motion` (`light_entity` is `off`, `enable_entity` is `on`, `extra_conditions` pass). It does not adopt already-on lights in recovery.
-- Inside an active always-on window, `dark` while `motion_sensor` is `on` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
+- Outside the always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` starts a fresh motion cycle under the same checks as `motion` (`light_entity` is `off`, `enable_entity` is `on`, `extra_conditions` pass). It does not adopt already-on lights in recovery.
+- Inside an active always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
+- Requiring `light_entity` to have been `off` for at least `30 s` ignores lux drops caused by the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation), so it does not turn itself right back on.
 - The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
 
 ## Device Setup Note

@@ -73,9 +73,12 @@ blueprint:
 
     DARK DURING MOTION (v1.4.0)
       • If the room goes dark (numeric illuminance at or below the lux threshold
-        for 3 s) while motion is already ON and the light is OFF, the automation
-        starts a normal motion cycle (or turns on at the always-on brightness
-        inside an active always-on window).
+        for 3 s) while motion is already ON and the light has been OFF for at
+        least 30 s, the automation starts a normal motion cycle (or turns on at
+        the always-on brightness inside an active always-on window).
+      • Requiring the light to be OFF for at least 30 s prevents the light's
+        own glow disappearing when it turns off (e.g. switched off manually or
+        by another automation) from immediately re-triggering it.
       • The 3 s hold ignores brief sensor dips; triggers during an active cycle
         or cooldown are dropped (single mode), and recovery of already-on lights
         remains motion/restart/reload only.
@@ -357,6 +360,13 @@ variables:
     {%- set en = enable_entity | default('', true) -%}
     {{ not (en is string and (en | trim | length > 0))
        or is_state(en | trim, 'on') }}
+  # Ignore lux drops from the light's own glow disappearing right after it turns off.
+  light_off_30s: >-
+    {%- set l = states[light_entity] -%}
+    {{ l is not none
+       and l.state == 'off'
+       and l.last_changed is not none
+       and (now() - l.last_changed).total_seconds() >= 30 }}
   # Always-on window at run start: in_window, plus the next start timestamp (0 when the window is disabled/empty).
   ao_window: >-
     {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
@@ -480,7 +490,9 @@ actions:
             value_template: >-
               {{ in_window
                  and (trigger.id in ['window_start', 'ha_start', 'reloaded', 'motion']
-                      or (trigger.id == 'dark' and is_state(motion_sensor, 'on')))
+                      or (trigger.id == 'dark'
+                          and is_state(motion_sensor, 'on')
+                          and light_off_30s))
                  and light_supports_ct
                  and enable_ok }}
         sequence:
@@ -527,10 +539,12 @@ actions:
                 alias: Fresh motion cycle
                 conditions:
                   - condition: template
-                    alias: Motion trigger (or dark while motion is on)
+                    alias: Motion trigger (or dark while motion is on and light off >= 30 s)
                     value_template: >-
                       {{ trigger.id == 'motion'
-                         or (trigger.id == 'dark' and is_state(motion_sensor, 'on')) }}
+                         or (trigger.id == 'dark'
+                             and is_state(motion_sensor, 'on')
+                             and light_off_30s) }}
                   - condition: state
                     entity_id: !input light_entity
                     state: "off"

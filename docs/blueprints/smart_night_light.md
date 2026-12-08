@@ -47,7 +47,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 
 - **Mode:** `single` with `max_exceeded: silent`.
 - **Triggers:** `motion_sensor` transitions to `on` (`motion`); numeric `illuminance_sensor` stays `<= lux_threshold` for `3 s` (`dark`); always-on window start/end template triggers (`window_start`, `window_end`); Home Assistant start (`ha_start`); `automation_reloaded` event (`reloaded`). Actions dispatch on trigger id via `choose`.
-- **Motion-cycle conditions** (outside the always-on window, on `motion`, or on `dark` while `motion_sensor` is `on`):
+- **Motion-cycle conditions** (outside the always-on window, on `motion`, or on `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s`):
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
   2. `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) and `color_temp_kelvin` is within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
   3. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
@@ -65,7 +65,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 ## Always-On Window (v1.1.0, optional)
 
 - **Start:** at the window start (or after a Home Assistant restart or an automation save/reload inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
-- **During:** motion (or going dark while motion is `on`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
+- **During:** motion (or going dark while motion is `on` and `light_entity` has been `off` for at least `30 s`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
 - **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
 - **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
 - **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
@@ -82,8 +82,9 @@ If a run is cut off partway (automation save/reload, entity rename, Home Assista
 
 If the room goes dark while `motion_sensor` is already `on`, template trigger `dark` fires once numeric `illuminance_sensor` stays `<= lux_threshold` for `3 s`.
 
-- Outside the always-on window, `dark` while `motion_sensor` is `on` starts a fresh motion cycle under the same conditions as `motion` (`light_entity` is `off`, `enable_entity` is `on`, `extra_conditions` pass). It does not trigger recovery of already-on lights.
-- Inside an active always-on window, `dark` while `motion_sensor` is `on` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
+- Outside the always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` starts a fresh motion cycle under the same conditions as `motion` (`light_entity` is `off`, `enable_entity` is `on`, `extra_conditions` pass). It does not trigger recovery of already-on lights.
+- Inside an active always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
+- Requiring `light_entity` to have been `off` for at least `30 s` prevents a lux drop from the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation) from turning it right back on.
 - The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
 
 ## Device Setup Note
