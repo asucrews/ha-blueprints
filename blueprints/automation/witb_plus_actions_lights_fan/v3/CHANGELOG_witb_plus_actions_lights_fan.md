@@ -43,7 +43,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
     reset to `0`, and any existing on-verify failure notification is dismissed.
 - **`lights_on_verify_done` trigger & branch** (`timer.finished` filtered by
   `lights_on_verify_timer`, gated in top-level `conditions:` by
-  `lights_on_verify_configured` and `occupied_effective` being `'on'`):
+  `lights_on_verify_configured` and `occupied_effective` being `'on'`, and in
+  the branch by `on_verify_attempts` having a valid value in `1..retries + 1`
+  so stray timer events at `0`, `retries + 2`, or invalid states do nothing):
   - Uses one cutoff for the whole verify cycle: `occupied_effective`'s
     `last_changed` (occupancy start), falling back to
     `floor(leg_end) - leg_length` (where `leg_end` is
@@ -79,9 +81,10 @@ Format: `[version] — date — summary`, followed by itemized changes.
     (after the main `choose`, including fan-on and cooldown steps, reading live
     timer and attempts state) starts `lights_on_verify_timer` for `1 s` for
     every trigger except `lights_on_verify_done`, vacancy triggers
-    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`
-    (including `occupied_on` when it did not start a new cycle), preventing the
-    `1 s` handler restart from interrupting fan or cooldown steps. `ha_start`
+    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`,
+    preventing the `1 s` handler restart from interrupting fan or cooldown
+    steps. `occupied_on` is eligible for this final re-arm when it did not
+    start a new cycle. `ha_start`
     is excluded because startup resets `last_changed` across entities and could
     falsely confirm a still-off light; the pending value stays (suppressing
     `manual_off_hold`) until the next non-excluded trigger re-arms or the cycle

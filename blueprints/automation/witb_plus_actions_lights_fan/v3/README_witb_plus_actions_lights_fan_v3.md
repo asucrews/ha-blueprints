@@ -54,7 +54,10 @@ Controls lights and fan for a single room based on occupancy state changes from
     idle); `1..lights_on_verify_retries + 1` = check `L` pending;
     `lights_on_verify_retries + 2` = failed.
   - When `lights_on_verify_timer` finishes while `occupied_effective` is `on`
-    (`lights_on_verify_done`), the blueprint uses one cutoff for the whole verify
+    (`lights_on_verify_done`) and `on_verify_attempts` has a valid value in
+    `1..lights_on_verify_retries + 1` (at `0`, `retries + 2`, or an invalid
+    state, a stray timer event does nothing), the blueprint uses one cutoff for
+    the whole verify
     cycle: `occupied_effective`'s `last_changed` (the start of the current
     occupancy; `occupied_on` runs after `on_debounce`, so every turn-on of the
     cycle is after it), falling back to `floor(leg_end) - leg_length`
@@ -94,8 +97,10 @@ Controls lights and fan for a single room based on occupancy state changes from
     (after the main `choose`, including fan-on and cooldown steps, reading live
     timer and attempts state) re-arms `lights_on_verify_timer` for `1 s` for
     every trigger except `lights_on_verify_done`, vacancy triggers
-    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`
-    (including `occupied_on` when it did not start a new cycle). Placing the
+    (`vacancy_began`, `lights_off`, `manual_hold_release`), and `ha_start`.
+    `occupied_on` is eligible for this final re-arm when it did not start a new
+    cycle (a started cycle already has `lights_on_verify_timer` active). Placing
+    the
     re-arm last keeps the `1 s` handler restart from cutting off fan-on or
     cooldown steps in the same run. `ha_start` does **not** re-arm
     `lights_on_verify_timer`, because Home Assistant startup resets every

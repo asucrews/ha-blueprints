@@ -65,29 +65,32 @@ blueprint:
         lights_on_verify_timer, sets on-attempts to 1 (check 1 pending), and
         turns auto_tag_lights on (if configured) before the service call.
         Encoding: 0 = no pending cycle (confirmed/idle); 1..retries+1 = check L
-        pending; retries+2 = failed. On timer expiry while occupied, checks each
-        listed light against one cycle cutoff = occupied_effective's last_changed
-        (falling back to floor(leg_end) - leg_length only if missing, using
-        lights_on_verify_delay for check 1 and lights_on_verify_retry_interval
-        for later checks; 'on', or 'off' with last_changed >= cutoff is
-        confirmed; unavailable/unknown are not confirmed). All confirmed resets
-        on-attempts to 0 and dismisses any notification; if automatic control is
-        no longer allowed, stops without retrying or notifying and leaves
-        on-attempts as is. Otherwise retries only unconfirmed lights (script
-        retries pass reason: on_verify_retry), incrementing on-attempts to L+1
-        and restarting the timer up to lights_on_verify_retries times, then on
-        check retries+1 sets on-attempts to retries+2 (failed) and optionally
-        posts a persistent notification (dismissed on next confirmed turn-on or
-        when all listed lights are already on at entry). If a pending check
-        (1..retries+1) is interrupted while occupied and the timer is not active,
-        a single re-arm step as the last top-level action (after the main
-        choose, including fan-on and cooldown steps) re-arms the timer for 1 s
-        for every trigger except lights_on_verify_done, vacancy triggers
-        (vacancy_began, lights_off, manual_hold_release), and ha_start
-        (including occupied_on when it did not start a new cycle). ha_start does
-        not re-arm because startup resets last_changed and could falsely confirm
-        a still-off light; the pending value stays (suppressing manual_off_hold,
-        erring toward light on) until the next trigger re-arms or the cycle ends.
+        pending; retries+2 = failed. On timer expiry while occupied with
+        on-attempts in 1..retries+1 (at 0, retries+2, or invalid, a stray timer
+        event does nothing), checks each listed light against one cycle cutoff =
+        occupied_effective's last_changed (falling back to floor(leg_end) -
+        leg_length only if missing, using lights_on_verify_delay for check 1 and
+        lights_on_verify_retry_interval for later checks; 'on', or 'off' with
+        last_changed >= cutoff is confirmed; unavailable/unknown are not
+        confirmed). All confirmed resets on-attempts to 0 and dismisses any
+        notification; if automatic control is no longer allowed, stops without
+        retrying or notifying and leaves on-attempts as is. Otherwise retries
+        only unconfirmed lights (script retries pass reason: on_verify_retry),
+        incrementing on-attempts to L+1 and restarting the timer up to
+        lights_on_verify_retries times, then on check retries+1 sets on-attempts
+        to retries+2 (failed) and optionally posts a persistent notification
+        (dismissed on next confirmed turn-on or when all listed lights are
+        already on at entry). If a pending check (1..retries+1) is interrupted
+        while occupied and the timer is not active, a single re-arm step as the
+        last top-level action (after the main choose, including fan-on and
+        cooldown steps) re-arms the timer for 1 s for every trigger except
+        lights_on_verify_done, vacancy triggers (vacancy_began, lights_off,
+        manual_hold_release), and ha_start. occupied_on is eligible for this
+        final re-arm when it did not start a new cycle. ha_start does not
+        re-arm because startup resets last_changed and could falsely confirm a
+        still-off light; the pending value stays (suppressing manual_off_hold,
+        erring toward light on) until the next trigger re-arms or the cycle
+        ends.
         A check stopped because automatic control is disallowed leaves
         on-attempts pending so a later trigger can retry if control becomes
         allowed again while occupied. Pending or failed on-verify suppresses
@@ -2503,6 +2506,12 @@ actions:
             value_template: "{{ trigger.event.data.entity_id == lights_on_verify_t }}"
           - condition: template
             value_template: "{{ is_state(occ, 'on') }}"
+          - condition: template
+            value_template: >-
+              {% set att = states(lights_on_verify_attempts) | int(-1) %}
+              {{ has_value(lights_on_verify_attempts)
+                 and att >= 1
+                 and att <= ((lights_on_verify_retries | int(0)) + 1) }}
         sequence:
           - variables:
               _on_attempts_now: "{{ states(lights_on_verify_attempts) | int(0) }}"
