@@ -5,7 +5,7 @@ blueprint:
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
   name: V3 WITB+ Actions - Lights + Fan (3.5.0)
   description: |
-    Version: 3.5.0 — see CHANGELOG.md for full version history.
+    Version: 3.5.0 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -24,13 +24,15 @@ blueprint:
       • Claim already-ON lights: when lights_claim_if_already_on is true, sets
         auto_tag_lights without re-sending light.turn_on or lights_on_script so a
         person's brightness is preserved (only off/non-on lights are turned on;
-        when soft_off_timer was active at run start, all lights are restored to
-        the day/night level).
+        when an automatic off was in flight at run start, all lights are restored
+        to the day/night level regardless of lights_claim_if_already_on).
       • Day and night brightness profiles with configurable transition speeds.
       • Soft-Off warning: dims to 10% then starts soft_off_timer before full off.
-      • Verify: starts lights_verify_timer after turn-off; retries up to N times.
-        Stops and clears auto_tag_lights if a light went off and was turned back
-        on by a person (no parent_id); still retries missed or unavailable lights.
+      • Verify: arms lights_verify_timer before turn-off and before each retry
+        (up to N retries). Stops and clears auto_tag_lights if a light went off
+        and was turned back on by a person (no parent_id, after the off cutoff);
+        still retries missed or unavailable lights (a person re-on within ~2 s of
+        the automatic off gets one retry off).
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
@@ -62,7 +64,7 @@ blueprint:
       • timer — fan_on_delay_timer    (replaces blocking fan on-delay)
       • input_number — lights_verify_attempts_helper  (retry counter)
 
-    See CHANGELOG.md for full version history and migration notes.
+    See CHANGELOG_witb_plus_actions_lights_fan.md for full version history and migration notes.
 
   input:
     core:
@@ -189,11 +191,13 @@ blueprint:
             Optional script called instead of light.turn_on on occupancy. Receives
             variables: lights, brightness_pct, transition, is_night, reason,
             occupancy_entity. When lights is non-empty, only lights that are not
-            already on are passed (unless lights_claim_if_already_on is true and
-            soft_off_timer was active at run start); if all lights are already on,
-            the script is not called (only auto_tag_lights is set when
-            lights_claim_if_already_on is true). When lights_claim_if_already_on
-            is false and any light is already on, the ON branch does not run.
+            already on are passed (unless an automatic off was in flight at run
+            start, i.e. soft_off_timer or lights_verify_timer was active); if all
+            lights are already on, the script is not called (only auto_tag_lights
+            is set when lights_claim_if_already_on is true). When
+            lights_claim_if_already_on is false and any light is already on, the
+            ON branch does not run unless an automatic off was in flight at run
+            start.
           default: ''
           selector:
             entity:
@@ -263,9 +267,11 @@ blueprint:
             of lights that were already on when the room became occupied without
             re-sending light.turn_on or lights_on_script, keeping the person's
             brightness (lights that are off still turn on at the day/night level).
-            When soft_off_timer was active at run start, lights are restored to the
-            day/night level as normal. Set false only if you want the blueprint to
-            leave pre-existing light state alone and not take ownership.
+            When an automatic off was in flight at run start (soft_off_timer or
+            lights_verify_timer active), all lights are restored to the day/night
+            level regardless of this setting. Set false only if you want the
+            blueprint to leave pre-existing light state alone and not take
+            ownership.
           default: true
           selector:
             boolean: null
@@ -1000,6 +1006,9 @@ variables:
   lights_verify_active: >-
     {{ lights_verify_t != '' and is_state(lights_verify_t, 'active') }}
 
+  auto_off_in_flight: >-
+    {{ soft_off_active or lights_verify_active }}
+
   override_ok: >-
     {{ override_b == '' or is_state(override_b, 'off') }}
 
@@ -1235,7 +1244,7 @@ actions:
                   - condition: template
                     value_template: "{{ lights_ok_to_turn_on }}"
                   - condition: template
-                    value_template: "{{ lights_claim_if_already_on or (not any_light_on) }}"
+                    value_template: "{{ auto_off_in_flight or lights_claim_if_already_on or (not any_light_on) }}"
                   - condition: template
                     value_template: "{{ not manual_off_hold }}"
                   - condition: template
@@ -1244,7 +1253,7 @@ actions:
                   - variables:
                       _lights_list: "{{ [lights] if lights is string else (lights | list if lights is iterable else []) }}"
                       _lights_to_turn_on: >-
-                        {% if lights_claim_if_already_on and soft_off_active %}
+                        {% if auto_off_in_flight %}
                           {{ _lights_list }}
                         {% else %}
                           {% set ns = namespace(ids=[]) %}
@@ -1896,6 +1905,10 @@ actions:
                   0.0
                 {% endif %}
               _auto_off_ts: "{{ now().timestamp() - ((_verify_delay_s | float(0)) + ((_attempts_now | int(0)) * (_verify_retry_s | float(0)))) }}"
+              # Add a 2 s margin so HA's whole-second timer rounding + scheduling
+              # never treats a pre-existing ON light after a missed off as a
+              # person's re-on.
+              _person_on_cutoff_ts: "{{ (_auto_off_ts | float(0)) + 2 }}"
               _lights_still_on: >-
                 {% if lights | length > 0 %}
                   {{ expand(lights) | selectattr('state', 'in', ['on', 'unavailable', 'unknown']) | list | count > 0 }}
@@ -1908,7 +1921,7 @@ actions:
                   {% for s in expand(lights) %}
                     {% if s.state == 'on'
                           and (s.context is defined and s.context is not none and s.context.parent_id is none)
-                          and (s.last_changed is defined and s.last_changed is not none and s.last_changed.timestamp() >= (_auto_off_ts | float(0))) %}
+                          and (s.last_changed is defined and s.last_changed is not none and s.last_changed.timestamp() >= (_person_on_cutoff_ts | float(0))) %}
                       {% set ns.found = true %}
                     {% endif %}
                   {% endfor %}
@@ -1957,6 +1970,14 @@ actions:
                             data:
                               value: "{{ _attempts_now + 1 }}"
                     default: []
+                  # Rearm the verify timer BEFORE the retry off command (same
+                  # ordering as the initial off) so a mode:restart cancellation
+                  # from occupied_on never sees auto_tag_lights on with verify idle.
+                  - action: timer.start
+                    target:
+                      entity_id: "{{ lights_verify_t }}"
+                    data:
+                      duration: !input lights_off_verify_retry_interval
                   - choose:
                       - conditions:
                           - condition: template
@@ -1980,11 +2001,6 @@ actions:
                               entity_id: !input lights
                             data:
                               transition: !input transition_off
-                  - action: timer.start
-                    target:
-                      entity_id: "{{ lights_verify_t }}"
-                    data:
-                      duration: !input lights_off_verify_retry_interval
               - conditions:
                   - condition: template
                     value_template: "{{ _lights_still_on and (not _person_turned_on) and _attempts_now >= _max }}"

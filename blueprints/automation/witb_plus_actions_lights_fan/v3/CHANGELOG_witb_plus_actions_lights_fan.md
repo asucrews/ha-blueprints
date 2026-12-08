@@ -9,40 +9,50 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ### Fixed
 
-- **Automatic offs no longer trigger `manual_off_hold`.** Previously, `auto_tag_lights`
-  stayed `on` until `lights_verify_done` completed, so occupancy returning while
-  `lights_verify_timer` (or `soft_off_timer`) was active caused `occupied_on` to cancel the
-  timer and see `manual_off_hold` (`auto_tag_lights` on and all lights off) as `true`,
-  leaving the lights off:
-  - `manual_off_hold` now evaluates to `false` when `soft_off_active` or
-    `lights_verify_active` is `true` at run start.
-  - Direct-off (`lights_off`) and `soft_off_done` now start `lights_verify_timer` (or clear
-    `auto_tag_lights` when verify is disabled) before calling `light.turn_off` /
-    `lights_off_script`, so a `mode: restart` cancellation from `occupied_on` mid-turn-off
-    never leaves `auto_tag_lights` on with verify idle.
+- **Automatic offs no longer trigger `manual_off_hold` and re-entry restores in-flight offs.**
+  Previously, `auto_tag_lights` stayed `on` until `lights_verify_done` completed, so
+  occupancy returning while `lights_verify_timer` (or `soft_off_timer`) was active caused
+  `occupied_on` to cancel the timer and see `manual_off_hold` (`auto_tag_lights` on and all
+  lights off) as `true` — or, if the light still reported `on` mid-transition, skip sending
+  an ON command — leaving the lights off:
+  - `auto_off_in_flight` (`soft_off_active or lights_verify_active` at run start, before
+    cancels) is `true` when either timer is active: `manual_off_hold` evaluates to `false`,
+    the outer lights-on gate passes, and all listed lights are restored (or all listed
+    lights are passed to `lights_on_script`) at the day/night level regardless of
+    `lights_claim_if_already_on`.
+  - Direct-off (`lights_off`), `soft_off_done`, and `lights_verify_done` retries now arm or
+    restart `lights_verify_timer` (or clear `auto_tag_lights` when verify is disabled on
+    initial off) before calling `light.turn_off` / `lights_off_script`, so a `mode: restart`
+    cancellation from `occupied_on` mid-turn-off never leaves `auto_tag_lights` on with
+    verify idle.
   - A person turning lights off at the switch while occupied (both timers idle,
     `auto_tag_lights` on) still holds as before.
+- Blueprint `description` updated to reference `CHANGELOG_witb_plus_actions_lights_fan.md`
+  and reflect the final timer-before-off ordering.
 - `source_url` fixed (carried from unreleased metadata fix).
 
 ### Changed
 
 - **Claim already-on lights without re-sending `light.turn_on` / `lights_on_script`.**
-  When `lights_claim_if_already_on` is `true` in `occupied_on` and `soft_off_timer` was not
-  active at run start, lights that are already `on` are claimed by turning `auto_tag_lights`
-  on without calling `light.turn_on` or `lights_on_script`, preserving the person's
-  brightness. Only lights not currently `on` are turned on (or passed in the `lights`
-  payload to `lights_on_script`; when `lights` is empty, `lights_on_script` is still called
-  as before). When `lights_claim_if_already_on` is `true` and `soft_off_timer` was active
-  at run start, all lights are restored to the day/night level as before. When
-  `lights_claim_if_already_on` is `false` and any light is already `on`, the ON branch does
-  not run (unchanged from 3.4.0, including during soft-off).
+  When no automatic off is in flight at run start (`not auto_off_in_flight`) and
+  `lights_claim_if_already_on` is `true` in `occupied_on`, lights that are already `on` are
+  claimed by turning `auto_tag_lights` on without calling `light.turn_on` or
+  `lights_on_script`, preserving the person's brightness. Only lights not currently `on` are
+  turned on (or passed in the `lights` payload to `lights_on_script`; when `lights` is
+  empty, `lights_on_script` is still called as before). When `lights_claim_if_already_on` is
+  `false` and `not auto_off_in_flight` and any light is already `on`, the ON branch does not
+  run (exact 3.4.0 parity). When `auto_off_in_flight` is `true`, all listed lights are
+  restored at the day/night level regardless of `lights_claim_if_already_on`.
 - **`lights_verify_done` stops when a person turns a light back on.** While
   `occupied_effective` is `off`, if any light in `lights` is `on` with `context.parent_id`
-  `none` and `last_changed` at or after the automatic off timestamp
-  (`now() - (verify_delay + attempts * retry_interval)`), `lights_verify_done` treats it as
-  turned back on by a person: it does not retry, clears `auto_tag_lights`, resets
-  `lights_verify_attempts` to `0`, and leaves the light on. Lights that never went off or
-  are `unavailable`/`unknown` are still retried as before.
+  `none` and `last_changed` at or after the automatic off cutoff
+  (`now() - (verify_delay + attempts * retry_interval) + 2 s`), `lights_verify_done` treats
+  it as turned back on by a person: it does not retry, clears `auto_tag_lights`, resets
+  `lights_verify_attempts` to `0`, and leaves the light on. The `+ 2 s` margin prevents Home
+  Assistant's whole-second timer rounding from treating a pre-existing `on` light after a
+  missed off as a person's re-on (known limit: a person turning a light back on within ~2 s
+  of the automatic off gets one retry off). Lights that never went off or are
+  `unavailable`/`unknown` are still retried as before.
 
 ## [3.4.0] — 2026-12-03 — Early manual-off hold release and blocker release evaluation
 
