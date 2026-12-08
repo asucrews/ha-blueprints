@@ -41,11 +41,12 @@ blueprint:
         `blocker_off`. `mode: restart` is safe because all light and LIFX
         commands are idempotent and a newer event should supersede an earlier
         settle delay.
-      • Only-on targeting (`HL-P13` scoped `expand()` exception): checks
-        natively first (`condition: state` with `match: all`, `state: "on"`)
-        so all-on groups work with entity registry UUIDs; otherwise filters
-        currently-on lights via `expand(lights) | selectattr('state', 'eq',
-        'on')` (falling back to `trigger.entity_id` on per-light triggers).
+      • Only-on targeting (`HL-P14` scoped `expand()` exception): expands
+        configured `lights` (and `trigger.entity_id` on per-light triggers)
+        with `expand(...) | selectattr('state', 'eq', 'on')` immediately before
+        every `light.turn_on` call (after any settle delay or LIFX call), so
+        light groups only target currently-on members and lights that turn off
+        mid-run are never turned back on.
 
     CONTROLS (priority order)
       1. Automation Override ON, unavailable, or unknown → skips all actions.
@@ -61,24 +62,24 @@ blueprint:
        fails automation validation at load/reload — see KNOWN LIMITS.)
 
     KNOWN LIMITS (v1.0.0)
-      • Registry-UUID values for `lights` (scoped exception to `SS-P11`):
-        whole-group paths (`colour_start`, `white_time`, `ha_start`,
-        `reloaded`, `override_off`, `blocker_off`, `manual`) work with registry
-        UUIDs when ALL configured lights are `"on"` (native `match: all` fast
-        path), and per-light triggers (`turned_on`, `power_restored`,
-        `white_override`) work via `trigger.entity_id`; however, in a mixed
-        group (some lights `"on"`, some `"off"` or offline), `expand()` on
-        registry UUIDs returns empty, so whole-group paths fail safe without
-        commanding any light and record a stop reason in the trace. Normal UI
-        entity-ID lists filter to the `"on"` subset as expected.
+      • Registry-UUID values for `lights` (`HL-P14` scoped exception to
+        `SS-P11`): whole-group paths (`colour_start`, `white_time`, `ha_start`,
+        `reloaded`, `override_off`, `blocker_off`, and manual UI runs) cannot
+        expand registry UUIDs (`expand()` returns empty) and skip
+        `light.turn_on` with a logged stop reason (independent `lifx_light`
+        calls still run if `lifx_light` is natively `"on"`). Per-light
+        triggers (`turned_on`, `power_restored`, `white_override`) still work
+        when `lights` uses registry UUIDs because Home Assistant provides the
+        resolved `trigger.entity_id` (and expands groups to `"on"` members
+        only). Standard UI entity-ID lists expand normally on all paths.
       • `override_off` and `blocker_off` trigger when a configured gate entity
         changes `to: "off"` (including from `unavailable` or `unknown`),
         because offline gates fail closed. Reconcile only ever commands lights
         that are already `"on"`.
-      • Light groups on the mixed path: when not all configured `lights` are
-        `"on"`, `expand(lights)` also flattens Home Assistant light groups into
-        their member entities, so currently-on members are commanded directly
-        instead of the group entity (parity with legacy `expand()` behaviour).
+      • Light groups: `expand()` flattens Home Assistant light groups into
+        their member entities on every path (including `trigger.entity_id` on
+        per-light triggers), so only members currently `"on"` are commanded
+        directly instead of the group entity.
       • Deleted registry UUID vs. missing state: Home Assistant rejects a
         deleted or unresolvable entity selected by registry UUID during
         automation validation at load/reload, so the automation will not load
@@ -86,11 +87,12 @@ blueprint:
       • `white_override` only acts inside the colour window (both top-level
         conditions and post-delay action checks ignore it outside the window),
         so setting `white_kelvin` at `white_time` never causes a self-trigger
-        loop. Outside-window manual colour changes are left alone.
+        loop. Outside-window manual colour or white changes are left alone
+        (`white_time` still stops any running LIFX effect).
       • `mode: restart` cancels any in-flight settle delay when a newer trigger
-        arrives; on mixed UUID groups where two lights turn on within 300 ms,
-        only the latest `trigger.entity_id` is coloured (entity-ID lists colour
-        all currently-on lights).
+        arrives; if `lights` uses registry UUIDs and two lights turn on within
+        300 ms, only the latest `trigger.entity_id` is coloured (entity-ID
+        lists colour all currently-on lights).
       • A manual Run from the UI skips top-level conditions and evaluates
         controls, window, month colour, and currently-on lights in `actions:`.
       • LIFX `effect_move` and `effect_stop` use `continue_on_error: true`
@@ -734,9 +736,30 @@ actions:
     else:
       - stop: No lights or LIFX light configured; no-op.
 
-  # Compute currently-on lights once for the mixed-group fallback path (not
-  # used when all configured lights are natively "on"). Note: expand() also
-  # flattens light groups on mixed groups (parity with legacy behaviour).
+  # Outside colour window: stop LIFX effect independently first (when
+  # configured, enabled, and natively on) BEFORE recomputing on-members so any
+  # light turned off during lifx.effect_stop is never turned back on.
+  - if:
+      - condition: template
+        alias: Outside colour window and LIFX effect_stop eligible
+        value_template: >-
+          {{ (not eval_in_colour_window)
+             and has_lifx_light and lifx_effect_enabled }}
+      - condition: state
+        alias: LIFX light is on
+        entity_id: !input lifx_light
+        state: "on"
+    then:
+      - action: lifx.effect_stop
+        # Safe if no effect is running or LIFX integration is unavailable.
+        continue_on_error: true
+        target:
+          entity_id: !input lifx_light
+
+  # Recompute currently-on expanded members immediately before light.turn_on in
+  # both windows (HL-P14: no native match: all fast path). Light groups expand
+  # to currently-on members only; registry UUIDs do not expand and only resolve
+  # via trigger.entity_id (also expanded) on per-light triggers.
   - variables:
       eval_on_lights: >-
         {%- if not has_lights -%}
@@ -749,188 +772,85 @@ actions:
           {%- set expanded_on = expand(items)
               | selectattr('state', 'eq', 'on')
               | map(attribute='entity_id') | list -%}
-          {%- if (expanded_on | length) > 0 -%}
-            {{ expanded_on }}
-          {%- elif trigger_id in ['turned_on', 'power_restored', 'white_override']
+          {%- set trig_on = expand(trigger.entity_id)
+              | selectattr('state', 'eq', 'on')
+              | map(attribute='entity_id') | list
+              if trigger_id in ['turned_on', 'power_restored', 'white_override']
                  and trigger is defined and trigger is not none
                  and trigger.entity_id is defined
-                 and is_state(trigger.entity_id, 'on') -%}
-            {{ [trigger.entity_id] }}
-          {%- else -%}
-            []
-          {%- endif -%}
+                 and (trigger.entity_id | string | trim | length > 0)
+              else [] -%}
+          {{ (expanded_on + trig_on) | unique | list }}
         {%- endif -%}
 
   - if:
       - condition: template
-        alias: Inside colour window
-        value_template: "{{ eval_in_colour_window }}"
+        alias: At least one on light resolved
+        value_template: "{{ (eval_on_lights | length) > 0 }}"
     then:
-      # Native match:all fast path works with registry UUIDs when every light
-      # is on; otherwise fall back to scoped expand() (or trigger.entity_id
-      # for per-light triggers on UUID groups).
       - if:
           - condition: template
-            alias: Lights are configured
-            value_template: "{{ has_lights }}"
+            alias: Inside colour window
+            value_template: "{{ eval_in_colour_window }}"
         then:
-          - if:
-              - condition: state
-                alias: All configured lights are on
-                entity_id: !input lights
-                match: all
-                state: "on"
-            then:
-              - action: light.turn_on
-                target:
-                  entity_id: !input lights
-                data:
-                  rgb_color:
-                    - "{{ eval_target_rgb[0] | int }}"
-                    - "{{ eval_target_rgb[1] | int }}"
-                    - "{{ eval_target_rgb[2] | int }}"
-                  brightness_pct: "{{ brightness_pct_val | int(100) }}"
-            else:
-              - if:
-                  - condition: template
-                    alias: At least one on light resolved
-                    value_template: "{{ (eval_on_lights | length) > 0 }}"
-                then:
-                  - action: light.turn_on
-                    target:
-                      entity_id: "{{ eval_on_lights }}"
-                    data:
-                      rgb_color:
-                        - "{{ eval_target_rgb[0] | int }}"
-                        - "{{ eval_target_rgb[1] | int }}"
-                        - "{{ eval_target_rgb[2] | int }}"
-                      brightness_pct: "{{ brightness_pct_val | int(100) }}"
-
-      # LIFX effect runs independently of whether any `lights` are on.
-      - if:
-          - condition: template
-            alias: LIFX light, effect enabled, and valid month theme
-            value_template: >-
-              {{ has_lifx_light and lifx_effect_enabled and eval_has_valid_theme }}
-          - condition: state
-            alias: LIFX light is on
-            entity_id: !input lifx_light
-            state: "on"
-        then:
-          - action: lifx.effect_move
-            # Integration may reject a theme or be unavailable; solid colour
-            # (if any) has already been applied.
-            continue_on_error: true
+          - action: light.turn_on
             target:
-              entity_id: !input lifx_light
+              entity_id: "{{ eval_on_lights }}"
             data:
-              theme: "{{ eval_target_theme | string }}"
-              power_on: false
-
-      - if:
-          - condition: or
-            alias: At least one light or LIFX effect was commanded
-            conditions:
-              - condition: and
-                conditions:
-                  - condition: template
-                    value_template: "{{ has_lights }}"
-                  - condition: or
-                    conditions:
-                      - condition: state
-                        entity_id: !input lights
-                        match: all
-                        state: "on"
-                      - condition: template
-                        value_template: "{{ (eval_on_lights | length) > 0 }}"
-              - condition: and
-                conditions:
-                  - condition: template
-                    value_template: >-
-                      {{ has_lifx_light and lifx_effect_enabled and eval_has_valid_theme }}
-                  - condition: state
-                    entity_id: !input lifx_light
-                    state: "on"
-        then: []
+              rgb_color:
+                - "{{ eval_target_rgb[0] | int }}"
+                - "{{ eval_target_rgb[1] | int }}"
+                - "{{ eval_target_rgb[2] | int }}"
+              brightness_pct: "{{ brightness_pct_val | int(100) }}"
         else:
-          - stop: >-
-              No configured lights or eligible LIFX light are currently on
-              (or mixed group uses registry UUIDs); skipping colour apply.
-    else:
-      # Outside colour window: stop LIFX effect independently first (when
-      # configured, enabled, and natively on), then set white on currently-on
-      # lights only.
-      - if:
-          - condition: template
-            alias: LIFX light configured and effect enabled
-            value_template: "{{ has_lifx_light and lifx_effect_enabled }}"
-          - condition: state
-            alias: LIFX light is on
-            entity_id: !input lifx_light
-            state: "on"
-        then:
-          - action: lifx.effect_stop
-            # Safe if no effect is running or LIFX integration is unavailable.
-            continue_on_error: true
+          - action: light.turn_on
             target:
-              entity_id: !input lifx_light
+              entity_id: "{{ eval_on_lights }}"
+            data:
+              color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
+              brightness_pct: "{{ brightness_pct_val | int(100) }}"
 
-      - if:
+  # Inside colour window: LIFX effect runs after solid colour and
+  # independently of whether any `lights` are on.
+  - if:
+      - condition: template
+        alias: Inside colour window and LIFX effect_move eligible
+        value_template: >-
+          {{ eval_in_colour_window and has_lifx_light
+             and lifx_effect_enabled and eval_has_valid_theme }}
+      - condition: state
+        alias: LIFX light is on
+        entity_id: !input lifx_light
+        state: "on"
+    then:
+      - action: lifx.effect_move
+        # Integration may reject a theme or be unavailable; solid colour
+        # (if any) has already been applied.
+        continue_on_error: true
+        target:
+          entity_id: !input lifx_light
+        data:
+          theme: "{{ eval_target_theme | string }}"
+          power_on: false
+
+  - if:
+      - condition: or
+        alias: At least one light or LIFX effect was commanded
+        conditions:
           - condition: template
-            alias: Lights are configured
-            value_template: "{{ has_lights }}"
-        then:
-          - if:
-              - condition: state
-                alias: All configured lights are on
-                entity_id: !input lights
-                match: all
-                state: "on"
-            then:
-              - action: light.turn_on
-                target:
-                  entity_id: !input lights
-                data:
-                  color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
-                  brightness_pct: "{{ brightness_pct_val | int(100) }}"
-            else:
-              - if:
-                  - condition: template
-                    alias: At least one on light resolved for white apply
-                    value_template: "{{ (eval_on_lights | length) > 0 }}"
-                then:
-                  - action: light.turn_on
-                    target:
-                      entity_id: "{{ eval_on_lights }}"
-                    data:
-                      color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
-                      brightness_pct: "{{ brightness_pct_val | int(100) }}"
-
-      - if:
-          - condition: or
-            alias: At least one light or LIFX effect_stop was commanded
+            value_template: "{{ (eval_on_lights | length) > 0 }}"
+          - condition: and
             conditions:
-              - condition: and
-                conditions:
-                  - condition: template
-                    value_template: "{{ has_lights }}"
-                  - condition: or
-                    conditions:
-                      - condition: state
-                        entity_id: !input lights
-                        match: all
-                        state: "on"
-                      - condition: template
-                        value_template: "{{ (eval_on_lights | length) > 0 }}"
-              - condition: and
-                conditions:
-                  - condition: template
-                    value_template: "{{ has_lifx_light and lifx_effect_enabled }}"
-                  - condition: state
-                    entity_id: !input lifx_light
-                    state: "on"
-        then: []
-        else:
-          - stop: >-
-              No configured lights or eligible LIFX light are currently on
-              (or mixed group uses registry UUIDs); skipping white apply.
+              - condition: template
+                value_template: >-
+                  {{ has_lifx_light and lifx_effect_enabled
+                     and ((not eval_in_colour_window) or eval_has_valid_theme) }}
+              - condition: state
+                entity_id: !input lifx_light
+                state: "on"
+    then: []
+    else:
+      - stop: >-
+          No configured lights or eligible LIFX light are currently on (or
+          lights use registry UUIDs that cannot expand); skipping
+          {{ 'colour' if eval_in_colour_window else 'white' }} apply.

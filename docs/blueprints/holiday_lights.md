@@ -16,14 +16,14 @@ Applies monthly RGB holiday colours to already-on lights during a configurable d
 - **Does:**
   - Generalise the noon-to-noon colour day (`colour_start_time` to the next `colour_start_time`, default `12:00:00` → `00:00:00` colour window).
   - Validate `month_colors` (`"1"`–`"12"` → `[r, g, b]` integers `0`–`255`) and `month_themes` (`"1"`–`"12"` → non-empty string) inside `actions:` after any settle delay.
-  - Target only lights that are already `"on"` via a native `match: all` fast path and a scoped `expand()` fallback (`HL-P13`), plus `trigger.entity_id` on per-light triggers.
+  - Target only lights that are already `"on"` via a scoped `expand()` (`HL-P14`) recomputed immediately before every `light.turn_on` call (after any settle delay or `lifx.effect_stop`), expanding Light Groups to `"on"` members on all paths (including `trigger.entity_id` on per-light triggers).
   - Reapply on `turned_on` (`300 ms`), `power_restored` (`1 s`), `white_override` (`1 s`, inside colour window only), `colour_start`, `white_time`, `ha_start` (`10 s`), `reloaded`, `override_off`, `blocker_off`, and manual UI runs.
   - Guard optional `lifx.effect_move` and `lifx.effect_stop` calls (`continue_on_error: true`) behind `has_lifx_light`, `lifx_effect_enabled`, and native `condition: state` (`state: "on"`).
   - Enforce fail-closed `automation_override`, `blocking_entities`, and `extra_conditions`.
 - **Does not:**
   - Turn on lights that are `"off"`, `unavailable`, or `unknown`.
   - Act on months with no entry or invalid entries in `month_colors`.
-  - Override manual changes outside the colour window.
+  - Override manual changes outside the colour window, or re-send `white_kelvin` / `lifx.effect_stop` on `white_override` outside the colour window (`white_time` still stops the LIFX effect).
   - Apply `respect_others` (overriding white changes during colour hours is intentional).
 
 ## Min HA Version
@@ -66,18 +66,19 @@ Applies monthly RGB holiday colours to already-on lights during a configurable d
   1. Evaluates `automation_override`, `blocking_entities` (positive-match native `if` guards with `else: stop`), and `extra_conditions`, catching manual UI runs too.
   2. Runs the trigger-specific settle delay (`10 s` for `ha_start`, `1 s` for `power_restored`/`white_override`, `300 ms` for `turned_on`, none for schedule/reload/gating/manual), and re-checks controls after any delay.
   3. Evaluates `now()`, `eval_in_colour_window`, `eval_color_status`, `eval_target_rgb`, `eval_has_valid_theme`, and `eval_target_theme` directly inside `actions:`, stopping with a logged reason if time inputs are invalid, `month_colors` is invalid or unconfigured for the colour-day month, or `white_override` fired outside the window.
-  4. Resolves currently-on lights via native `match: all` (`state: "on"`) first, otherwise `expand(lights) | selectattr('state', 'eq', 'on')` (plus `trigger.entity_id` fallback on per-light triggers).
-  5. Inside the colour window: applies `eval_target_rgb` at `brightness_pct` to any currently-on `lights`, and independently (if `lifx_light` is configured, `lifx_effect_enabled` is true, `eval_has_valid_theme` is true, and `lifx_light` is natively `"on"`) starts `lifx.effect_move` (`power_on: false`, `continue_on_error: true`). Stops with a logged reason only if neither any configured light nor the LIFX effect ran.
-  6. Outside the colour window: independently stops any LIFX effect first via `lifx.effect_stop` (`continue_on_error: true`) when `lifx_light` is configured, enabled, and natively `"on"`, then applies `white_kelvin` at `brightness_pct` to any currently-on `lights`. Stops with a logged reason only if neither LIFX `effect_stop` nor any configured light ran.
+  4. Outside the colour window, independently stops any LIFX effect first via `lifx.effect_stop` (`continue_on_error: true`) when `lifx_light` is configured, enabled, and natively `"on"`.
+  5. Immediately before calling `light.turn_on` (after any settle delay or `lifx.effect_stop`), recomputes `eval_on_lights` via `expand(lights) | selectattr('state', 'eq', 'on')` combined with `expand(trigger.entity_id) | selectattr('state', 'eq', 'on')` on per-light triggers, flattening Light Groups to currently-on members only.
+  6. Inside the colour window: applies `eval_target_rgb` at `brightness_pct` to `eval_on_lights` (when non-empty), and independently (if `lifx_light` is configured, `lifx_effect_enabled` is true, `eval_has_valid_theme` is true, and `lifx_light` is natively `"on"`) starts `lifx.effect_move` (`power_on: false`, `continue_on_error: true`).
+  7. Outside the colour window: applies `white_kelvin` at `brightness_pct` to `eval_on_lights` (when non-empty). Stops with a logged reason only if neither any configured light nor the eligible LIFX call ran.
 
 ## Known Limits
 
-- **Registry-UUID values for `lights` (scoped exception to `SS-P11` / `HL-P13`):** Whole-group paths work with registry UUIDs when all lights are `"on"` (native `match: all` fast path), and per-light triggers work via `trigger.entity_id`, but mixed groups configured with registry UUIDs fail safe without commanding any light on whole-group paths (`expand()` returns empty) and log a stop reason (independent `lifx_light` calls still run if `lifx_light` is natively `"on"`). Normal UI entity-ID lists filter to the `"on"` subset. All other inputs (`lifx_light`, `automation_override`, `blocking_entities`) stay strictly native-only.
-- **Light groups on the mixed path:** When not all configured `lights` are `"on"`, `expand(lights)` flattens Home Assistant light groups into their member entities, so currently-on members are commanded directly instead of the group entity (parity with legacy `expand()` behaviour).
+- **Registry-UUID values for `lights` (scoped exception to `SS-P11` / `HL-P14`):** Whole-group paths (`colour_start`, `white_time`, `ha_start`, `reloaded`, `override_off`, `blocker_off`, and manual UI runs) cannot expand registry UUIDs (`expand()` returns empty), so `light.turn_on` is skipped with a logged stop reason (independent `lifx_light` calls still run if `lifx_light` is natively `"on"`). Per-light triggers (`turned_on`, `power_restored`, `white_override`) still work with registry UUIDs via Home Assistant's resolved `trigger.entity_id` (and expand Light Groups to `"on"` members only). Standard UI entity-ID lists expand normally on all paths. All other inputs (`lifx_light`, `automation_override`, `blocking_entities`) stay strictly native-only.
+- **Light groups:** `expand()` flattens Home Assistant light groups into their member entities on every path (including `trigger.entity_id` on per-light triggers), so only members currently `"on"` are commanded directly instead of the group entity (never forwarding `light.turn_on` to `"off"` members).
 - `override_off` and `blocker_off` trigger when a configured gate entity changes `to: "off"` (including from `unavailable`/`unknown`), which is safe because only currently-on lights are ever commanded.
 - Deleted registry UUIDs fail automation validation at load/reload until reselected or cleared.
-- `white_override` is ignored outside the colour window (no self-trigger loop at `white_time`; manual outside-window colour changes are left alone).
-- `mode: restart` supersedes any in-flight settle delay when a newer trigger arrives.
+- `white_override` is ignored outside the colour window (no self-trigger loop at `white_time`; manual outside-window colour or white changes do not re-send `white_kelvin` or stop the LIFX effect, while `white_time` still stops it).
+- `mode: restart` supersedes any in-flight settle delay when a newer trigger arrives (if `lights` uses registry UUIDs and two lights turn on within 300 ms, only the latest `trigger.entity_id` is coloured).
 - Manual UI runs skip top-level conditions and evaluate all controls, window, month colour, and currently-on lights in `actions:`.
 - LIFX calls use `continue_on_error: true` in case the LIFX integration rejects an unsupported theme or is temporarily unavailable after the solid colour is already applied.
 
