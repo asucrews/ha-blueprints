@@ -62,22 +62,33 @@ blueprint:
       • On-verify (opt-in, default off): when lights_on_verify_enabled,
         lights_on_verify_timer, and lights_on_verify_attempts_helper are all
         configured and occupied_on actually turns lights on, arms
-        lights_on_verify_timer, sets on-attempts to 0, and turns auto_tag_lights
-        on (if configured) before the service call. On timer expiry while
-        occupied, checks each listed light against one cycle cutoff =
-        occupied_effective's last_changed (falling back to floor(leg_end) -
-        leg_length only if missing; 'on', or 'off' with last_changed >= cutoff
-        is confirmed; unavailable/unknown are not confirmed). Retries only
-        unconfirmed lights (script retries pass reason: on_verify_retry) up to
-        lights_on_verify_retries times, then leaves on-attempts at retries + 1
-        and optionally posts a persistent notification (dismissed on next
-        confirmed turn-on or when all listed lights are already on at entry).
-        Pending, unhandled-expiry (timer idle under 5 s ago with on-attempts
-        at 0 and not every listed light on), or failed on-verify suppresses
-        manual_off_hold so quick re-entry still turns lights on; both vacancy
-        guards and occupied_on's top cancel set on-attempts to 1 if 0 while
-        active or unhandled before cancelling. A late light after failed verify
-        doesn't hold until the next cycle.
+        lights_on_verify_timer, sets on-attempts to 1 (check 1 pending), and
+        turns auto_tag_lights on (if configured) before the service call.
+        Encoding: 0 = no pending cycle (confirmed/idle); 1..retries+1 = check L
+        pending; retries+2 = failed. On timer expiry while occupied, checks each
+        listed light against one cycle cutoff = occupied_effective's last_changed
+        (falling back to floor(leg_end) - leg_length only if missing, using
+        lights_on_verify_delay for check 1 and lights_on_verify_retry_interval
+        for later checks; 'on', or 'off' with last_changed >= cutoff is
+        confirmed; unavailable/unknown are not confirmed). All confirmed resets
+        on-attempts to 0 and dismisses any notification; if automatic control is
+        no longer allowed, stops without retrying or notifying and leaves
+        on-attempts as is. Otherwise retries only unconfirmed lights (script
+        retries pass reason: on_verify_retry), incrementing on-attempts to L+1
+        and restarting the timer up to lights_on_verify_retries times, then on
+        check retries+1 sets on-attempts to retries+2 (failed) and optionally
+        posts a persistent notification (dismissed on next confirmed turn-on or
+        when all listed lights are already on at entry). If a pending check
+        (1..retries+1) is interrupted while occupied and the timer is not active,
+        any non-vacancy/non-occupied_on/non-lights_on_verify_done run (and
+        occupied_on when it did not start a new cycle) re-arms the timer for 1 s
+        so the check completes. Pending or failed on-verify suppresses
+        manual_off_hold so quick re-entry still turns lights on; vacancy_began
+        (or lights_off with delay 0) and occupied_on's top cancel only cancel
+        the timer, leaving on-attempts as is until confirmed, all lights are
+        already on at entry, lights_off, manual_hold_release, or startup cleanup
+        resets it to 0. A late light after failed verify doesn't hold until the
+        next cycle.
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
@@ -85,9 +96,10 @@ blueprint:
         flight (soft_off_timer or lights_verify_timer active, or either timer
         just finished — idle with last_changed under 5 s ago and its finish step
         hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset),
-        and (when on-verify is enabled and configured) lights_on_verify_timer
-        idle (and not unhandled: not idle under 5 s ago with on-attempts 0 and
-        not every listed light on) with lights_on_verify_attempts_helper at 0.
+        and (when on-verify is enabled and configured) both on-verify helpers
+        having valid values (not unknown/unavailable) with
+        lights_on_verify_timer not active and lights_on_verify_attempts_helper
+        at 0.
         Limits: (1)
         with verify disabled (with or without soft-off), auto_tag_lights is
         cleared before the final off command (lights_off or soft_off_done), so
@@ -125,7 +137,7 @@ blueprint:
 
     OPTIONAL HELPERS FOR ON-VERIFY (v3.6.0+, when lights_on_verify_enabled is true)
       • timer — lights_on_verify_timer                (post-on verify/retry delay)
-      • input_number — lights_on_verify_attempts_helper (min 0, max 11, step 1)
+      • input_number — lights_on_verify_attempts_helper (min 0, max 12, step 1)
 
     See CHANGELOG_witb_plus_actions_lights_fan.md for full version history and migration notes.
 
@@ -479,8 +491,9 @@ blueprint:
         lights_on_verify_attempts_helper:
           name: 'Lights: on-verify attempts counter (required if on-verify enabled)'
           description: >
-            input_number.<slug>_actions_on_verify_attempts (min 0, max 11,
-            step 1). Tracks retry count and confirmation state across runs.
+            input_number.<slug>_actions_on_verify_attempts (min 0, max 12,
+            step 1). Tracks pending check number (1..retries+1) and
+            failed/confirmed state (retries+2 / 0) across runs.
           default: ''
           selector:
             entity:
@@ -1388,25 +1401,11 @@ variables:
        and bed_occupied_entity != ''
        and is_state(bed_occupied_entity, 'on') }}
 
-  lights_on_verify_unhandled: >-
-    {{ (lights_on_verify_configured | bool(false))
-       and has_value(lights_on_verify_t)
-       and is_state(lights_on_verify_t, 'idle')
-       and states[lights_on_verify_t] is defined
-       and states[lights_on_verify_t] is not none
-       and states[lights_on_verify_t].last_changed is defined
-       and states[lights_on_verify_t].last_changed is not none
-       and (now() - states[lights_on_verify_t].last_changed).total_seconds() < 5
-       and has_value(lights_on_verify_attempts)
-       and ((lights_on_verify_attempts_val | int(none)) == 0)
-       and (not (all_lights_on | bool(false))) }}
-
   lights_on_verify_ok_for_hold: >-
     {{ (not (lights_on_verify_configured | bool(false)))
        or (has_value(lights_on_verify_t)
            and has_value(lights_on_verify_attempts)
            and (not (lights_on_verify_active | bool(false)))
-           and (not (lights_on_verify_unhandled | bool(false)))
            and ((lights_on_verify_attempts_val | int(none)) == 0)) }}
 
   manual_off_hold: >-
@@ -1456,6 +1455,27 @@ conditions:
       {%- endif -%}
 
 actions:
+  # Decision 22e: Re-arm a stalled on-verify check when a non-vacancy, non-occupied_on,
+  # non-lights_on_verify_done run finds occ on, timer not active, and attempts in 1..M+1.
+  - if:
+      - condition: template
+        value_template: >-
+          {%- set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' -%}
+          {{ (lights_on_verify_configured | bool(false))
+             and (tid not in ['lights_on_verify_done', 'occupied_on', 'vacancy_began', 'lights_off', 'manual_hold_release'])
+             and is_state(occ, 'on')
+             and has_value(lights_on_verify_t)
+             and (not (lights_on_verify_active | bool(false)))
+             and has_value(lights_on_verify_attempts)
+             and ((lights_on_verify_attempts_val | int(-1)) >= 1)
+             and ((lights_on_verify_attempts_val | int(-1)) <= ((lights_on_verify_retries | int(0)) + 1)) }}
+    then:
+      - action: timer.start
+        target:
+          entity_id: "{{ lights_on_verify_t }}"
+        data:
+          duration: "00:00:01"
+
   # When lights_off_delay is 0, vacancy_began is disabled, so lights_off runs its
   # vacancy fan steps in the same run to avoid a restart cancelling lights_off.
   - if:
@@ -1476,22 +1496,6 @@ actions:
               - condition: template
                 value_template: "{{ lights_on_verify_configured }}"
             sequence:
-              # Leave on-attempts > 0 if on-verify was active or unhandled (set before cancel for mode:restart safety).
-              - choose:
-                  - conditions:
-                      - condition: template
-                        value_template: >-
-                          {{ ((lights_on_verify_active | bool(false))
-                              or (lights_on_verify_unhandled | bool(false)))
-                             and has_value(lights_on_verify_attempts)
-                             and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
-                    sequence:
-                      - action: input_number.set_value
-                        target:
-                          entity_id: "{{ lights_on_verify_attempts }}"
-                        data:
-                          value: 1
-                default: []
               - action: timer.cancel
                 target:
                   entity_id: "{{ lights_on_verify_t }}"
@@ -1575,23 +1579,6 @@ actions:
                   - condition: template
                     value_template: "{{ lights_on_verify_configured }}"
                 sequence:
-                  # Leave on-attempts > 0 if on-verify was active or unhandled before
-                  # cancelling, so a skipped Lights ON keeps the cycle unconfirmed.
-                  - choose:
-                      - conditions:
-                          - condition: template
-                            value_template: >-
-                              {{ ((lights_on_verify_active | bool(false))
-                                  or (lights_on_verify_unhandled | bool(false)))
-                                 and has_value(lights_on_verify_attempts)
-                                 and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
-                        sequence:
-                          - action: input_number.set_value
-                            target:
-                              entity_id: "{{ lights_on_verify_attempts }}"
-                            data:
-                              value: 1
-                    default: []
                   - action: timer.cancel
                     target:
                       entity_id: "{{ lights_on_verify_t }}"
@@ -1641,10 +1628,9 @@ actions:
                           - condition: template
                             value_template: "{{ lights_on_verify_configured and (_lights_to_turn_on | length > 0) }}"
                         sequence:
-                          # Arm timer -> reset attempts -> set auto_tag_lights BEFORE the
-                          # turn-on call so vacancy interrupting mid-sequence (or a tag kept
-                          # from an earlier failed cycle) never leaves tag on with timer idle
-                          # and attempts 0, and a blocking call keeps ownership.
+                          # Arm timer -> set attempts 1 (check 1 pending) -> set auto_tag_lights
+                          # BEFORE the turn-on call so pending state is durable across
+                          # interruptions/vacancies and a blocking call keeps ownership.
                           - action: timer.start
                             target:
                               entity_id: "{{ lights_on_verify_t }}"
@@ -1654,7 +1640,7 @@ actions:
                             target:
                               entity_id: "{{ lights_on_verify_attempts }}"
                             data:
-                              value: 0
+                              value: 1
                           - choose:
                               - conditions:
                                   - condition: template
@@ -1753,6 +1739,25 @@ actions:
                     data:
                       notification_id: "{{ lights_on_verify_notification_id }}"
                     continue_on_error: true
+
+          # Decision 22e: Re-arm stalled pending check if Lights ON did not start a new cycle.
+          # Read live timer/attempts state because Lights ON may have just updated them.
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ (lights_on_verify_configured | bool(false))
+                     and is_state(occ, 'on')
+                     and has_value(lights_on_verify_t)
+                     and (not is_state(lights_on_verify_t, 'active'))
+                     and has_value(lights_on_verify_attempts)
+                     and ((states(lights_on_verify_attempts) | int(-1)) >= 1)
+                     and ((states(lights_on_verify_attempts) | int(-1)) <= ((lights_on_verify_retries | int(0)) + 1)) }}
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ lights_on_verify_t }}"
+                data:
+                  duration: "00:00:01"
 
           # ---- Fan ON (event-driven via fan_on_delay_timer) ----
           - choose:
@@ -1934,22 +1939,6 @@ actions:
                   - condition: template
                     value_template: "{{ lights_on_verify_configured }}"
                 sequence:
-                  # Leave on-attempts > 0 if on-verify was active or unhandled (set before cancel for mode:restart safety).
-                  - choose:
-                      - conditions:
-                          - condition: template
-                            value_template: >-
-                              {{ ((lights_on_verify_active | bool(false))
-                                  or (lights_on_verify_unhandled | bool(false)))
-                                 and has_value(lights_on_verify_attempts)
-                                 and ((states(lights_on_verify_attempts) | int(none)) == 0) }}
-                        sequence:
-                          - action: input_number.set_value
-                            target:
-                              entity_id: "{{ lights_on_verify_attempts }}"
-                            data:
-                              value: 1
-                    default: []
                   - action: timer.cancel
                     target:
                       entity_id: "{{ lights_on_verify_t }}"
@@ -2587,7 +2576,7 @@ actions:
                 {% endif %}
                 {{ ts if ts is not none else now().timestamp() }}
               _leg_len_s: >-
-                {{ (_on_verify_delay_s | float(0)) if ((_on_attempts_now | int(0)) == 0) else (_on_verify_retry_s | float(0)) }}
+                {{ (_on_verify_delay_s | float(0)) if ((_on_attempts_now | int(0)) <= 1) else (_on_verify_retry_s | float(0)) }}
               # Anchor the cycle cutoff to the occupancy start (occ.last_changed) so a
               # light turned off manually after an initial turn-on stays confirmed on
               # every later retry; fall back to the leg formula only if missing.
@@ -2641,27 +2630,16 @@ actions:
                       notification_id: "{{ lights_on_verify_notification_id }}"
                     continue_on_error: true
 
-              # Decision 14: Automatic control no longer allowed -> stop, leave attempts > 0
+              # Decision 14: Automatic control no longer allowed -> stop, leave attempts as is
               - conditions:
                   - condition: template
                     value_template: "{{ not (_on_auto_allowed | bool(false)) }}"
-                sequence:
-                  - choose:
-                      - conditions:
-                          - condition: template
-                            value_template: "{{ (_on_attempts_now | int(0)) == 0 }}"
-                        sequence:
-                          - action: input_number.set_value
-                            target:
-                              entity_id: "{{ lights_on_verify_attempts }}"
-                            data:
-                              value: 1
-                    default: []
+                sequence: []
 
-              # 6b: Unconfirmed lights remain and retries left -> increment, rearm timer, retry unconfirmed only
+              # 6b: Unconfirmed lights remain and retries left (L <= M) -> L+1, rearm timer, retry unconfirmed only
               - conditions:
                   - condition: template
-                    value_template: "{{ (_on_attempts_now | int(0)) < (_on_max | int(0)) }}"
+                    value_template: "{{ (_on_attempts_now | int(0)) <= (_on_max | int(0)) }}"
                 sequence:
                   - action: input_number.set_value
                     target:
@@ -2710,16 +2688,16 @@ actions:
                               brightness_pct: "{{ light_brightness_pct }}"
                               transition: "{{ transition_on_actual }}"
 
-              # 6c: Retries exhausted -> leave attempts at M + 1 and notify
+              # 6c: Retries exhausted (L >= M+1) -> leave attempts at M + 2 and notify
               - conditions:
                   - condition: template
-                    value_template: "{{ (_on_attempts_now | int(0)) >= (_on_max | int(0)) }}"
+                    value_template: "{{ (_on_attempts_now | int(0)) >= ((_on_max | int(0)) + 1) }}"
                 sequence:
                   - action: input_number.set_value
                     target:
                       entity_id: "{{ lights_on_verify_attempts }}"
                     data:
-                      value: "{{ (_on_max | int(0)) + 1 }}"
+                      value: "{{ (_on_max | int(0)) + 2 }}"
                   - choose:
                       - conditions:
                           - condition: template

@@ -10,7 +10,7 @@ room_witb_actions:
   #
   # v3.6.0: Added two optional helpers for opt-in lights on-verify:
   #   lights_on_verify_timer — drives post-on verify delay and retry intervals
-  #   on_verify_attempts     — retry counter / confirmation state (min 0, max 11, step 1)
+  #   on_verify_attempts     — pending check / state counter (min 0, max 12, step 1)
   #
   # Feature blocks:
   #   lights    - auto_lights_on, keep_on (input_boolean) + brightness day/night
@@ -86,13 +86,13 @@ room_witb_actions:
       step: 1
       mode: box
 
-    # v3.6.0: Tracks on-verify retry count and confirmation state across runs.
-    # 0 = confirmed/idle; >0 = unconfirmed/pending/failed (M + 1 on exhaustion).
+    # v3.6.0: Tracks on-verify state across runs:
+    # 0 = idle/confirmed; 1..M+1 = check L pending; M+2 = failed (max retries 10 -> 12).
     room_slug_actions_on_verify_attempts:
       name: "Room Friendly Name on verify attempts"
       icon: mdi:counter
       min: 0
-      max: 11
+      max: 12
       step: 1
       mode: box
     # --- END lights ---
