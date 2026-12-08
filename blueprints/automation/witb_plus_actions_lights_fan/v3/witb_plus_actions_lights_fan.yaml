@@ -61,11 +61,12 @@ blueprint:
         automatic off gets one retry off).
       • On-verify (opt-in, default off): when lights_on_verify_enabled,
         lights_on_verify_timer, and lights_on_verify_attempts_helper are all
-        configured and occupied_on actually turns lights on, sets on-attempts to
-        0, turns auto_tag_lights on (if configured), and arms
-        lights_on_verify_timer before the service call. On timer
-        expiry while occupied, checks each listed light against cutoff =
-        floor(leg_end) - leg_length ('on', or 'off' with last_changed >= cutoff
+        configured and occupied_on actually turns lights on, arms
+        lights_on_verify_timer, sets on-attempts to 0, and turns auto_tag_lights
+        on (if configured) before the service call. On timer expiry while
+        occupied, checks each listed light against one cycle cutoff =
+        occupied_effective's last_changed (falling back to floor(leg_end) -
+        leg_length only if missing; 'on', or 'off' with last_changed >= cutoff
         is confirmed; unavailable/unknown are not confirmed). Retries only
         unconfirmed lights (script retries pass reason: on_verify_retry) up to
         lights_on_verify_retries times, then leaves on-attempts at retries + 1
@@ -1596,13 +1597,20 @@ actions:
                           - condition: template
                             value_template: "{{ lights_on_verify_configured and (_lights_to_turn_on | length > 0) }}"
                         sequence:
+                          # Arm timer -> reset attempts -> set auto_tag_lights BEFORE the
+                          # turn-on call so vacancy interrupting mid-sequence (or a tag kept
+                          # from an earlier failed cycle) never leaves tag on with timer idle
+                          # and attempts 0, and a blocking call keeps ownership.
+                          - action: timer.start
+                            target:
+                              entity_id: "{{ lights_on_verify_t }}"
+                            data:
+                              duration: !input lights_on_verify_delay
                           - action: input_number.set_value
                             target:
                               entity_id: "{{ lights_on_verify_attempts }}"
                             data:
                               value: 0
-                          # Set auto_tag_lights and arm timer BEFORE the turn-on call so a
-                          # blocking call restarted by lights_on_verify_done keeps ownership.
                           - choose:
                               - conditions:
                                   - condition: template
@@ -1612,11 +1620,6 @@ actions:
                                     target:
                                       entity_id: "{{ auto_tag_lights }}"
                             default: []
-                          - action: timer.start
-                            target:
-                              entity_id: "{{ lights_on_verify_t }}"
-                            data:
-                              duration: !input lights_on_verify_delay
                       - conditions:
                           - condition: template
                             value_template: >-
@@ -2539,8 +2542,19 @@ actions:
                 {{ ts if ts is not none else now().timestamp() }}
               _leg_len_s: >-
                 {{ (_on_verify_delay_s | float(0)) if ((_on_attempts_now | int(0)) == 0) else (_on_verify_retry_s | float(0)) }}
+              # Anchor the cycle cutoff to the occupancy start (occ.last_changed) so a
+              # light turned off manually after an initial turn-on stays confirmed on
+              # every later retry; fall back to the leg formula only if missing.
               _on_cutoff_ts: >-
-                {{ ((_leg_end_ts | float) | round(0, 'floor')) - (_leg_len_s | float(0)) }}
+                {% set occ_st = states[occ] %}
+                {% set occ_ts = as_timestamp(occ_st.last_changed, none)
+                      if (occ_st is defined and occ_st is not none and occ_st.last_changed is defined and occ_st.last_changed is not none)
+                      else none %}
+                {% if occ_ts is not none %}
+                  {{ occ_ts }}
+                {% else %}
+                  {{ ((_leg_end_ts | float) | round(0, 'floor')) - (_leg_len_s | float(0)) }}
+                {% endif %}
               _unconfirmed_lights: >-
                 {%- set ns = namespace(ids=[]) -%}
                 {%- set cutoff = _on_cutoff_ts | float(0) -%}

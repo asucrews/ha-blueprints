@@ -44,21 +44,29 @@ Controls lights and fan for a single room based on occupancy state changes from
   `lights_on_verify_attempts_helper` are configured (otherwise behavior is
   identical to v3.5.1):
   - When `occupied_on` actually sends lights ON (`_lights_to_turn_on` non-empty,
-    either via `light.turn_on` or `lights_on_script`), it sets
-    `on_verify_attempts` to `0`, turns `auto_tag_lights` `on` (if set), and
-    starts `lights_on_verify_timer` (default `5 s`) in that order before the
-    service call (restart-safe under `mode: restart`). Because
-    `auto_tag_lights` is set before the call, ownership is preserved even if a
-    blocking turn-on call outlasts `lights_on_verify_delay` and
-    `lights_on_verify_done` restarts the run.
+    either via `light.turn_on` or `lights_on_script`), it starts
+    `lights_on_verify_timer` (default `5 s`), sets `on_verify_attempts` to `0`,
+    and turns `auto_tag_lights` `on` (if set) in that order before the service
+    call (restart-safe under `mode: restart`). Arming the timer before
+    resetting attempts and setting `auto_tag_lights` closes any mid-sequence
+    vacancy-interrupt gap (including when a prior failed cycle left
+    `auto_tag_lights` on); setting `auto_tag_lights` before the call preserves
+    ownership even if a blocking turn-on call outlasts `lights_on_verify_delay`
+    and `lights_on_verify_done` restarts the run.
   - When `lights_on_verify_timer` finishes while `occupied_effective` is `on`
-    (`lights_on_verify_done`), the blueprint computes `cutoff = floor(leg_end) -
-    leg_length` (`leg_end` from `trigger.event.data.finished_at`, else
+    (`lights_on_verify_done`), the blueprint uses one cutoff for the whole verify
+    cycle: `occupied_effective`'s `last_changed` (the start of the current
+    occupancy; `occupied_on` runs after `on_debounce`, so every turn-on of the
+    cycle is after it), falling back to `floor(leg_end) - leg_length`
+    (`leg_end` from `trigger.event.data.finished_at`, else
     `trigger.event.time_fired`, else `now()`; `leg_length` is
     `lights_on_verify_delay` when `on_verify_attempts` is `0`, else
-    `lights_on_verify_retry_interval`) and checks each entity in `lights`:
-    confirmed if `on`, or `off` with `last_changed >= cutoff` (so a light a
-    person turned off inside the window stays off).
+    `lights_on_verify_retry_interval`) only if `occupied_effective`'s
+    `last_changed` is missing. Each entity in `lights` is checked against that
+    cutoff: confirmed if `on`, or `off` with `last_changed >= cutoff`. Because
+    the cutoff stays anchored to occupancy start across retries, a light a
+    person turns off after an initial turn-on stays confirmed and excluded on
+    every later check of the cycle.
   - If all listed lights are confirmed, `on_verify_attempts` is reset to `0` and
     any prior on-verify failure notification is dismissed. (If `occupied_on`
     finds all listed lights already `on`, it also dismisses the notification and
@@ -101,6 +109,10 @@ Controls lights and fan for a single room based on occupancy state changes from
       confirmed and are retried/notified.
     - A light transitioning `unavailable` → `off` inside the verify window gets
       `last_changed >= cutoff` and counts as confirmed.
+    - Because the cycle cutoff is anchored to `occupied_effective`'s
+      `last_changed` (occupancy start), a light changed during the `on_debounce`
+      window before the turn-on already has `last_changed >= cutoff` and counts
+      as person-owned (confirmed).
 - **Lights claim** — `lights_claim_if_already_on` (default `true`): when no
   automatic off is in flight (`auto_off_in_flight` false: neither `soft_off_timer`
   nor `lights_verify_timer` is active, or just finished with its finish step not

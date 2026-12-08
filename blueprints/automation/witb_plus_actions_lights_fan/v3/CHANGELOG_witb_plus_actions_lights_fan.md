@@ -30,12 +30,13 @@ Format: `[version] — date — summary`, followed by itemized changes.
     notification when retries run out.
 - **`occupied_on` arming & already-on dismissal:**
   - When on-verify is enabled and configured and `_lights_to_turn_on` is
-    non-empty, `occupied_on` sets `lights_on_verify_attempts_helper` to `0`,
-    turns `auto_tag_lights` `on` (if set), and starts
-    `lights_on_verify_timer` (`lights_on_verify_delay`) in that order
-    **before** calling `light.turn_on` or `lights_on_script` (restart-safe
-    under `mode: restart`, preserving ownership even if a blocking turn-on call
-    outlasts the verify delay).
+    non-empty, `occupied_on` starts `lights_on_verify_timer`
+    (`lights_on_verify_delay`), sets `lights_on_verify_attempts_helper` to `0`,
+    and turns `auto_tag_lights` `on` (if set) in that order **before** calling
+    `light.turn_on` or `lights_on_script` (restart-safe under `mode: restart`:
+    prevents a mid-sequence vacancy interrupt or pre-existing tag from leaving
+    `auto_tag_lights` on with an idle timer and `0` attempts, and preserves
+    ownership even if a blocking turn-on call outlasts the verify delay).
   - When on-verify is enabled and configured and every listed light is already
     `on` at `occupied_on` (including when `lights_claim_if_already_on` is
     `false`), any pending on-verify timer is cancelled, `on_verify_attempts` is
@@ -43,13 +44,17 @@ Format: `[version] — date — summary`, followed by itemized changes.
 - **`lights_on_verify_done` trigger & branch** (`timer.finished` filtered by
   `lights_on_verify_timer`, gated in top-level `conditions:` by
   `lights_on_verify_configured` and `occupied_effective` being `'on'`):
-  - Computes `cutoff = floor(leg_end) - leg_length`, where `leg_end` is
-    `trigger.event.data.finished_at` (falling back to `trigger.event.time_fired`,
-    then `now()`) and `leg_length` is `lights_on_verify_delay` when
-    `on_verify_attempts == 0`, else `lights_on_verify_retry_interval`.
+  - Uses one cutoff for the whole verify cycle: `occupied_effective`'s
+    `last_changed` (occupancy start), falling back to
+    `floor(leg_end) - leg_length` (where `leg_end` is
+    `trigger.event.data.finished_at`, then `trigger.event.time_fired`, then
+    `now()`, and `leg_length` is `lights_on_verify_delay` when
+    `on_verify_attempts == 0`, else `lights_on_verify_retry_interval`) only if
+    `occupied_effective`'s `last_changed` is missing.
   - Evaluates each entity in `lights_list`: confirmed if `'on'`, or `'off'`
-    with `last_changed >= cutoff` (so a person turning a light off inside the
-    window stays off); `'unavailable'` and `'unknown'` count as unconfirmed.
+    with `last_changed >= cutoff` (so a light a person turned off after an
+    initial turn-on stays confirmed and excluded on every later check of the
+    cycle); `'unavailable'` and `'unknown'` count as unconfirmed.
   - **All confirmed:** resets `on_verify_attempts` to `0` and dismisses the
     persistent notification.
   - **Automatic control no longer allowed** (`override_ok` false,
@@ -97,6 +102,10 @@ Format: `[version] — date — summary`, followed by itemized changes.
   unconfirmed and are retried/notified.
 - An `unavailable` → `off` transition inside the on-verify window produces
   `last_changed >= cutoff` and counts as confirmed.
+- Because the cycle cutoff is anchored to `occupied_effective`'s
+  `last_changed` (occupancy start), a light changed during the `on_debounce`
+  window before `occupied_on` runs has `last_changed >= cutoff` and counts as
+  person-owned (confirmed).
 
 ---
 
