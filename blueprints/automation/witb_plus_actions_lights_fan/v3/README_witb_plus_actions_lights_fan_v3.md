@@ -25,11 +25,13 @@ Controls lights and fan for a single room based on occupancy state changes from
 - **Soft-off warning** — dims to 10% and starts `soft_off_timer` before full lights-off.
 - **Lights verify** — arms `lights_verify_timer` before turn-off and before each retry
   (up to N retries) if lights are still reporting ON or unavailable. If any
-  listed light is `on` with `last_changed` at or after the computed automatic-off
-  timestamp plus a 2 s margin, verify treats it as a re-on (regardless of how it
-  was turned back on — wall switch, dashboard, or dimmer automation), stops
-  without retrying, clears `auto_tag_lights`, resets `lights_verify_attempts`, and
-  leaves the light ON. The 2 s margin prevents Home Assistant's whole-second timer
+  listed light is `on` with `last_changed` at or after the estimated first
+  automatic-off timestamp plus a 2 s margin, verify treats it as a re-on
+  (regardless of how it was turned back on — wall switch, dashboard, or dimmer
+  automation), stops without retrying, clears `auto_tag_lights`, resets
+  `lights_verify_attempts`, and leaves the light ON. (Compare `occupied_on`
+  below, which derives its cutoff from the active verify timer's latest off
+  attempt + 2 s.) The 2 s margin prevents Home Assistant's whole-second timer
   rounding from misclassifying a light that was already ON before a missed off as
   a re-on; as a trade-off, turning a light back on within ~2 s of the automatic
   off gets one retry off. Note: a light recovering from `unavailable` or
@@ -50,22 +52,31 @@ Controls lights and fan for a single room based on occupancy state changes from
   active, or either timer just finished and its finish step hasn't run yet —
   `idle` with `last_changed` under 5 s ago and `auto_tag_lights` still `on`,
   or time-only if `auto_tag_lights` is unset):
-  - **Verify in flight (`lights_verify_timer` active or recently finished, and
-    not soft-off):** the blueprint derives the latest automatic off-command
-    timestamp from the verify timer (`finishes_at` minus this attempt's duration
-    when `active`, or the timer's `last_changed` minus this attempt's duration
-    in the recently-finished `idle` window) and sets the person-on cutoff to
-    `latest_off + 2 s`. Any listed light that is `on` with `last_changed` at or
-    after that cutoff is treated as a person's re-on and kept without
-    re-sending `light.turn_on` or `lights_on_script`, preserving its chosen
-    brightness; every other listed light (`off`, `unavailable`/`unknown`, or `on`
-    since before the cutoff, such as a fading light or missed off) is restored
-    at the day/night level. If `lights_claim_if_already_on` is `true` (or if
-    any light is turned on by the run), `auto_tag_lights` is turned `on`; if
+  - **Verify active (`lights_verify_timer` active, and not soft-off):** the
+    blueprint derives the latest automatic off-command timestamp from the verify
+    timer entity's own attributes (`as_timestamp(finishes_at)` minus its running
+    `duration` attribute) and sets the person-on cutoff to `latest_off + 2 s`
+    (matching the 2 s margin in `lights_verify_done`, though `occupied_on` uses
+    the latest off attempt whereas `lights_verify_done` estimates from the first
+    off). Any configured light entity whose own state is `on` with
+    `last_changed` at or after that cutoff is treated as a person's re-on and
+    kept without re-sending `light.turn_on` or `lights_on_script`, preserving its
+    chosen brightness (note: because the configured entity's `last_changed` is
+    checked, an `unavailable` → `on` recovery or a light group switching `on`
+    after the cutoff is kept, while a group that was already `on` is restored);
+    every other listed light (`off`, `unavailable`/`unknown`, or `on` since
+    before the cutoff, such as a fading light or missed off) is restored at the
+    day/night level. If `lights_claim_if_already_on` is `true` (or if any light
+    is turned on by the run), `auto_tag_lights` is turned `on`; if
     `lights_claim_if_already_on` is `false` and every listed light was kept
     (nothing turned on by this run), `auto_tag_lights` is cleared so the person
-    retains ownership. If the cutoff cannot be derived reliably, all listed
-    lights are restored at the day/night level.
+    retains ownership. If `finishes_at` or `duration` is missing or unparseable,
+    all listed lights are restored at the day/night level.
+  - **Verify idle window (`lights_verify_recently_finished`, and not
+    soft-off):** all listed lights are restored at the day/night level regardless
+    of `lights_claim_if_already_on` (no per-light keep; this window covers only
+    the milliseconds between timer expiry and the finish handler, or a failed
+    verify with `lights_off_keep_tag_on_failure`).
   - **Soft-off in flight (`soft_off_timer` active or recently finished):** all
     listed lights are restored to the day/night level regardless of
     `lights_claim_if_already_on` (unchanged; a 10% dim does not move
@@ -165,7 +176,7 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 Notes:
 - **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
-- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and no automatic off was in flight at run start (neither `soft_off_timer` nor `lights_verify_timer` active, or `idle` under 5 s ago with its finish step not yet run — `auto_tag_lights` still `on`, or time-only if unset), only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false` and no automatic off is in flight, the ON branch does not run if any light is already `on`). When `lights_verify_timer` is in flight (active or recently finished, and not soft-off) and its cutoff (`latest_off + 2 s`) can be derived, lights that are `on` with `last_changed >= cutoff` are kept and excluded from the `lights` payload (if none remain, `lights_on_script` is not called, and `auto_tag_lights` is cleared when `lights_claim_if_already_on` is `false`). When `soft_off_timer` is in flight or the verify cutoff cannot be derived, all listed lights are passed to `lights_on_script` regardless of `lights_claim_if_already_on`. When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
+- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and no automatic off was in flight at run start (neither `soft_off_timer` nor `lights_verify_timer` active, or `idle` under 5 s ago with its finish step not yet run — `auto_tag_lights` still `on`, or time-only if unset), only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on` (including a light group reporting `on` with only some members on), `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`; when `false` and no automatic off is in flight, the ON branch does not run if any light is already `on`). When `lights_verify_timer` is `active` (and `soft_off_timer` is not in flight) and its cutoff (`finishes_at - duration + 2 s`) can be derived, listed light entities whose own state is `on` with `last_changed >= cutoff` (including `unavailable` → `on` recoveries or a light group switching `on` after the cutoff; a group already `on` is restored) are kept and excluded from the `lights` payload (if none remain, `lights_on_script` is not called, and `auto_tag_lights` is cleared when `lights_claim_if_already_on` is `false`). During the verify recently-finished `idle` window, when `soft_off_timer` is in flight, or when the verify cutoff cannot be derived, all listed lights are passed to `lights_on_script` regardless of `lights_claim_if_already_on`. When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 

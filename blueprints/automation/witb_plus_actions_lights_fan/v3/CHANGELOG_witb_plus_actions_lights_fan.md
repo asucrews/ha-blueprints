@@ -18,22 +18,30 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `lights_verify_timer` and overwrote the chosen brightness before
   `lights_verify_done` could run. Now, at run start (before `occupied_on` cancels
   `lights_verify_timer` and resets `lights_verify_attempts_helper`):
-  - When the in-flight cause is `lights_verify_timer` (`lights_verify_active` or
-    `lights_verify_recently_finished`, and not `soft_off_in_flight`),
-    `occupied_on` derives the latest automatic off-command timestamp from the
-    verify timer itself (`finishes_at - attempt_duration` when `active`, or
-    `timer.last_changed - attempt_duration` during the recently-finished `idle`
-    window, where `attempt_duration` is `lights_off_verify_delay` on attempt `0`
-    and `lights_off_verify_retry_interval` on retry attempts `>= 1`) and sets
-    the person-on cutoff to `latest_off + 2 s` (consistent with
-    `lights_verify_done`).
-  - Each listed light that is `'on'` with `last_changed >= cutoff` is treated as
-    a person's re-on and kept (excluded from `_lights_to_turn_on`, not passed
-    to `light.turn_on` or `lights_on_script`). Every other light (`'off'`,
-    `'unavailable'`, `'unknown'`, or `'on'` since before the cutoff — e.g. still
-    fading or a missed off) is restored at the day/night level. If the cutoff
-    cannot be derived reliably, `occupied_on` falls back to restoring all listed
-    lights.
+  - When `lights_verify_timer` is `active` (and `soft_off_in_flight` is
+    `false`), `occupied_on` derives the latest automatic off-command timestamp
+    from the verify timer entity's own attributes (`as_timestamp(finishes_at)`
+    minus its running `duration` attribute) and sets the person-on cutoff to
+    `latest_off + 2 s`. Neither `lights_verify_attempts_helper` nor the
+    delay/retry inputs are used for this cutoff, so helper defaults and input
+    format differences cannot skew it. Note that `occupied_on` uses the latest
+    off attempt + 2 s, whereas `lights_verify_done` estimates its cutoff from
+    the first off time + 2 s (both use a 2 s margin).
+  - Each configured light entity whose own state is `'on'` with `last_changed >=
+    cutoff` is treated as a person's re-on and kept (excluded from
+    `_lights_to_turn_on`, not passed to `light.turn_on` or `lights_on_script`).
+    Because the configured light entity's `last_changed` is checked directly, an
+    `unavailable` → `on` recovery or a light group switching `on` after the
+    cutoff is kept, whereas a light group that was already `on` is restored.
+    Every other light (`'off'`, `'unavailable'`, `'unknown'`, or `'on'` since
+    before the cutoff — e.g. still fading or a missed off) is restored at the
+    day/night level. If `finishes_at` or `duration` is missing or unparseable,
+    `occupied_on` falls back to restoring all listed lights.
+  - During the brief verify recently-finished `idle` window (`idle` under 5 s
+    ago with `auto_tag_lights` still `on`, or time-only if unset — which covers
+    only the milliseconds between timer expiry and the finish handler, or a
+    failed verify with `lights_off_keep_tag_on_failure`), `occupied_on`
+    performs no per-light keep and restores all listed lights.
   - When `soft_off_timer` is in flight (`soft_off_active` or
     `soft_off_recently_finished`), behavior is unchanged: all listed lights are
     restored at the day/night level.
