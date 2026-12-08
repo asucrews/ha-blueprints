@@ -25,9 +25,11 @@ blueprint:
         automatic off was in flight at run start, sets auto_tag_lights without
         re-sending light.turn_on or lights_on_script for lights that are already
         'on', preserving existing brightness (only off/non-on lights are turned
-        on). When an automatic off was in flight at run start (soft_off_timer
-        active, lights_verify_timer active, or lights_verify_timer idle with
-        last_changed under 5 s ago), all listed lights are restored to the
+        on). When an automatic off was in flight at run start (soft_off_timer or
+        lights_verify_timer active, or either timer just finished — idle with
+        last_changed under 5 s ago and its finish step hasn't run yet, i.e.
+        auto_tag_lights still on, or time-only if unset), all listed lights are
+        restored to the
         day/night level regardless of lights_claim_if_already_on. With
         lights_claim_if_already_on false, no automatic off in flight, and any
         light already 'on', the ON branch is skipped.
@@ -43,8 +45,10 @@ blueprint:
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
         Hold requires auto_tag_lights on, no light on, and no automatic off in
-        flight (soft_off_timer active, lights_verify_timer active, or
-        lights_verify_timer idle with last_changed under 5 s ago). Limits: (1)
+        flight (soft_off_timer or lights_verify_timer active, or either timer
+        just finished — idle with last_changed under 5 s ago and its finish step
+        hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset).
+        Limits: (1)
         with verify disabled and no soft-off, there is no in-flight signal, so
         re-entry before a slow-fading light reports 'off' can leave the room
         dark; (2) after an HA restart mid-off, timers reset to idle (not
@@ -204,8 +208,10 @@ blueprint:
             Optional script called instead of light.turn_on on occupancy. Receives
             variables: lights, brightness_pct, transition, is_night, reason,
             occupancy_entity. When lights is non-empty and no automatic off was
-            in flight at run start (soft_off_timer active, lights_verify_timer
-            active, or lights_verify_timer idle with last_changed under 5 s ago),
+            in flight at run start (soft_off_timer or lights_verify_timer active,
+            or either timer just finished — idle with last_changed under 5 s ago
+            and its finish step hasn't run yet, i.e. auto_tag_lights still on, or
+            time-only if unset),
             only lights that are not already on are passed; if all lights are
             already on, the script is not called (only auto_tag_lights is set
             when lights_claim_if_already_on is true). When
@@ -282,9 +288,11 @@ blueprint:
             of lights that were already on when the room becomes occupied without
             re-sending light.turn_on or lights_on_script, keeping existing
             brightness (lights that are off still turn on at the day/night level).
-            When an automatic off was in flight at run start (soft_off_timer active,
-            lights_verify_timer active, or lights_verify_timer idle with
-            last_changed under 5 s ago), all listed lights are restored to the
+            When an automatic off was in flight at run start (soft_off_timer or
+            lights_verify_timer active, or either timer just finished — idle with
+            last_changed under 5 s ago and its finish step hasn't run yet, i.e.
+            auto_tag_lights still on, or time-only if unset), all listed lights
+            are restored to the
             day/night level regardless of this setting. Set false only if you want
             the blueprint to leave pre-existing light state alone and not take
             ownership when no automatic off is in flight.
@@ -1027,6 +1035,16 @@ variables:
   soft_off_active: >-
     {{ soft_off_t != '' and is_state(soft_off_t, 'active') }}
 
+  soft_off_recently_finished: >-
+    {{ soft_off_t != ''
+       and is_state(soft_off_t, 'idle')
+       and states[soft_off_t] is defined
+       and states[soft_off_t] is not none
+       and states[soft_off_t].last_changed is defined
+       and states[soft_off_t].last_changed is not none
+       and (now() - states[soft_off_t].last_changed).total_seconds() < 5
+       and (auto_tag_lights == '' or is_state(auto_tag_lights, 'on')) }}
+
   lights_verify_active: >-
     {{ lights_verify_t != '' and is_state(lights_verify_t, 'active') }}
 
@@ -1037,10 +1055,12 @@ variables:
        and states[lights_verify_t] is not none
        and states[lights_verify_t].last_changed is defined
        and states[lights_verify_t].last_changed is not none
-       and (now() - states[lights_verify_t].last_changed).total_seconds() < 5 }}
+       and (now() - states[lights_verify_t].last_changed).total_seconds() < 5
+       and (auto_tag_lights == '' or is_state(auto_tag_lights, 'on')) }}
 
   auto_off_in_flight: >-
     {{ (soft_off_active | bool(false))
+       or (soft_off_recently_finished | bool(false))
        or (lights_verify_active | bool(false))
        or (lights_verify_recently_finished | bool(false)) }}
 

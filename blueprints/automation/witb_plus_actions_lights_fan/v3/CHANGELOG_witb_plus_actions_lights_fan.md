@@ -20,12 +20,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `lights_verify_done` could also cancel `occupied_on` under `mode: restart`
   before its in-branch vacancy check ran. Now:
   - Run-start variables normalize `lights` (`lights_list`) and compute
-    `lights_verify_recently_finished` (`lights_verify_timer` is `idle` with
-    `last_changed` under 5 s ago) and `auto_off_in_flight` (`soft_off_active or
-    lights_verify_active or lights_verify_recently_finished`), closing the
-    timer-idle-before-event race window via timer state rather than
-    `context.parent_id` (which would misclassify wall dimmers routed through an
-    HA automation).
+    `soft_off_recently_finished` and `lights_verify_recently_finished` (the
+    respective timer just finished and its finish step hasn't run yet: `idle`
+    with `last_changed` under 5 s ago and `auto_tag_lights` still `on`, or
+    time-only if `auto_tag_lights` is unset) and `auto_off_in_flight`
+    (`soft_off_active or soft_off_recently_finished or lights_verify_active or
+    lights_verify_recently_finished`), closing both the soft-off-to-verify
+    handoff race and the verify timer-idle-before-event race via timer + tag
+    state rather than `context.parent_id` (which would misclassify wall dimmers
+    routed through an HA automation). Requiring `auto_tag_lights` still `on`
+    ends the window as soon as the finish handler releases ownership (verified
+    off, person re-on, or verify-disabled `soft_off_done`), so a handed-back
+    light is kept rather than overridden.
   - `manual_off_hold` requires `auto_tag_lights` on, `not any_light_on`, and
     `not auto_off_in_flight`. A person turning lights off while occupied (when
     no automatic off is in flight) still holds as before.
@@ -53,7 +59,8 @@ Format: `[version] — date — summary`, followed by itemized changes.
       then reads `off` holds like a person's off until the next vacant cycle (or
       startup cleanup) clears `auto_tag_lights`.
 - Blueprint `description` updated to reference `CHANGELOG_witb_plus_actions_lights_fan.md`
-  and document the timer-before-off ordering, `auto_off_in_flight` 5 s idle window,
+  and document the timer-before-off ordering, `auto_off_in_flight` recently-finished
+  (timer idle < 5 s with tag still on, plus soft-off handoff) window,
   cutoff-based re-on stop, and verify-disabled / HA-restart limits.
 - `source_url` fixed (carried from unreleased metadata fix).
 
