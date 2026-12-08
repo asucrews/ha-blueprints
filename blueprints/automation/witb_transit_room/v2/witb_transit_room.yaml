@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
-  name: WITB Transit Room (2.0.1)
+  name: WITB Transit Room (2.0.2)
   description: |
-    Version: 2.0.1 — see CHANGELOG_witb_transit_room.md for full version history.
+    Version: 2.0.2 — see CHANGELOG_witb_transit_room.md for full version history.
 
     WITB+ 4.4.0 minus doors, for transit rooms (stairs, hallways, open
     connectors) that have no door to anchor state. Uses PIR motion and optional
@@ -282,7 +282,7 @@ variables:
     {% if ov is string and ov|length > 0 %}
       {{ is_state(ov, 'on') }}
     {% else %}
-      false
+      {{ false }}
     {% endif %}
   # force_occupied supports multiple helpers (list or single string).
   # Any one of the selected helpers being ON is sufficient to pin occupancy ON
@@ -299,7 +299,7 @@ variables:
       {% endfor %}
       {{ ns.any_on }}
     {% else %}
-      false
+      {{ false }}
     {% endif %}
 
   # manual_occupied supports multiple helpers (list or single string).
@@ -318,7 +318,7 @@ variables:
       {% endfor %}
       {{ ns.any_on }}
     {% else %}
-      false
+      {{ false }}
     {% endif %}
 
   # Cap hours at 99 to prevent invalid timer strings (e.g. "100:00:00").
