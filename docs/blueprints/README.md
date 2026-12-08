@@ -26,6 +26,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `zwave_scene_switch.yaml` | automation | `v1.1.0` | `2024.10.0` | `zwave_scene_switch.md` |
 | `curtains_and_blinds.yaml` | automation | `v1.0.0` | `2024.10.0` | `curtains_and_blinds.md` |
 | `holiday_lights.yaml` | automation | `v1.0.0` | `2024.10.0` | `holiday_lights.md` |
+| `zooz_zen37_remote.yaml` | automation | `v1.0.0` | `2024.10.0` | `zooz_zen37_remote.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -117,6 +118,10 @@ This folder contains implementation-focused documentation for the active bluepri
 20. [Holiday Lights](./holiday_lights.md)
     - Source: `blueprints/automation/holiday_lights/v1/holiday_lights.yaml`
     - Example: `examples/holiday_lights/exterior_lights_automation.yaml`
+
+21. [Zooz ZEN37 Wall Remote](./zooz_zen37_remote.md)
+    - Source: `blueprints/automation/zooz_zen37_remote/v1/zooz_zen37_remote.yaml`
+    - Example: `examples/zooz_zen37_remote/living_room_automation.yaml`
 
 ## Script Blueprints
 

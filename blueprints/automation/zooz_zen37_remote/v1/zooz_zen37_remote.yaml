@@ -1,0 +1,603 @@
+blueprint:
+  name: Zooz ZEN37 Wall Remote (1.0.0)
+  homeassistant:
+    min_version: 2024.10.0
+  description: |
+    Version: 1.0.0 — see CHANGELOG_zooz_zen37_remote.md for full version history.
+
+    Perform actions on Central Scene events (`zwave_js_value_notification`,
+    command class 91) from a Zooz ZEN37 800LR 4-button wall remote over Z-Wave
+    JS.
+
+    HOW IT WORKS
+      • Listens for `zwave_js_value_notification` events filtered to the
+        configured `remote` device and `command_class: 91` (Central Scene,
+        trigger ID `scene_event`).
+      • Maps scene `property_key` `"001"`–`"004"` (Buttons 1–4, falling back to
+        `property_key_name` when `property_key` is absent) and `value`
+        (`KeyPressed` = `1x`, `KeyPressed2x`–`KeyPressed5x` = `2x`–`5x`,
+        `KeyHeldDown` = `held`, and `KeyReleased` = `released`) to the
+        matching configured action sequence.
+      • Unknown or unsupported `property_key` or `value` payloads stop cleanly
+        with an explicit reason in the trace (no action runs). Unconfigured
+        action inputs default to `[]` and finish as a no-op.
+
+    CONTROLS (priority order)
+      1. Automation Override ON, unavailable, or unknown → ignores all button
+         presses.
+      2. Blocking Entities (any ON, unavailable, or unknown) → ignores all
+         button presses.
+      3. Extra Conditions → evaluated once in `actions:` before running any
+         button action.
+      (Unavailable, unknown, or missing override/blocker entities fail closed
+       and skip/stop as a no-op; empty optional inputs pass. A deleted registry
+       UUID fails automation validation at load/reload — see KNOWN LIMITS.)
+
+    KNOWN LIMITS (v1.0.0)
+      • Runs in `mode: queued` (`max: 10`, `max_exceeded: silent`, counting the
+        running run and waiting runs together): accepted presses run in order,
+        and further presses are dropped silently while all 10 slots are taken.
+        Non-blocking actions (such as `script.turn_on`) keep the queue
+        draining quickly; some ZEN37 firmware sends repeated `KeyHeldDown`
+        events while a button is held, so unused hold inputs default to `[]`
+        and the queue cap drops excess repeats silently.
+      • On ZEN37 firmware >= 2.40, Z-Wave parameter 10 ("Scene Control
+        Multi-Tap") must remain enabled (`0`, default) for `2x`–`5x` multi-tap
+        Central Scene events; disabling it limits reporting to single taps.
+      • Deleted registry UUID vs. missing state: Home Assistant rejects a
+        deleted or unresolvable entity selected by registry UUID during
+        automation validation at load/reload, so the automation will not load
+        until you reselect or clear the stale input. Only a valid entity ID
+        with no current state reaches runtime and takes the fail-closed stop.
+      • A manual Run from the UI skips top-level `conditions:`, evaluates
+        Controls & Gating in `actions:`, and stops cleanly without running any
+        button action.
+      • No restart/reload recovery or `respect_others` check is needed because
+        this blueprint is a stateless button-event mapper where each run mirrors
+        a physical press.
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/zooz_zen37_remote/v1/zooz_zen37_remote.yaml
+  author: asucrews
+
+  input:
+    remote:
+      name: Remote
+      icon: mdi:remote
+      description: Zooz ZEN37 800LR 4-button wall remote that triggers this automation.
+      collapsed: false
+      input:
+        remote:
+          name: Zooz ZEN37 remote
+          description: >
+            Z-Wave JS Zooz ZEN37 800LR 4-button wall remote to listen for
+            Central Scene events on.
+          selector:
+            device:
+              multiple: false
+              filter:
+                - integration: zwave_js
+                  manufacturer: Zooz
+                  model: ZEN37 800LR
+                - integration: zwave_js
+                  manufacturer: Zooz
+                  model: ZEN37 LR
+
+    button_1:
+      name: Button 1 (optional)
+      icon: mdi:numeric-1-box-outline
+      description: Optional actions for Button 1 taps (1x–5x), hold, and release.
+      collapsed: true
+      input:
+        button_1_x1:
+          name: Button 1 1x press (optional)
+          description: Action to run when Button 1 is pressed once. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_x2:
+          name: Button 1 2x press (optional)
+          description: Action to run when Button 1 is pressed twice. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_x3:
+          name: Button 1 3x press (optional)
+          description: Action to run when Button 1 is pressed 3 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_x4:
+          name: Button 1 4x press (optional)
+          description: Action to run when Button 1 is pressed 4 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_x5:
+          name: Button 1 5x press (optional)
+          description: Action to run when Button 1 is pressed 5 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_held:
+          name: Button 1 held (optional)
+          description: Action to run when Button 1 is held down. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_1_released:
+          name: Button 1 released (optional)
+          description: Action to run when Button 1 is released after holding. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+
+    button_2:
+      name: Button 2 (optional)
+      icon: mdi:numeric-2-box-outline
+      description: Optional actions for Button 2 taps (1x–5x), hold, and release.
+      collapsed: true
+      input:
+        button_2_x1:
+          name: Button 2 1x press (optional)
+          description: Action to run when Button 2 is pressed once. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_x2:
+          name: Button 2 2x press (optional)
+          description: Action to run when Button 2 is pressed twice. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_x3:
+          name: Button 2 3x press (optional)
+          description: Action to run when Button 2 is pressed 3 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_x4:
+          name: Button 2 4x press (optional)
+          description: Action to run when Button 2 is pressed 4 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_x5:
+          name: Button 2 5x press (optional)
+          description: Action to run when Button 2 is pressed 5 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_held:
+          name: Button 2 held (optional)
+          description: Action to run when Button 2 is held down. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_2_released:
+          name: Button 2 released (optional)
+          description: Action to run when Button 2 is released after holding. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+
+    button_3:
+      name: Button 3 (optional)
+      icon: mdi:numeric-3-box-outline
+      description: Optional actions for Button 3 taps (1x–5x), hold, and release.
+      collapsed: true
+      input:
+        button_3_x1:
+          name: Button 3 1x press (optional)
+          description: Action to run when Button 3 is pressed once. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_x2:
+          name: Button 3 2x press (optional)
+          description: Action to run when Button 3 is pressed twice. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_x3:
+          name: Button 3 3x press (optional)
+          description: Action to run when Button 3 is pressed 3 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_x4:
+          name: Button 3 4x press (optional)
+          description: Action to run when Button 3 is pressed 4 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_x5:
+          name: Button 3 5x press (optional)
+          description: Action to run when Button 3 is pressed 5 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_held:
+          name: Button 3 held (optional)
+          description: Action to run when Button 3 is held down. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_3_released:
+          name: Button 3 released (optional)
+          description: Action to run when Button 3 is released after holding. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+
+    button_4:
+      name: Button 4 (optional)
+      icon: mdi:numeric-4-box-outline
+      description: Optional actions for Button 4 taps (1x–5x), hold, and release.
+      collapsed: true
+      input:
+        button_4_x1:
+          name: Button 4 1x press (optional)
+          description: Action to run when Button 4 is pressed once. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_x2:
+          name: Button 4 2x press (optional)
+          description: Action to run when Button 4 is pressed twice. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_x3:
+          name: Button 4 3x press (optional)
+          description: Action to run when Button 4 is pressed 3 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_x4:
+          name: Button 4 4x press (optional)
+          description: Action to run when Button 4 is pressed 4 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_x5:
+          name: Button 4 5x press (optional)
+          description: Action to run when Button 4 is pressed 5 times. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_held:
+          name: Button 4 held (optional)
+          description: Action to run when Button 4 is held down. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+        button_4_released:
+          name: Button 4 released (optional)
+          description: Action to run when Button 4 is released after holding. Leave empty to do nothing.
+          default: []
+          selector:
+            action: {}
+
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, unavailable, unknown, or missing,
+            button presses are ignored (fail closed). Leave empty to disable.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            unavailable, unknown, or missing, button presses are ignored (fail
+            closed). Leave empty to disable.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain:
+                    - input_boolean
+                    - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions evaluated once in actions before
+            running any button action. Leave empty to apply no extra
+            conditions.
+          default: []
+          selector:
+            condition: {}
+
+# Accepted presses run in order while max: 10 (running + waiting runs together)
+# bounds the queue safely; non-blocking calls such as script.turn_on keep the
+# queue draining quickly, and excess presses or KeyHeldDown repeats are dropped
+# silently while all 10 slots are taken.
+mode: queued
+max: 10
+max_exceeded: silent
+
+variables:
+  # Read and map property_key (with property_key_name fallback) and value
+  # inside single templates so HA variable re-parsing (e.g. "001" -> 1) cannot
+  # break string comparisons.
+  button: >-
+    {%- if trigger is defined and trigger is not none
+           and trigger.event is defined and trigger.event is not none
+           and trigger.event.data is defined and trigger.event.data is not none -%}
+      {%- set pk_raw = trigger.event.data.property_key
+                       if (trigger.event.data.property_key is defined
+                           and trigger.event.data.property_key is not none
+                           and (trigger.event.data.property_key | string | trim) != '')
+                       else (trigger.event.data.property_key_name | default('', true)) -%}
+      {%- set pk = pk_raw | string | trim -%}
+      {%- if pk in ['001', '01', '1'] -%}button_1
+      {%- elif pk in ['002', '02', '2'] -%}button_2
+      {%- elif pk in ['003', '03', '3'] -%}button_3
+      {%- elif pk in ['004', '04', '4'] -%}button_4
+      {%- else -%}unknown_scene
+      {%- endif -%}
+    {%- else -%}
+      untriggered
+    {%- endif -%}
+  press_type: >-
+    {%- if trigger is defined and trigger is not none
+           and trigger.event is defined and trigger.event is not none
+           and trigger.event.data is defined and trigger.event.data is not none -%}
+      {%- set v = (trigger.event.data.value
+                   if (trigger.event.data.value is defined
+                       and trigger.event.data.value is not none)
+                   else '') | string | trim -%}
+      {%- if v == 'KeyPressed' -%}x1
+      {%- elif v == 'KeyPressed2x' -%}x2
+      {%- elif v == 'KeyPressed3x' -%}x3
+      {%- elif v == 'KeyPressed4x' -%}x4
+      {%- elif v == 'KeyPressed5x' -%}x5
+      {%- elif v == 'KeyHeldDown' -%}held
+      {%- elif v == 'KeyReleased' -%}released
+      {%- else -%}unknown_value
+      {%- endif -%}
+    {%- else -%}
+      untriggered
+    {%- endif -%}
+
+triggers:
+  - trigger: event
+    id: scene_event
+    event_type: zwave_js_value_notification
+    event_data:
+      device_id: !input remote
+      command_class: 91
+
+conditions:
+  # match: any returns False for [] so empty optional inputs pass under not,
+  # while on, unknown, unavailable, or missing configured inputs fail closed.
+  - condition: not
+    alias: Automation override is not active or offline
+    conditions:
+      - condition: state
+        entity_id: !input automation_override
+        match: any
+        state:
+          - "on"
+          - unknown
+          - unavailable
+  - condition: not
+    alias: No blocking entity is active or offline
+    conditions:
+      - condition: state
+        entity_id: !input blocking_entities
+        match: any
+        state:
+          - "on"
+          - unknown
+          - unavailable
+
+actions:
+  - if:
+      # Positive-match form (mirroring top-level conditions) fails closed
+      # if a configured override or blocking entity is on, offline, or missing.
+      - condition: not
+        alias: Automation override is not active or offline
+        conditions:
+          - condition: state
+            entity_id: !input automation_override
+            match: any
+            state:
+              - "on"
+              - unknown
+              - unavailable
+      - condition: not
+        alias: No blocking entity is active or offline
+        conditions:
+          - condition: state
+            entity_id: !input blocking_entities
+            match: any
+            state:
+              - "on"
+              - unknown
+              - unavailable
+    then:
+      - if:
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+        then:
+          - choose:
+              - conditions:
+                  - condition: trigger
+                    id: scene_event
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            alias: Unknown or unsupported scene property_key
+                            value_template: "{{ button == 'unknown_scene' }}"
+                        sequence:
+                          - stop: >-
+                              Unsupported or unknown scene property_key for
+                              Zooz ZEN37.
+                      - conditions:
+                          - condition: template
+                            alias: Unknown or unsupported Central Scene value
+                            value_template: "{{ press_type == 'unknown_value' }}"
+                        sequence:
+                          - stop: >-
+                              Unsupported or unknown Central Scene value for
+                              Zooz ZEN37.
+                      - conditions:
+                          - condition: template
+                            alias: Button 1
+                            value_template: "{{ button == 'button_1' }}"
+                        sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x1' }}"
+                                sequence: !input button_1_x1
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x2' }}"
+                                sequence: !input button_1_x2
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x3' }}"
+                                sequence: !input button_1_x3
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x4' }}"
+                                sequence: !input button_1_x4
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x5' }}"
+                                sequence: !input button_1_x5
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'held' }}"
+                                sequence: !input button_1_held
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'released' }}"
+                                sequence: !input button_1_released
+                      - conditions:
+                          - condition: template
+                            alias: Button 2
+                            value_template: "{{ button == 'button_2' }}"
+                        sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x1' }}"
+                                sequence: !input button_2_x1
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x2' }}"
+                                sequence: !input button_2_x2
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x3' }}"
+                                sequence: !input button_2_x3
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x4' }}"
+                                sequence: !input button_2_x4
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x5' }}"
+                                sequence: !input button_2_x5
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'held' }}"
+                                sequence: !input button_2_held
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'released' }}"
+                                sequence: !input button_2_released
+                      - conditions:
+                          - condition: template
+                            alias: Button 3
+                            value_template: "{{ button == 'button_3' }}"
+                        sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x1' }}"
+                                sequence: !input button_3_x1
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x2' }}"
+                                sequence: !input button_3_x2
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x3' }}"
+                                sequence: !input button_3_x3
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x4' }}"
+                                sequence: !input button_3_x4
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x5' }}"
+                                sequence: !input button_3_x5
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'held' }}"
+                                sequence: !input button_3_held
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'released' }}"
+                                sequence: !input button_3_released
+                      - conditions:
+                          - condition: template
+                            alias: Button 4
+                            value_template: "{{ button == 'button_4' }}"
+                        sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x1' }}"
+                                sequence: !input button_4_x1
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x2' }}"
+                                sequence: !input button_4_x2
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x3' }}"
+                                sequence: !input button_4_x3
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x4' }}"
+                                sequence: !input button_4_x4
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'x5' }}"
+                                sequence: !input button_4_x5
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'held' }}"
+                                sequence: !input button_4_held
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ press_type == 'released' }}"
+                                sequence: !input button_4_released
+                    default:
+                      - stop: Untriggered or unrecognized Central Scene payload; no-op.
+            default:
+              - stop: Manual run or untriggered execution; no button action run.
+        else:
+          - stop: Extra conditions failed; no-op.
+    else:
+      - stop: >-
+          Automation override or blocking entity is active, offline, or
+          missing; no-op.
