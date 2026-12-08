@@ -1,6 +1,6 @@
 # WITB+ Actions - Lights + Fan (Legacy v2 Guide)
 
-> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.5.1`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty, `lights_on_script` receives only lights that are not already `on` (and is skipped when all listed lights are already `on`), excludes person re-ons (`on` with `last_changed >= latest_off + 2 s`) when `lights_verify_timer` is `active` (and not soft-off) and its cutoff (`floor(as_timestamp(finishes_at)) - duration + 2 s`) can be derived, or passes all listed lights during the verify recently-finished `idle` window, when `soft_off_timer` is in flight, or when the verify cutoff cannot be derived.
+> **Legacy v2 note:** This page describes the legacy **v2 (`v2.2.0`)** blueprint and helper generator. For the active **v3 (`3.6.0`)** blueprint, helpers, and current hook payload contract, see [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md). Note that the hook payload contract differs in v3: when `lights` is non-empty, `lights_on_script` receives only lights that are not already `on` (and is skipped when all listed lights are already `on`), excludes person re-ons (`on` with `last_changed >= latest_off + 2 s`) when `lights_verify_timer` is `active` (and not soft-off) and its cutoff (`floor(as_timestamp(finishes_at)) - duration + 2 s`) can be derived, or passes all listed lights during the verify recently-finished `idle` window, when `soft_off_timer` is in flight, or when the verify cutoff cannot be derived; in `v3.6.0+`, opt-in on-verify retries pass `reason: on_verify_retry` with only the unconfirmed lights.
 
 ## Scope
 
@@ -129,7 +129,7 @@ Sent on the `occupied_on` branch when occupancy turns ON and all light ON gates 
 | `brightness_pct` | `int` (0–100) | Computed `light_brightness_pct` integer percent (day or night helper/static) |
 | `transition` | `number` (seconds) | Computed `transition_on_actual` (day or night) |
 | `is_night` | `boolean` | Computed `is_night` state for the night profile window |
-| `reason` | `string` | `'occupied_on'` |
+| `reason` | `string` | `'occupied_on'` (or `'on_verify_retry'` on v3.6.0+ on-verify retries) |
 | `occupancy_entity` | `string` | Configured `occupied_effective` entity ID (v3.2.0+; allows ON hooks to recheck occupancy after waits/delays) |
 
 ### `lights_off_script`

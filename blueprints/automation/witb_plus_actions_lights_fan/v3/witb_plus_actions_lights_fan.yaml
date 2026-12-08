@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.5.1)
+  name: V3 WITB+ Actions - Lights + Fan (3.6.0)
   description: |
-    Version: 3.5.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.6.0 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -51,7 +51,7 @@ blueprint:
         any light already 'on', the ON branch is skipped.
       • Day and night brightness profiles with configurable transition speeds.
       • Soft-Off warning: dims to 10% then starts soft_off_timer before full off.
-      • Verify: arms lights_verify_timer before turn-off and before each retry
+      • Verify (off): arms lights_verify_timer before turn-off and before each retry
         (up to N retries). Stops and clears auto_tag_lights if any listed light
         is 'on' with last_changed at or after the off cutoff (estimated from the
         first off time + 2 s; compare occupied_on, which derives its cutoff from
@@ -59,13 +59,29 @@ blueprint:
         was turned back on (wall switch, dashboard, or dimmer automation); still
         retries missed or unavailable lights (a re-on within ~2 s of the
         automatic off gets one retry off).
+      • On-verify (opt-in, default off): when lights_on_verify_enabled,
+        lights_on_verify_timer, and lights_on_verify_attempts_helper are all
+        configured and occupied_on actually turns lights on, sets on-attempts to
+        0 and arms lights_on_verify_timer before the service call. On timer
+        expiry while occupied, checks each listed light against cutoff =
+        floor(leg_end) - leg_length ('on', or 'off' with last_changed >= cutoff
+        is confirmed; unavailable/unknown are not confirmed). Retries only
+        unconfirmed lights (script retries pass reason: on_verify_retry) up to
+        lights_on_verify_retries times, then leaves on-attempts at retries + 1
+        and optionally posts a persistent notification (dismissed on next
+        confirmed turn-on or when all listed lights are already on at entry).
+        Pending or failed on-verify (timer active or on-attempts > 0) suppresses
+        manual_off_hold so quick re-entry still turns lights on; a late light
+        after failed verify doesn't hold until the next cycle.
       • Manual-off hold: if you turn lights off while occupied, they stay off until
         the room goes vacant (at lights_off_delay, or optionally sooner after
         manual_off_hold_release) — no re-assertion from continued motion.
-        Hold requires auto_tag_lights on, no light on, and no automatic off in
+        Hold requires auto_tag_lights on, no light on, no automatic off in
         flight (soft_off_timer or lights_verify_timer active, or either timer
         just finished — idle with last_changed under 5 s ago and its finish step
-        hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset).
+        hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset),
+        and (when on-verify is enabled and configured) lights_on_verify_timer
+        idle with lights_on_verify_attempts_helper at 0.
         Limits: (1)
         with verify disabled (with or without soft-off), auto_tag_lights is
         cleared before the final off command (lights_off or soft_off_done), so
@@ -100,6 +116,10 @@ blueprint:
       • timer — lights_verify_timer   (replaces verify/retry delays)
       • timer — fan_on_delay_timer    (replaces blocking fan on-delay)
       • input_number — lights_verify_attempts_helper  (retry counter)
+
+    OPTIONAL HELPERS FOR ON-VERIFY (v3.6.0+, when lights_on_verify_enabled is true)
+      • timer — lights_on_verify_timer                (post-on verify/retry delay)
+      • input_number — lights_on_verify_attempts_helper (min 0, max 11, step 1)
 
     See CHANGELOG_witb_plus_actions_lights_fan.md for full version history and migration notes.
 
@@ -225,9 +245,10 @@ blueprint:
         lights_on_script:
           name: Lights ON script (optional)
           description: >
-            Optional script called instead of light.turn_on on occupancy. Receives
-            variables: lights, brightness_pct, transition, is_night, reason,
-            occupancy_entity. When lights is non-empty and no automatic off was
+            Optional script called instead of light.turn_on on occupancy (and
+            on-verify retries when lights_on_verify_enabled is true). Receives
+            variables: lights, brightness_pct, transition, is_night, reason
+            ('occupied_on' or 'on_verify_retry'), occupancy_entity. When lights is non-empty and no automatic off was
             in flight at run start, only lights that are not already on are
             passed; if all lights are already on, the script is not called (only
             auto_tag_lights is set when lights_claim_if_already_on is true).
@@ -417,6 +438,77 @@ blueprint:
           description: >
             If true and retries are exhausted, keep auto_tag_lights ON
             (cleanup blueprint will clear it). If false, clear tag regardless.
+          default: true
+          selector:
+            boolean: null
+
+    lights_on_verification:
+      name: Lights on verification
+      icon: mdi:lightbulb-check-outline
+      description: >
+        Opt-in event-driven turn-on verification and retry. Requires
+        lights_on_verify_timer and lights_on_verify_attempts_helper to be
+        configured when enabled; otherwise behaves identically to 3.5.1.
+      collapsed: true
+      input:
+        lights_on_verify_enabled:
+          name: 'Lights: verify/retry ON'
+          description: >
+            If true (and both on-verify helpers are set), verifies that lights
+            actually turned on after occupied_on and retries unconfirmed lights.
+          default: false
+          selector:
+            boolean: null
+
+        lights_on_verify_timer:
+          name: 'Lights: on-verify timer (required if on-verify enabled)'
+          description: >
+            timer.<slug>_actions_lights_on_verify. Drives the post-on
+            verification wait and retry intervals.
+          default: ''
+          selector:
+            entity:
+              domain: timer
+
+        lights_on_verify_attempts_helper:
+          name: 'Lights: on-verify attempts counter (required if on-verify enabled)'
+          description: >
+            input_number.<slug>_actions_on_verify_attempts (min 0, max 11,
+            step 1). Tracks retry count and confirmation state across runs.
+          default: ''
+          selector:
+            entity:
+              domain: input_number
+
+        lights_on_verify_delay:
+          name: 'Lights: initial on-verify delay'
+          description: How long to wait after occupied_on before checking lights state.
+          default: 00:00:05
+          selector:
+            duration: null
+
+        lights_on_verify_retries:
+          name: 'Lights: max on-verify retry attempts'
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 10
+              mode: slider
+
+        lights_on_verify_retry_interval:
+          name: 'Lights: on-verify retry interval'
+          description: How long to wait between retry turn-on attempts.
+          default: 00:00:10
+          selector:
+            duration: null
+
+        lights_on_verify_notify:
+          name: 'Lights: notify when on-verify retries run out'
+          description: >
+            If true, posts a persistent notification naming this automation and
+            any lights still unconfirmed when retries are exhausted, and
+            dismisses it on the next confirmed turn-on.
           default: true
           selector:
             boolean: null
@@ -854,6 +946,12 @@ triggers:
   - trigger: event
     event_type: timer.finished
     event_data:
+      entity_id: !input lights_on_verify_timer
+    id: lights_on_verify_done
+
+  - trigger: event
+    event_type: timer.finished
+    event_data:
       entity_id: !input fan_runon_timer
     id: fan_runon_done
 
@@ -1068,6 +1166,45 @@ variables:
   lights_verify_attempts: !input lights_verify_attempts_helper
   fan_on_delay_t: !input fan_on_delay_timer
 
+  lights_on_verify_enabled: !input lights_on_verify_enabled
+  lights_on_verify_t: !input lights_on_verify_timer
+  lights_on_verify_attempts: !input lights_on_verify_attempts_helper
+  lights_on_verify_delay_raw: !input lights_on_verify_delay
+  lights_on_verify_retries: !input lights_on_verify_retries
+  lights_on_verify_retry_interval_raw: !input lights_on_verify_retry_interval
+  lights_on_verify_notify: !input lights_on_verify_notify
+
+  lights_on_verify_configured: >-
+    {{ (lights_on_verify_enabled | bool(false))
+       and (lights_on_verify_t is string and lights_on_verify_t != '')
+       and (lights_on_verify_attempts is string and lights_on_verify_attempts != '') }}
+
+  lights_on_verify_active: >-
+    {{ (lights_on_verify_configured | bool(false))
+       and is_state(lights_on_verify_t, 'active') }}
+
+  lights_on_verify_attempts_val: >-
+    {{ (states(lights_on_verify_attempts) | int(0))
+       if (lights_on_verify_configured | bool(false))
+       else 0 }}
+
+  lights_on_verify_ok_for_hold: >-
+    {{ (not (lights_on_verify_configured | bool(false)))
+       or ((not (lights_on_verify_active | bool(false)))
+           and ((lights_on_verify_attempts_val | int(0)) == 0)) }}
+
+  lights_on_verify_notification_id: >-
+    {%- set aid = this.attributes.id
+          if (this is defined and this.attributes is defined
+              and this.attributes.id is defined
+              and this.attributes.id not in [none, ''])
+          else '' -%}
+    {%- set raw = (aid | string) if aid != '' else (
+          this.entity_id.split('.', 1)[-1]
+          if (this is defined and this.entity_id is defined)
+          else (occ | replace('binary_sensor.', '') | replace('_occupied_effective', ''))) -%}
+    {{ 'witb_actions_lights_on_verify_' ~ (raw | lower | regex_replace('[^a-z0-9_]+', '_') | regex_replace('^_+|_+$', '')) }}
+
   soft_off_active: >-
     {{ soft_off_t != '' and is_state(soft_off_t, 'active') }}
 
@@ -1228,6 +1365,10 @@ variables:
   any_light_on: >-
     {{ expand(lights_list) | selectattr('state','eq','on') | list | count > 0 }}
 
+  all_lights_on: >-
+    {{ (lights_list | length > 0)
+       and (expand(lights_list) | selectattr('state', 'eq', 'on') | list | count == (lights_list | length)) }}
+
   any_light_unavailable: >-
     {{ (lights_list | length > 0)
        and ((expand(lights_list) | selectattr('state', 'in', ['unavailable', 'unknown']) | list | count > 0)
@@ -1246,7 +1387,8 @@ variables:
        and states(auto_tag_lights) not in ['unknown', 'unavailable']
        and is_state(auto_tag_lights, 'on')
        and (not any_light_on)
-       and (not (auto_off_in_flight | bool(false))) }}
+       and (not (auto_off_in_flight | bool(false)))
+       and (lights_on_verify_ok_for_hold | bool(true)) }}
 
   fan_is_on: >-
     {{ fan_entity != '' and is_state(fan_entity, 'on') }}
@@ -1280,6 +1422,8 @@ conditions:
         {{ is_state(occ, 'off') }}
       {%- elif tid == 'fan_on_delay_done' -%}
         {{ is_state(occ, 'on') }}
+      {%- elif tid == 'lights_on_verify_done' -%}
+        {{ (lights_on_verify_configured | bool(false)) and is_state(occ, 'on') }}
       {%- else -%}
         {{ true }}
       {%- endif -%}
@@ -1299,6 +1443,29 @@ actions:
               - action: timer.cancel
                 target:
                   entity_id: "{{ fan_on_delay_t }}"
+        default: []
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ lights_on_verify_configured }}"
+            sequence:
+              # Leave on-attempts > 0 if on-verify was active (set before cancel for mode:restart safety).
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: >-
+                          {{ (lights_on_verify_active | bool(false))
+                             and ((states(lights_on_verify_attempts) | int(0)) == 0) }}
+                    sequence:
+                      - action: input_number.set_value
+                        target:
+                          entity_id: "{{ lights_on_verify_attempts }}"
+                        data:
+                          value: 1
+                default: []
+              - action: timer.cancel
+                target:
+                  entity_id: "{{ lights_on_verify_t }}"
         default: []
       - choose:
           - conditions:
@@ -1374,6 +1541,15 @@ actions:
                     data:
                       value: 0
             default: []
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ lights_on_verify_configured }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+            default: []
 
           # ---- Lights ON ----
           - choose:
@@ -1414,6 +1590,44 @@ actions:
                           {%- endfor -%}
                           {{ ns.ids }}
                         {%- endif -%}
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ lights_on_verify_configured and (_lights_to_turn_on | length > 0) }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 0
+                          - action: timer.start
+                            target:
+                              entity_id: "{{ lights_on_verify_t }}"
+                            data:
+                              duration: !input lights_on_verify_delay
+                      - conditions:
+                          - condition: template
+                            value_template: >-
+                              {{ lights_on_verify_configured
+                                 and (_lights_list | length > 0)
+                                 and (_lights_to_turn_on | length == 0) }}
+                        sequence:
+                          - choose:
+                              - conditions:
+                                  - condition: template
+                                    value_template: "{{ (states(lights_on_verify_attempts) | int(0)) != 0 }}"
+                                sequence:
+                                  - action: input_number.set_value
+                                    target:
+                                      entity_id: "{{ lights_on_verify_attempts }}"
+                                    data:
+                                      value: 0
+                            default: []
+                          - action: persistent_notification.dismiss
+                            data:
+                              notification_id: "{{ lights_on_verify_notification_id }}"
+                            continue_on_error: true
+                    default: []
                   - choose:
                       - conditions:
                           - condition: template
@@ -1461,6 +1675,25 @@ actions:
                             target:
                               entity_id: "{{ auto_tag_lights }}"
                     default: []
+              - conditions:
+                  - condition: template
+                    value_template: "{{ lights_on_verify_configured and (all_lights_on | bool(false)) }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ (states(lights_on_verify_attempts) | int(0)) != 0 }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 0
+                    default: []
+                  - action: persistent_notification.dismiss
+                    data:
+                      notification_id: "{{ lights_on_verify_notification_id }}"
+                    continue_on_error: true
 
           # ---- Fan ON (event-driven via fan_on_delay_timer) ----
           - choose:
@@ -1640,6 +1873,29 @@ actions:
           - choose:
               - conditions:
                   - condition: template
+                    value_template: "{{ lights_on_verify_configured }}"
+                sequence:
+                  # Leave on-attempts > 0 if on-verify was active (set before cancel for mode:restart safety).
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: >-
+                              {{ (lights_on_verify_active | bool(false))
+                                 and ((states(lights_on_verify_attempts) | int(0)) == 0) }}
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 1
+                    default: []
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
                     value_template: >-
                       {{ override_ok and fan_turn_off_on_vacant
                          and fan_runon_t != '' and not fan_runon_after_lights
@@ -1705,6 +1961,26 @@ actions:
           - choose:
               - conditions:
                   - condition: template
+                    value_template: "{{ lights_on_verify_configured }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ (states(lights_on_verify_attempts) | int(0)) != 0 }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 0
+                    default: []
+            default: []
+          - choose:
+              - conditions:
+                  - condition: template
                     value_template: >-
                       {{ fan_turn_off_on_vacant and fan_runon_t != ''
                          and fan_runon_after_lights
@@ -1739,6 +2015,26 @@ actions:
           - condition: template
             value_template: "{{ force_ok }}"
         sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ lights_on_verify_configured }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ (states(lights_on_verify_attempts) | int(0)) != 0 }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 0
+                    default: []
+            default: []
           - choose:
               - conditions:
                   - condition: template
@@ -2178,6 +2474,199 @@ actions:
                     default: []
 
       # ==========================================================================
+      # LIGHTS ON VERIFY DONE -> CONFIRM / RETRY / NOTIFY
+      # ==========================================================================
+      - conditions:
+          - condition: trigger
+            id: lights_on_verify_done
+          - condition: template
+            value_template: "{{ lights_on_verify_configured }}"
+          - condition: template
+            value_template: "{{ trigger.event.data.entity_id == lights_on_verify_t }}"
+          - condition: template
+            value_template: "{{ is_state(occ, 'on') }}"
+        sequence:
+          - variables:
+              _on_attempts_now: "{{ states(lights_on_verify_attempts) | int(0) }}"
+              _on_max: "{{ lights_on_verify_retries | int(0) }}"
+              _on_verify_delay_s: >-
+                {% set r = lights_on_verify_delay_raw %}
+                {% if r is mapping %}
+                  {{ (r.get('days', 0) | float(0) * 86400) + (r.get('hours', 0) | float(0) * 3600) + (r.get('minutes', 0) | float(0) * 60) + (r.get('seconds', 0) | float(0)) + (r.get('milliseconds', 0) | float(0) / 1000) }}
+                {% elif r is string %}
+                  {% set td = as_timedelta(r) %}
+                  {{ td.total_seconds() if td is not none else (r | float(0)) }}
+                {% elif r is number and r is not boolean %}
+                  {{ r | float(0) }}
+                {% else %}
+                  0.0
+                {% endif %}
+              _on_verify_retry_s: >-
+                {% set r = lights_on_verify_retry_interval_raw %}
+                {% if r is mapping %}
+                  {{ (r.get('days', 0) | float(0) * 86400) + (r.get('hours', 0) | float(0) * 3600) + (r.get('minutes', 0) | float(0) * 60) + (r.get('seconds', 0) | float(0)) + (r.get('milliseconds', 0) | float(0) / 1000) }}
+                {% elif r is string %}
+                  {% set td = as_timedelta(r) %}
+                  {{ td.total_seconds() if td is not none else (r | float(0)) }}
+                {% elif r is number and r is not boolean %}
+                  {{ r | float(0) }}
+                {% else %}
+                  0.0
+                {% endif %}
+              _leg_end_ts: >-
+                {% set fin = trigger.event.data.finished_at
+                      if (trigger is defined and trigger.event is defined and trigger.event.data is defined and trigger.event.data.finished_at is defined)
+                      else none %}
+                {% set tf = trigger.event.time_fired
+                      if (trigger is defined and trigger.event is defined and trigger.event.time_fired is defined)
+                      else none %}
+                {% set ts = as_timestamp(fin, none) %}
+                {% if ts is none %}
+                  {% set ts = as_timestamp(tf, none) %}
+                {% endif %}
+                {{ ts if ts is not none else now().timestamp() }}
+              _leg_len_s: >-
+                {{ (_on_verify_delay_s | float(0)) if ((_on_attempts_now | int(0)) == 0) else (_on_verify_retry_s | float(0)) }}
+              _on_cutoff_ts: >-
+                {{ ((_leg_end_ts | float) | round(0, 'floor')) - (_leg_len_s | float(0)) }}
+              _unconfirmed_lights: >-
+                {%- set ns = namespace(ids=[]) -%}
+                {%- set cutoff = _on_cutoff_ts | float(0) -%}
+                {%- for eid in lights_list -%}
+                  {%- set st = states[eid] -%}
+                  {%- set st_val = st.state if (st is defined and st is not none) else 'unknown' -%}
+                  {%- set lc_ts = as_timestamp(st.last_changed, none) if (st is defined and st is not none and st.last_changed is defined and st.last_changed is not none) else none -%}
+                  {%- set confirmed = (st_val == 'on') or (st_val == 'off' and lc_ts is not none and lc_ts >= cutoff) -%}
+                  {%- if not confirmed -%}
+                    {%- set ns.ids = ns.ids + [eid] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.ids }}
+              _on_auto_allowed: >-
+                {{ override_ok
+                   and lights_control_enabled
+                   and lights_ok_to_turn_on
+                   and (not (suppress_lights_on_when_in_bed and in_bed and (not any_light_on))) }}
+              _auto_name: >-
+                {{ this.attributes.friendly_name
+                   if (this is defined and this.attributes is defined
+                       and this.attributes.friendly_name is defined
+                       and this.attributes.friendly_name not in [none, ''])
+                   else (this.entity_id if (this is defined and this.entity_id is defined) else occ) }}
+          - choose:
+              # 6a: All listed lights confirmed (on, or person turned off inside window)
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (_unconfirmed_lights | length) == 0 }}"
+                sequence:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: "{{ lights_on_verify_attempts }}"
+                    data:
+                      value: 0
+                  - action: persistent_notification.dismiss
+                    data:
+                      notification_id: "{{ lights_on_verify_notification_id }}"
+                    continue_on_error: true
+
+              # Decision 14: Automatic control no longer allowed -> stop, leave attempts > 0
+              - conditions:
+                  - condition: template
+                    value_template: "{{ not (_on_auto_allowed | bool(false)) }}"
+                sequence:
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ (_on_attempts_now | int(0)) == 0 }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 1
+                    default: []
+
+              # 6b: Unconfirmed lights remain and retries left -> increment, rearm timer, retry unconfirmed only
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (_on_attempts_now | int(0)) < (_on_max | int(0)) }}"
+                sequence:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: "{{ lights_on_verify_attempts }}"
+                    data:
+                      value: "{{ (_on_attempts_now | int(0)) + 1 }}"
+                  # Rearm timer BEFORE the retry command for mode:restart safety.
+                  - action: timer.start
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+                    data:
+                      duration: !input lights_on_verify_retry_interval
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ lights_on_script != '' }}"
+                        sequence:
+                          - action: script.turn_on
+                            target:
+                              entity_id: "{{ lights_on_script }}"
+                            data:
+                              variables:
+                                lights: "{{ _unconfirmed_lights }}"
+                                brightness_pct: "{{ light_brightness_pct }}"
+                                transition: "{{ transition_on_actual }}"
+                                is_night: "{{ is_night }}"
+                                reason: on_verify_retry
+                                occupancy_entity: !input occupied_effective
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ lights_on_script == '' }}"
+                        sequence:
+                          - action: light.turn_on
+                            target:
+                              entity_id: "{{ _unconfirmed_lights }}"
+                            data:
+                              brightness_pct: "{{ light_brightness_pct }}"
+                              transition: "{{ transition_on_actual }}"
+
+              # 6c: Retries exhausted -> leave attempts at M + 1 and notify
+              - conditions:
+                  - condition: template
+                    value_template: "{{ (_on_attempts_now | int(0)) >= (_on_max | int(0)) }}"
+                sequence:
+                  - action: input_number.set_value
+                    target:
+                      entity_id: "{{ lights_on_verify_attempts }}"
+                    data:
+                      value: "{{ (_on_max | int(0)) + 1 }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ lights_on_verify_notify | bool(true) }}"
+                        sequence:
+                          - variables:
+                              _unconfirmed_labels: >-
+                                {%- set ns = namespace(lines=[]) -%}
+                                {%- for eid in _unconfirmed_lights -%}
+                                  {%- set fn = state_attr(eid, 'friendly_name') -%}
+                                  {%- set st = states(eid) -%}
+                                  {%- if fn is string and fn | length > 0 and fn != eid -%}
+                                    {%- set ns.lines = ns.lines + ['• ' ~ fn ~ ' (' ~ eid ~ '): ' ~ st] -%}
+                                  {%- else -%}
+                                    {%- set ns.lines = ns.lines + ['• ' ~ eid ~ ': ' ~ st] -%}
+                                  {%- endif -%}
+                                {%- endfor -%}
+                                {{ ns.lines | join('\n') }}
+                          - action: persistent_notification.create
+                            data:
+                              title: "WITB+ Actions: Light turn-on failed ({{ _auto_name }})"
+                              message: >-
+                                {{ _auto_name }} could not confirm lights turned on after {{ _on_max | int(0) }}
+                                {{ 'retry' if (_on_max | int(0)) == 1 else 'retries' }}. Still unconfirmed:{{ '\n' ~ _unconfirmed_labels }}
+                              notification_id: "{{ lights_on_verify_notification_id }}"
+                    default: []
+
+      # ==========================================================================
       # FAN RUN-ON DONE -> FAN OFF
       # ==========================================================================
       - conditions:
@@ -2292,6 +2781,9 @@ actions:
                 {% if (lights_off_verify_retries | int(0)) > 0 and lights_verify_attempts == '' %}
                   {% set ns.items = ns.items + ['lights_off_verify_retries > 0 but lights_verify_attempts_helper is not configured (single check only, no retries)'] %}
                 {% endif %}
+                {% if (lights_on_verify_enabled | bool(false)) and (lights_on_verify_t == '' or lights_on_verify_attempts == '') %}
+                  {% set ns.items = ns.items + ['lights_on_verify_enabled is true but lights_on_verify_timer or lights_on_verify_attempts_helper is not configured (on-verify will be skipped)'] %}
+                {% endif %}
                 {% if fan_turn_on_on_occupy and (fan_on_delay_seconds | float(0)) > 0 and fan_on_delay_t == '' %}
                   {% set ns.items = ns.items + ['fan_on_delay > 0 but fan_on_delay_timer is not configured (on-delay will be skipped, fan turns on immediately)'] %}
                 {% endif %}
@@ -2363,6 +2855,27 @@ actions:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ auto_tag_lights }}"
+
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ lights_on_verify_configured }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ lights_on_verify_t }}"
+                  - choose:
+                      - conditions:
+                          - condition: template
+                            value_template: "{{ (states(lights_on_verify_attempts) | int(0)) != 0 }}"
+                        sequence:
+                          - action: input_number.set_value
+                            target:
+                              entity_id: "{{ lights_on_verify_attempts }}"
+                            data:
+                              value: 0
+                    default: []
+            default: []
 
           - choose:
               - conditions:

@@ -8,10 +8,15 @@ room_witb_actions:
   #   fan_on_delay_timer    — replaces blocking fan on-delay
   #   verify_attempts       — retry counter persisted across timer-fired runs
   #
+  # v3.6.0: Added two optional helpers for opt-in lights on-verify:
+  #   lights_on_verify_timer — drives post-on verify delay and retry intervals
+  #   on_verify_attempts     — retry counter / confirmation state (min 0, max 11, step 1)
+  #
   # Feature blocks:
   #   lights    - auto_lights_on, keep_on (input_boolean) + brightness day/night
-  #               (input_number) + actions_cooldown, soft_off, lights_verify (timer)
-  #               + verify_attempts (input_number) + cooldown/soft_off/verify sensors
+  #               (input_number) + actions_cooldown, soft_off, lights_verify,
+  #               lights_on_verify (timer) + verify_attempts, on_verify_attempts
+  #               (input_number) + cooldown/soft_off/verify sensors
   #   fan       - auto_fan_on (input_boolean) + fan_pct_day/night, fan_runon_minutes,
   #               fan_on_delay (input_number) + fan_runon, fan_on_delay (timer)
   #               + fan_runon/fan_on_delay_active sensors
@@ -80,6 +85,16 @@ room_witb_actions:
       max: 10
       step: 1
       mode: box
+
+    # v3.6.0: Tracks on-verify retry count and confirmation state across runs.
+    # 0 = confirmed/idle; >0 = unconfirmed/pending/failed (M + 1 on exhaustion).
+    room_slug_actions_on_verify_attempts:
+      name: "Room Friendly Name on verify attempts"
+      icon: mdi:counter
+      min: 0
+      max: 11
+      step: 1
+      mode: box
     # --- END lights ---
 
     # --- BEGIN fan ---
@@ -141,6 +156,14 @@ room_witb_actions:
     room_slug_actions_lights_verify:
       name: "Room Friendly Name lights verify"
       icon: mdi:lightbulb-alert-outline
+      duration: "00:00:05"
+      restore: true
+
+    # v3.6.0: Drives the post-on verify delay and retry intervals.
+    # Required when lights_on_verify_enabled is true.
+    room_slug_actions_lights_on_verify:
+      name: "Room Friendly Name lights on verify"
+      icon: mdi:lightbulb-check-outline
       duration: "00:00:05"
       restore: true
     # --- END lights ---

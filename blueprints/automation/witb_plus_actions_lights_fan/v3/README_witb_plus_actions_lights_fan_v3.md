@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.5.1)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.6.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -23,7 +23,7 @@ Controls lights and fan for a single room based on occupancy state changes from
   its twin trigger.
 - **Lights ON/OFF** with day/night brightness profiles and configurable transition speeds.
 - **Soft-off warning** — dims to 10% and starts `soft_off_timer` before full lights-off.
-- **Lights verify** — arms `lights_verify_timer` before turn-off and before each retry
+- **Lights verify (off)** — arms `lights_verify_timer` before turn-off and before each retry
   (up to N retries) if lights are still reporting ON or unavailable. If any
   listed light is `on` with `last_changed` at or after the estimated first
   automatic-off timestamp plus a 2 s margin, verify treats it as a re-on
@@ -39,6 +39,59 @@ Controls lights and fan for a single room based on occupancy state changes from
   so verify cannot distinguish recovery from a re-on; `auto_tag_lights` is
   cleared, `lights_verify_attempts` is reset, retries stop, and the light stays
   ON until the next `occupied` → `vacant` cycle.
+- **Lights on-verify (v3.6.0, opt-in, default disabled)** — when
+  `lights_on_verify_enabled` is `true` and both `lights_on_verify_timer` and
+  `lights_on_verify_attempts_helper` are configured (otherwise behavior is
+  identical to v3.5.1):
+  - When `occupied_on` actually sends lights ON (`_lights_to_turn_on` non-empty,
+    either via `light.turn_on` or `lights_on_script`), it sets
+    `on_verify_attempts` to `0` and starts `lights_on_verify_timer` (default
+    `5 s`) before the service call (restart-safe under `mode: restart`).
+    `auto_tag_lights` is still set so any late light turns off at vacancy.
+  - When `lights_on_verify_timer` finishes while `occupied_effective` is `on`
+    (`lights_on_verify_done`), the blueprint computes `cutoff = floor(leg_end) -
+    leg_length` (`leg_end` from `trigger.event.data.finished_at`, else
+    `trigger.event.time_fired`, else `now()`; `leg_length` is
+    `lights_on_verify_delay` when `on_verify_attempts` is `0`, else
+    `lights_on_verify_retry_interval`) and checks each entity in `lights`:
+    confirmed if `on`, or `off` with `last_changed >= cutoff` (so a light a
+    person turned off inside the window stays off).
+  - If all listed lights are confirmed, `on_verify_attempts` is reset to `0` and
+    any prior on-verify failure notification is dismissed. (If `occupied_on`
+    finds all listed lights already `on`, it also dismisses the notification and
+    resets `on_verify_attempts` to `0`.)
+  - If unconfirmed lights remain and automatic control is no longer allowed
+    (`override_ok` false, `lights_control_enabled` false,
+    `lights_ok_to_turn_on` false, or in-bed suppression applies), it stops with
+    no retry and no notification, leaving `on_verify_attempts > 0` (setting `1`
+    if `0`).
+  - Otherwise, while `attempts < lights_on_verify_retries` (default `2`), it
+    increments `on_verify_attempts`, restarts `lights_on_verify_timer`
+    (`lights_on_verify_retry_interval`, default `10 s`) before the service call,
+    and retries **only** the unconfirmed lights (passing `reason:
+    on_verify_retry` when `lights_on_script` is used).
+  - When retries run out (`attempts >= retries`), `on_verify_attempts` is left
+    at `retries + 1` (`"failed"`) and, if `lights_on_verify_notify` is `true`
+    (default), `persistent_notification.create` posts a notification with a
+    stable per-automation `notification_id` naming the automation and each
+    unconfirmed light (dismissed on the next confirmed turn-on).
+  - Pending or failed on-verify (`lights_on_verify_timer` active or
+    `on_verify_attempts > 0`) prevents `manual_off_hold` so quick re-entry
+    after vacancy still attempts to turn lights on. `vacancy_began` (and the
+    `lights_off_delay` 0 immediate path) cancels `lights_on_verify_timer` while
+    leaving `on_verify_attempts > 0` (setting `1` if `0`); `on_verify_attempts`
+    resets to `0` only in `lights_off`, `manual_hold_release` clear,
+    `occupied_on` (before a new turn-on or when all lights are already `on`),
+    confirmed `lights_on_verify_done`, and startup cleanup.
+  - **Accepted limits (on-verify):**
+    - A light that comes on late after a failed on-verify leaves
+      `on_verify_attempts > 0`, so a person's off during that occupancy cycle
+      does not hold until the next cycle (the late light still turns off at
+      `lights_off`).
+    - Lights reporting `unavailable` or `unknown` at the check count as not
+      confirmed and are retried/notified.
+    - A light transitioning `unavailable` → `off` inside the verify window gets
+      `last_changed >= cutoff` and counts as confirmed.
 - **Lights claim** — `lights_claim_if_already_on` (default `true`): when no
   automatic off is in flight (`auto_off_in_flight` false: neither `soft_off_timer`
   nor `lights_verify_timer` is active, or just finished with its finish step not
@@ -99,10 +152,12 @@ Controls lights and fan for a single room based on occupancy state changes from
   semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
   vacancy clears `auto_tag_lights`, then re-arm next occupancy. Hold requires
-  `auto_tag_lights` on, no listed light `on`, and `not auto_off_in_flight`
+  `auto_tag_lights` on, no listed light `on`, `not auto_off_in_flight`
   (neither `soft_off_timer` nor `lights_verify_timer` is active or just finished
   with its finish step not yet run — `idle` with `last_changed` under 5 s ago
-  and `auto_tag_lights` still `on`, or time-only if unset). Checking that the
+  and `auto_tag_lights` still `on`, or time-only if unset), and (when
+  on-verify is enabled and configured) `lights_on_verify_timer` not active with
+  `on_verify_attempts` at `0`. Checking that the
   timer just finished with its finish step not yet run (tag still on) closes
   both the soft-off-to-verify handoff race (occupancy returning between
   `soft_off_timer` going `idle` and `soft_off_done` arming `lights_verify_timer`)
@@ -169,7 +224,7 @@ When `lights_on_script` is called (occupancy ON):
 | `brightness_pct` | `int` (0–100) | `light_brightness_pct` | Computed day/night brightness integer percent (0–100) |
 | `transition` | `number` (seconds) | `transition_on_actual` | Computed day/night ON transition |
 | `is_night` | `boolean` | `is_night` | Whether the night profile window is active |
-| `reason` | `string` | `'occupied_on'` | Branch that triggered the call |
+| `reason` | `string` | `'occupied_on'` / `'on_verify_retry'` | Branch that triggered the call (`'on_verify_retry'` on v3.6.0+ on-verify retries) |
 | `occupancy_entity` | `string` | `!input occupied_effective` | Effective occupancy `binary_sensor` entity ID (v3.2.0+; allows ON hooks to skip delayed light commands if the room went vacant during recovery) |
 
 When `lights_off_script` is called (vacancy / cleanup OFF):
@@ -211,11 +266,13 @@ Package files provide helper entities such as:
 | `timer.<slug>_actions_cooldown` | ON-debounce cooldown timer |
 | `timer.<slug>_actions_soft_off` | **v3** — drives 15 s soft-off dim warning |
 | `timer.<slug>_actions_lights_verify` | **v3** — drives post-off verify/retry delay |
+| `timer.<slug>_actions_lights_on_verify` | **v3.6.0 (optional)** — drives post-on verify/retry delay |
 | `timer.<slug>_actions_fan_runon` | Fan run-on countdown timer |
 | `timer.<slug>_actions_fan_on_delay` | **v3** — drives fan on-delay without blocking |
 | `input_number.<slug>_actions_brightness_day_pct` | Day brightness % |
 | `input_number.<slug>_actions_brightness_night_pct` | Night brightness % |
 | `input_number.<slug>_actions_verify_attempts` | **v3** — retry counter for verify cycle |
+| `input_number.<slug>_actions_on_verify_attempts` | **v3.6.0 (optional)** — retry counter / confirmation state for on-verify (`0`–`11`) |
 | `input_number.<slug>_actions_fan_pct_day` | Fan speed % day |
 | `input_number.<slug>_actions_fan_pct_night` | Fan speed % night |
 | `input_number.<slug>_actions_fan_runon_minutes` | Fan run-on duration |
@@ -261,6 +318,7 @@ Does **not** generate automations — those are created from blueprints in the H
    - `fan_runon_timer` → `timer.<slug>_actions_fan_runon`
    - `fan_on_delay_timer` → `timer.<slug>_actions_fan_on_delay`
    - `verify_attempts` → `input_number.<slug>_actions_verify_attempts`
+   - (Optional on-verify) `lights_on_verify_timer` → `timer.<slug>_actions_lights_on_verify`, `lights_on_verify_attempts_helper` → `input_number.<slug>_actions_on_verify_attempts` (no `*_active` binary sensor)
    - `night_start_helper` / `night_end_helper` → corresponding `input_datetime` helpers
    - Brightness and fan % helpers → corresponding `input_number` helpers
    - `light_gating_entity` → your external lux/sun gate sensor (optional)
