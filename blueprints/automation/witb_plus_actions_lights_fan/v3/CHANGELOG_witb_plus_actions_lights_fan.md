@@ -5,6 +5,24 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.6.1] — 2026-12-08 — Warn when cooldown is under 5 s with soft-off or off-verify
+
+### Added
+
+- **Startup config validation (`ha_start`):** warns when the 5 s recently-finished
+  auto-off guard can apply (`lights_soft_off_enabled` with `soft_off_timer` set,
+  or `lights_off_verify_enabled` with `lights_verify_timer` set) while
+  `cooldown_timer` is unconfigured or `cooldown_duration` is under `5 s`.
+  Leaving and returning within 5 s of an `occupied_on` timer cancel falls inside
+  that guard window and can re-apply the day/night light level; setting
+  `cooldown_duration` to at least `5 s` prevents quick re-entry inside the 5 s
+  window.
+- **Input & docs:** updated `cooldown_duration` description, v3 README, legacy
+  doc note, and compatibility matrix for `3.6.1`. No timing or runtime behavior
+  changes.
+
+---
+
 ## [3.6.0] — 2026-12-08 — Opt-in turn-on verification and retry (on-verify)
 
 ### Added
