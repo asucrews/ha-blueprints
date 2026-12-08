@@ -1,5 +1,5 @@
 # rooms_witb_actions_v3.example.yaml — WITB+ Actions v3 Helper Packages
-# Template: blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml
+# Template: witb_plus_actions_lights_fan_package_template.yaml
 #
 # Generates device control helpers for each room (v3 adds soft_off, lights_verify,
 # fan_on_delay timers, verify_attempts counter, and keep_on blocking boolean):
@@ -30,6 +30,8 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_witb_actions_v3.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/witb_plus_actions_lights_fan/rooms_witb_actions_v3.example.yaml --template blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml --dry-run
 
 template: witb_plus_actions_lights_fan_package_template.yaml
 out: ./packages/witb_actions_v3

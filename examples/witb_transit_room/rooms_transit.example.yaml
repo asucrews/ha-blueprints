@@ -1,7 +1,7 @@
 # LEGACY (Transit Room v1) — for v2 see ../../blueprints/automation/witb_transit_room/v2/rooms.yaml
 #
 # rooms.yaml — Transit Room Helper Packages
-# Template: transit_helpers_package_template.yaml
+# Template: witb_transit_room_package_template.yaml
 #
 # Generates helpers for pass-through spaces (hallways, stairs, landings)
 # that need occupancy tracking but have no primary device control.
@@ -10,8 +10,10 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_transit.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/witb_transit_room/rooms_transit.example.yaml --template blueprints/automation/witb_transit_room/v2/witb_transit_room_package_template.yaml --dry-run
 
-template: transit_helpers_package_template.yaml
+template: witb_transit_room_package_template.yaml
 out: ./packages/transit
 areas_script: ./assign_areas_transit.py
 key_suffix: _witb_transit_room

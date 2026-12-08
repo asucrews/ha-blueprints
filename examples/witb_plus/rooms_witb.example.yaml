@@ -14,6 +14,8 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_witb.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/witb_plus/rooms_witb.example.yaml --template blueprints/automation/witb_plus/v4/witb_plus_package_template.yaml --dry-run
 #
 # Disable feature blocks per-room with no_X: true, e.g.:
 #   - name: "Storage Closet"

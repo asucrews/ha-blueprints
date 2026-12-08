@@ -1,5 +1,5 @@
 # rooms.yaml — Lux Baseline + Delta Packages
-# Template: room_lux_baseline_delta_package_template.yaml
+# Template: lux_sensor_sync_package_template.yaml
 #
 # Generates adaptive lux baseline and delta sensors for light state inference:
 #   sensor.room_slug_lux_baseline   (EWA adaptive baseline — tracks ambient only)
@@ -24,8 +24,10 @@
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_lux.yaml
+# Or from the repo root:
+#   python blueprints/generate_witb_packages_templated.py --config examples/lux_sensor_sync/rooms_lux.example.yaml --template blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml --dry-run
 
-template: room_lux_baseline_delta_package_template.yaml
+template: lux_sensor_sync_package_template.yaml
 out: ./packages/lux
 areas_script: ./assign_areas_lux.py
 key_suffix: _lux_delta
