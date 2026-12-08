@@ -5,6 +5,36 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.0] — 2026-12-07 — Manual-on lights pending entry and failsafe motion check
+
+### Added
+
+- **Optional `manual_on_lights` input** (light entities, multiple, default `[]`) in the
+  `door_entry` section:
+  - When non-empty, attaches a `manual_light_on` state trigger watching `from: "off"` to
+    `to: "on"` (via `trigger_variables` `manual_on_lights_t` and `enabled:`); when empty, no
+    trigger is attached.
+  - Requires `door_entry_enabled` (`door_open_asserts_occupancy: true` and
+    `door_entry_pending_helper` set); otherwise has no effect.
+  - **Block `5a1`** (after block `5a` and before `5a2`): when vacant (`occupancy_helper` is
+    `off`), `door_entry_enabled` is true, and `trigger.to_state.context.parent_id` is `none`
+    (manual switch/dashboard turn-on, excluding automation/script actions and excluding
+    `unavailable`/`unknown` restores via `from: "off"`), turns `door_entry_pending_helper`
+    on, starts `exit_eval_timer` for `exit_timeout_seconds` (`exit_eval_duration`), turns
+    `occupancy_helper` on, and starts `failsafe_timer` if enabled (without stamping
+    `last_motion`, matching block `5a`). Motion or mmWave confirms via block `4`/`4b`;
+    otherwise block `5a2` clears when `exit_eval_timer` finishes. When already occupied, no
+    change.
+
+### Fixed
+
+- **Failsafe hard deadlock break (block 8 Condition B)** now also requires `motion_sensor` to
+  be `off` (`is_state(motion, 'off')`). Because `last_motion` is stamped only on motion
+  start, continuous motion held active longer than `1.5×` the failsafe duration previously
+  cleared occupancy while someone was still moving.
+
+---
+
 ## [4.5.0] — 2026-11-29 — Optional door-entry occupancy
 
 ### Added
