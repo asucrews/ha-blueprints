@@ -23,6 +23,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v1.7.0` | `2024.10.0` | `car_tag.md` |
 | `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
+| `zwave_scene_switch.yaml` | automation | `v1.0.0` | `2024.10.0` | `zwave_scene_switch.md` |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.3.1` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.3.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 
@@ -101,6 +102,10 @@ This folder contains implementation-focused documentation for the active bluepri
 17. [Light Brightness Window](./light_brightness_window.md)
     - Source: `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml`
     - Examples: `examples/light_brightness_window/witb_room_automation.yaml`, `examples/light_brightness_window/standalone_automation.yaml`
+
+18. [Z-Wave Scene Switch](./zwave_scene_switch.md)
+    - Source: `blueprints/automation/zwave_scene_switch/v1/zwave_scene_switch.yaml`
+    - Example: `examples/zwave_scene_switch/living_room_automation.yaml`
 
 ## Script Blueprints
 

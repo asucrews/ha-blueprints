@@ -1,0 +1,35 @@
+- id: zwave_scene_switch_living_room
+  alias: Living Room Z-Wave Scene Switch
+  description: >
+    Example Z-Wave Scene Switch automation mapping up/down 1x, 2x, and
+    Inovelli config button presses to light actions.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/zwave_scene_switch.yaml
+    input:
+      devices:
+        - YOUR_ZOOZ_OR_INOVELLI_DEVICE_ID
+      up_x1:
+        - action: light.turn_on
+          target:
+            entity_id: light.living_room_overhead
+      up_x2:
+        - action: light.turn_on
+          target:
+            entity_id: light.living_room_overhead
+          data:
+            brightness_pct: 100
+      down_x1:
+        - action: light.turn_off
+          target:
+            entity_id: light.living_room_overhead
+      down_x2:
+        - action: light.turn_on
+          target:
+            entity_id: light.living_room_overhead
+          data:
+            brightness_pct: 50
+      config_x1:
+        - action: light.toggle
+          target:
+            entity_id: light.living_room_lamp
