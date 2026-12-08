@@ -1,0 +1,88 @@
+# Holiday Lights
+
+Implementation documentation for `holiday_lights.yaml` (`v1.0.0`).
+
+## Source
+
+- Blueprint: `blueprints/automation/holiday_lights/v1/holiday_lights.yaml`
+- Blueprint README: `blueprints/automation/holiday_lights/v1/README_holiday_lights_v1.md`
+- Changelog: `blueprints/automation/holiday_lights/v1/CHANGELOG_holiday_lights.md`
+- Example: `examples/holiday_lights/exterior_lights_automation.yaml`
+
+## Scope
+
+Applies monthly RGB holiday colours to already-on lights during a configurable daily colour window, switches already-on lights to white outside that window, re-applies the monthly colour if white mode (`color_mode: color_temp`) is selected during colour hours, and optionally runs a moving LIFX theme on a single LIFX light.
+
+- **Does:**
+  - Generalise the noon-to-noon colour day (`colour_start_time` to the next `colour_start_time`, default `12:00:00` → `00:00:00` colour window).
+  - Validate `month_colors` (`"1"`–`"12"` → `[r, g, b]` integers `0`–`255`) and `month_themes` (`"1"`–`"12"` → non-empty string) inside `actions:` after any settle delay.
+  - Target only lights that are already `"on"` via a native `match: all` fast path and a scoped `expand()` fallback (`HL-P13`), plus `trigger.entity_id` on per-light triggers.
+  - Reapply on `turned_on` (`300 ms`), `power_restored` (`1 s`), `white_override` (`1 s`, inside colour window only), `colour_start`, `white_time`, `ha_start` (`10 s`), `reloaded`, `override_off`, `blocker_off`, and manual UI runs.
+  - Guard optional `lifx.effect_move` and `lifx.effect_stop` calls (`continue_on_error: true`) behind `has_lifx_light`, `lifx_effect_enabled`, and native `condition: state` (`state: "on"`).
+  - Enforce fail-closed `automation_override`, `blocking_entities`, and `extra_conditions`.
+- **Does not:**
+  - Turn on lights that are `"off"`, `unavailable`, or `unknown`.
+  - Act on months with no entry or invalid entries in `month_colors`.
+  - Override manual changes outside the colour window.
+  - Apply `respect_others` (overriding white changes during colour hours is intentional).
+
+## Min HA Version
+
+`2024.10.0` (oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`, HA 2024.8 release notes], collapsible input sections with `icon`/`description` and templated `enabled:` on triggers [`2024.6.0`, HA 2024.6 release notes / blueprint schema], `color_temp` selector `unit: kelvin` [`2023.12.0`, HA 2023.12 release notes], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `color_temp_kelvin` in `light.turn_on` [`2022.11.0`, HA 2022.11 release notes], `if`/`then`/`else`, `stop:`, `continue_on_error: true`, `match: all`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release notes], `object` selector [`2021.2.0`, HA 2021.2 release notes], and `timedelta()` in Jinja templates [`0.116+` / HA templating]).
+
+## Inputs
+
+| Input Group | Input | Type | Default | Purpose |
+|---|---|---|---|---|
+| `lights` | `lights` | `entity` (`light`, multiple) | required | Lights to colour or switch to white when already `"on"` |
+| `schedule` | `month_colors` | `object` (`"1"`–`"12"` → `[r, g, b]`) | 7 seasonal colours | Monthly RGB colour map (`0`–`255` integer triples) |
+| `schedule` | `colour_start_time` | `time` | `"12:00:00"` | Daily start of colour day and colour window |
+| `schedule` | `white_time` | `time` | `"00:00:00"` | Daily switch-to-white time (end of colour window) |
+| `schedule` | `brightness_pct` | `number` (`1`–`100` %) | `100` | Brightness percentage applied to colour and white calls |
+| `schedule` | `white_kelvin` | `color_temp` (`2000`–`6500` K) | `6500` | White colour temperature outside the colour window |
+| `lifx` | `lifx_light` | `entity` (`light`) | `[]` | Optional single LIFX light for animated month themes |
+| `lifx` | `lifx_effect_enabled` | `boolean` | `true` | Enables `lifx.effect_move` / `lifx.effect_stop` when `lifx_light` is set |
+| `lifx` | `month_themes` | `object` (`"1"`–`"12"` → `string`) | `{}` | Optional monthly LIFX theme map |
+| `controls` | `automation_override` | `entity` (`input_boolean`) | `[]` | When ON, unavailable, unknown, or missing, skips all actions; `"off"` reconciles |
+| `controls` | `blocking_entities` | `entity` (`input_boolean` / `binary_sensor`, multiple) | `[]` | When any is ON, unavailable, unknown, or missing, skips all actions; `"off"` reconciles |
+| `controls` | `extra_conditions` | `condition` | `[]` | Additional conditions evaluated before acting (and after settle delays) |
+
+## Behavior
+
+- **Mode:** `restart` (a newer trigger supersedes any in-flight settle delay; safe because all `light.turn_on` and `lifx.effect_*` calls are idempotent).
+- **Triggers:**
+  - `turned_on`: state trigger on `lights` from `"off"` to `"on"` (`300 ms` settle).
+  - `power_restored`: state trigger on `lights` from `unavailable` / `unknown` to `"on"` (`1 s` settle).
+  - `white_override`: state trigger on `lights` (`attribute: color_mode`, `to: color_temp`, `1 s` settle).
+  - `colour_start`: `time` trigger at `colour_start_time` (immediate).
+  - `white_time`: `time` trigger at `white_time` (immediate).
+  - `ha_start`: `homeassistant` `start` event (`10 s` settle).
+  - `reloaded`: `automation_reloaded` event (immediate).
+  - `override_off` / `blocker_off`: state triggers `to: "off"` (enabled when configured) to reconcile currently-on lights once gating clears.
+- **Conditions:**
+  - Uses native `condition: state` with `match: any` and `state: ["on", unknown, unavailable]` inside `not` for `automation_override` and `blocking_entities` (so `"on"`, `unknown`, `unavailable`, and missing entities fail closed while `[]` defaults pass).
+  - Short-circuits `white_override` outside the colour window via an `or` condition so setting white at `white_time` never causes a self-restart loop.
+- **Actions:**
+  1. Evaluates `automation_override`, `blocking_entities` (positive-match native `if` guards with `else: stop`), and `extra_conditions`, catching manual UI runs too.
+  2. Runs the trigger-specific settle delay (`10 s` for `ha_start`, `1 s` for `power_restored`/`white_override`, `300 ms` for `turned_on`, none for schedule/reload/gating/manual), and re-checks controls after any delay.
+  3. Evaluates `now()`, `eval_in_colour_window`, `eval_color_status`, `eval_target_rgb`, `eval_has_valid_theme`, and `eval_target_theme` directly inside `actions:`, stopping with a logged reason if time inputs are invalid, `month_colors` is invalid or unconfigured for the colour-day month, or `white_override` fired outside the window.
+  4. Resolves currently-on lights via native `match: all` (`state: "on"`) first, otherwise `expand(lights) | selectattr('state', 'eq', 'on')` (plus `trigger.entity_id` fallback on per-light triggers), stopping with a logged reason if empty.
+  5. Inside the colour window: applies `eval_target_rgb` at `brightness_pct`, then (if `lifx_light` is configured, `lifx_effect_enabled` is true, `eval_has_valid_theme` is true, and `lifx_light` is natively `"on"`) starts `lifx.effect_move` (`power_on: false`, `continue_on_error: true`).
+  6. Outside the colour window: stops any LIFX effect first via `lifx.effect_stop` (`continue_on_error: true`) when `lifx_light` is configured, enabled, and natively `"on"`, then applies `white_kelvin` at `brightness_pct`.
+
+## Known Limits
+
+- **Registry-UUID values for `lights` (scoped exception to `SS-P11` / `HL-P13`):** Whole-group paths work with registry UUIDs when all lights are `"on"` (native `match: all` fast path), and per-light triggers work via `trigger.entity_id`, but mixed groups configured with registry UUIDs fail safe without commanding any light on whole-group paths (`expand()` returns empty) and log a stop reason. Normal UI entity-ID lists filter to the `"on"` subset. All other inputs (`lifx_light`, `automation_override`, `blocking_entities`) stay strictly native-only.
+- `override_off` and `blocker_off` trigger on any `to: "off"` transition (including from `unavailable`/`unknown`), which is safe because only currently-on lights are ever commanded.
+- Deleted registry UUIDs fail automation validation at load/reload until reselected or cleared.
+- `white_override` is ignored outside the colour window (no self-trigger loop at `white_time`; manual outside-window colour changes are left alone).
+- `mode: restart` supersedes any in-flight settle delay when a newer trigger arrives.
+- Manual UI runs skip top-level conditions and evaluate all controls, window, month colour, and currently-on lights in `actions:`.
+- LIFX calls use `continue_on_error: true` in case the LIFX integration rejects an unsupported theme or is temporarily unavailable after the solid colour is already applied.
+
+## Setup Order
+
+1. Confirm your target light entities are in Home Assistant and support RGB colour (`rgb_color`) and white colour temperature (`color_temp_kelvin`).
+2. Install `blueprints/automation/holiday_lights/v1/holiday_lights.yaml`.
+3. Create an automation from `Holiday Lights (1.0.0)` and select `lights`, `month_colors`, `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin`.
+4. Optionally configure **LIFX effects (optional)** (`lifx_light`, `lifx_effect_enabled`, `month_themes`) and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

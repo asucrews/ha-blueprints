@@ -1,0 +1,891 @@
+blueprint:
+  name: Holiday Lights (1.0.0)
+  homeassistant:
+    min_version: 2024.10.0
+  description: |
+    Version: 1.0.0 — see CHANGELOG_holiday_lights.md for full version history.
+
+    Applies configured monthly RGB colours to exterior or accent lights that
+    are already ON during a daily colour window, switches ON lights to white
+    outside that window, re-applies the colour if white mode is selected during
+    colour hours, and optionally drives a moving LIFX theme effect. Never
+    turns on a light that is OFF.
+
+    HOW IT WORKS
+      • Colour day and window: the active colour day runs from
+        `colour_start_time` (default `12:00:00`) until the next
+        `colour_start_time` (generalising the noon-to-noon month rule so hours
+        after midnight up to `colour_start_time` still belong to the previous
+        day's month). Within that colour day, the colour window spans from
+        `colour_start_time` to `white_time` (default `00:00:00`).
+      • Inside the colour window: if the colour day's month has a valid
+        `[r, g, b]` entry in `month_colors`, any configured light that is `"on"`
+        is set to that RGB colour at `brightness_pct` (default `100`). If an
+        optional `lifx_light` is configured, `lifx_effect_enabled` is true, the
+        LIFX light is `"on"`, and `month_themes` has a valid theme string for
+        the colour day's month, `lifx.effect_move` starts with `power_on: false`
+        and `continue_on_error: true`.
+      • Outside the colour window: if the colour day's month has a valid entry
+        in `month_colors`, optional `lifx.effect_stop` runs first (when
+        configured, enabled, and `"on"`, with `continue_on_error: true`), and
+        any configured light that is `"on"` is set to `white_kelvin` (default
+        `6500` K) at `brightness_pct`. Months with no entry (or an invalid entry)
+        do nothing.
+      • Triggers (`mode: restart`): `turned_on` (`off` → `on`, 300 ms settle),
+        `power_restored` (`unavailable`/`unknown` → `on`, 1 s settle),
+        `white_override` (`color_mode` → `color_temp`, 1 s settle, acted on
+        only inside the colour window), `colour_start` (at `colour_start_time`),
+        `white_time` (at `white_time`), `ha_start` (Home Assistant start, 10 s
+        settle), `reloaded` (`automation_reloaded`), `override_off`, and
+        `blocker_off`. `mode: restart` is safe because all light and LIFX
+        commands are idempotent and a newer event should supersede an earlier
+        settle delay.
+      • Only-on targeting (`HL-P13` scoped `expand()` exception): checks
+        natively first (`condition: state` with `match: all`, `state: "on"`)
+        so all-on groups work with entity registry UUIDs; otherwise filters
+        currently-on lights via `expand(lights) | selectattr('state', 'eq',
+        'on')` (falling back to `trigger.entity_id` on per-light triggers).
+
+    CONTROLS (priority order)
+      1. Automation Override ON, unavailable, or unknown → skips all actions.
+         When it transitions to `"off"` (including from `unavailable` or
+         `unknown`), reconciles currently-on lights to the active window state.
+      2. Blocking Entities (any ON, unavailable, or unknown) → skips all
+         actions. When the last blocking entity transitions to `"off"`,
+         reconciles currently-on lights to the active window state.
+      3. Extra Conditions → evaluated in `actions:` before acting (and
+         re-checked after any settle delay).
+      (Unavailable, unknown, or missing override/blocker entities fail closed
+       and stop as a no-op; empty optional inputs pass. A deleted registry UUID
+       fails automation validation at load/reload — see KNOWN LIMITS.)
+
+    KNOWN LIMITS (v1.0.0)
+      • Registry-UUID values for `lights` (scoped exception to `SS-P11`):
+        whole-group paths (`colour_start`, `white_time`, `ha_start`,
+        `reloaded`, `override_off`, `blocker_off`, `manual`) work with registry
+        UUIDs when ALL configured lights are `"on"` (native `match: all` fast
+        path), and per-light triggers (`turned_on`, `power_restored`,
+        `white_override`) work via `trigger.entity_id`; however, in a mixed
+        group (some lights `"on"`, some `"off"` or offline), `expand()` on
+        registry UUIDs returns empty, so whole-group paths fail safe without
+        commanding any light and record a stop reason in the trace. Normal UI
+        entity-ID lists filter to the `"on"` subset as expected.
+      • `override_off` and `blocker_off` trigger on any state transition `to:
+        "off"` (including from `unavailable`, `unknown`, or listener attach)
+        when configured, because offline gates fail closed. Reconcile only ever
+        commands lights that are already `"on"`.
+      • Deleted registry UUID vs. missing state: Home Assistant rejects a
+        deleted or unresolvable entity selected by registry UUID during
+        automation validation at load/reload, so the automation will not load
+        until you reselect or clear the stale input.
+      • `white_override` only acts inside the colour window (both top-level
+        conditions and post-delay action checks ignore it outside the window),
+        so setting `white_kelvin` at `white_time` never causes a self-trigger
+        loop. Outside-window manual colour changes are left alone.
+      • `mode: restart` cancels any in-flight settle delay when a newer trigger
+        arrives; on mixed UUID groups where two lights turn on within 300 ms,
+        only the latest `trigger.entity_id` is coloured (entity-ID lists colour
+        all currently-on lights).
+      • A manual Run from the UI skips top-level conditions and evaluates
+        controls, window, month colour, and currently-on lights in `actions:`.
+      • LIFX `effect_move` and `effect_stop` use `continue_on_error: true`
+        because the integration may reject an unsupported theme name or be
+        temporarily unreachable after the solid colour is already applied.
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/holiday_lights/v1/holiday_lights.yaml
+  author: asucrews
+
+  input:
+    lights:
+      name: Lights
+      icon: mdi:string-lights
+      description: Light entities managed by the holiday colour schedule.
+      collapsed: false
+      input:
+        lights:
+          name: Lights
+          description: >
+            Lights to colour during the colour window and switch to white
+            outside it. Only lights that are already "on" are targeted; this
+            automation never turns on a light that is "off".
+          selector:
+            entity:
+              filter:
+                - domain: light
+              multiple: true
+
+    schedule:
+      name: Colour schedule
+      icon: mdi:palette
+      description: Monthly colour map, daily colour/white window, brightness, and white temperature.
+      collapsed: false
+      input:
+        month_colors:
+          name: Month colours (optional)
+          description: >
+            Mapping of month number ("1" to "12") to an RGB list [r, g, b]
+            (integers 0–255). Months omitted or with invalid entries do
+            nothing. Defaults to seven seasonal holiday colours.
+          default:
+            "2": [255, 105, 180]
+            "3": [80, 200, 120]
+            "5": [178, 34, 52]
+            "7": [60, 59, 110]
+            "10": [128, 0, 128]
+            "11": [210, 105, 30]
+            "12": [179, 0, 12]
+          selector:
+            object: {}
+        colour_start_time:
+          name: Colour start time (optional)
+          description: >
+            Daily start time for the colour day and colour window. Hours from
+            midnight up to this time belong to the previous day's month.
+            Defaults to 12:00:00.
+          default: "12:00:00"
+          selector:
+            time: {}
+        white_time:
+          name: White time (optional)
+          description: >
+            Daily time when currently-on lights switch back to white (and any
+            LIFX effect stops). Defaults to 00:00:00.
+          default: "00:00:00"
+          selector:
+            time: {}
+        brightness_pct:
+          name: Brightness percentage (optional)
+          description: >
+            Brightness percentage (1–100) applied with monthly colours and
+            white temperature. Defaults to 100.
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+        white_kelvin:
+          name: White colour temperature (optional)
+          description: >
+            White colour temperature in Kelvin (2000–6500 K) applied outside the
+            colour window when the colour-day month has a colour. Defaults to
+            6500.
+          default: 6500
+          selector:
+            color_temp:
+              unit: kelvin
+              min: 2000
+              max: 6500
+
+    lifx:
+      name: LIFX effects (optional)
+      icon: mdi:led-strip-variant
+      description: Optional single LIFX light and per-month moving theme map.
+      collapsed: true
+      input:
+        lifx_light:
+          name: LIFX light (optional)
+          description: >
+            Optional single LIFX light entity that runs lifx.effect_move inside
+            the colour window (when on and a theme is configured) and
+            lifx.effect_stop outside it. Leave empty if you have no LIFX light.
+          default: []
+          selector:
+            entity:
+              filter:
+                - domain: light
+              multiple: false
+        lifx_effect_enabled:
+          name: Enable LIFX effect (optional)
+          description: >
+            Enable calling lifx.effect_move / lifx.effect_stop for the
+            configured LIFX light. Defaults to true.
+          default: true
+          selector:
+            boolean: {}
+        month_themes:
+          name: LIFX month themes (optional)
+          description: >
+            Optional mapping of month number ("1" to "12") to a LIFX theme name
+            (for example, "12": christmas). Invalid or missing entries skip the
+            LIFX effect while still applying the solid RGB colour. Defaults to
+            {}.
+          default: {}
+          selector:
+            object: {}
+
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, unavailable, unknown, or missing,
+            all commands are skipped (fail closed). When it transitions to
+            "off", currently-on lights reconcile to the active window state.
+            Leave empty to disable.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_boolean or binary_sensor entities. When ANY are ON,
+            unavailable, unknown, or missing, all commands are skipped (fail
+            closed). When the last one transitions to "off", currently-on lights
+            reconcile to the active window state. Leave empty to disable.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions evaluated before acting (and
+            re-checked after any settle delay). Leave empty to apply no extra
+            conditions.
+          default: []
+          selector:
+            condition: {}
+
+# restart supersedes any in-flight settle delay when a newer event arrives;
+# safe because all light and LIFX commands are idempotent.
+mode: restart
+
+trigger_variables:
+  automation_override_tv: !input automation_override
+  blocking_entities_tv: !input blocking_entities
+
+variables:
+  lights_raw: !input lights
+  month_colors_raw: !input month_colors
+  colour_start_time_raw: !input colour_start_time
+  white_time_raw: !input white_time
+  brightness_pct_raw: !input brightness_pct
+  white_kelvin_raw: !input white_kelvin
+  lifx_light_raw: !input lifx_light
+  lifx_effect_enabled_raw: !input lifx_effect_enabled
+  month_themes_raw: !input month_themes
+  automation_override_raw: !input automation_override
+  blocking_entities_raw: !input blocking_entities
+  trigger_id: >-
+    {{ trigger.id
+       if (trigger is defined and trigger is not none
+           and trigger.id is defined)
+       else 'manual' }}
+  has_lights: >-
+    {%- set x = lights_raw | default([], true) -%}
+    {{ (x is string and (x | trim | length > 0))
+       or (x is iterable and x is not string and x is not mapping
+           and (x | select('string') | map('trim')
+                | reject('eq', '') | list | length > 0)) }}
+  has_lifx_light: >-
+    {%- set x = lifx_light_raw | default([], true) -%}
+    {{ (x is string and (x | trim | length > 0))
+       or (x is iterable and x is not string and x is not mapping
+           and (x | select('string') | map('trim')
+                | reject('eq', '') | list | length > 0)) }}
+  lifx_effect_enabled: "{{ lifx_effect_enabled_raw | bool(true) }}"
+  brightness_pct_val: "{{ [[brightness_pct_raw | int(100), 1] | max, 100] | min }}"
+  white_kelvin_val: "{{ [[white_kelvin_raw | int(6500), 2000] | max, 6500] | min }}"
+  start_sec: >-
+    {%- set parts = (colour_start_time_raw | default('', true) | string | trim).split(':') -%}
+    {%- if (parts | length) in [2, 3] -%}
+      {%- set h = parts[0] | int(-1) -%}
+      {%- set m = parts[1] | int(-1) -%}
+      {%- set s = (parts[2] | float(-1)) if (parts | length) == 3 else 0.0 -%}
+      {%- if h >= 0 and h <= 23 and m >= 0 and m <= 59 and s >= 0 and s < 60 -%}
+        {{ (h * 3600) + (m * 60) + s }}
+      {%- else -%}
+        -1.0
+      {%- endif -%}
+    {%- else -%}
+      -1.0
+    {%- endif -%}
+  white_sec: >-
+    {%- set parts = (white_time_raw | default('', true) | string | trim).split(':') -%}
+    {%- if (parts | length) in [2, 3] -%}
+      {%- set h = parts[0] | int(-1) -%}
+      {%- set m = parts[1] | int(-1) -%}
+      {%- set s = (parts[2] | float(-1)) if (parts | length) == 3 else 0.0 -%}
+      {%- if h >= 0 and h <= 23 and m >= 0 and m <= 59 and s >= 0 and s < 60 -%}
+        {{ (h * 3600) + (m * 60) + s }}
+      {%- else -%}
+        -1.0
+      {%- endif -%}
+    {%- else -%}
+      -1.0
+    {%- endif -%}
+
+triggers:
+  - trigger: state
+    id: turned_on
+    entity_id: !input lights
+    from: "off"
+    to: "on"
+  - trigger: state
+    id: power_restored
+    entity_id: !input lights
+    from:
+      - unavailable
+      - unknown
+    to: "on"
+  - trigger: state
+    id: white_override
+    entity_id: !input lights
+    attribute: color_mode
+    to: color_temp
+  - trigger: time
+    id: colour_start
+    at: !input colour_start_time
+  - trigger: time
+    id: white_time
+    at: !input white_time
+  - trigger: homeassistant
+    id: ha_start
+    event: start
+  - trigger: event
+    id: reloaded
+    event_type: automation_reloaded
+  - trigger: state
+    id: override_off
+    entity_id: !input automation_override
+    to: "off"
+    enabled: >-
+      {{ (automation_override_tv is string
+          and (automation_override_tv | trim | length > 0))
+         or (automation_override_tv is iterable
+             and automation_override_tv is not string
+             and automation_override_tv is not mapping
+             and (automation_override_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+  - trigger: state
+    id: blocker_off
+    entity_id: !input blocking_entities
+    to: "off"
+    enabled: >-
+      {{ (blocking_entities_tv is string
+          and (blocking_entities_tv | trim | length > 0))
+         or (blocking_entities_tv is iterable
+             and blocking_entities_tv is not string
+             and blocking_entities_tv is not mapping
+             and (blocking_entities_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+
+conditions:
+  # match: any returns False for [] so empty optional inputs pass under not,
+  # while on, unknown, unavailable, or missing configured inputs fail closed.
+  - condition: not
+    alias: Automation override is not active or offline
+    conditions:
+      - condition: state
+        entity_id: !input automation_override
+        match: any
+        state:
+          - "on"
+          - unknown
+          - unavailable
+  - condition: not
+    alias: No blocking entity is active or offline
+    conditions:
+      - condition: state
+        entity_id: !input blocking_entities
+        match: any
+        state:
+          - "on"
+          - unknown
+          - unavailable
+  # Short-circuit white_override outside the colour window so applying white
+  # at white_time never triggers a self-restart loop.
+  - condition: or
+    alias: White override only runs inside the colour window
+    conditions:
+      - condition: template
+        value_template: "{{ trigger.id != 'white_override' }}"
+      - condition: template
+        value_template: >-
+          {%- if (start_sec | float(-1)) < 0
+                 or (white_sec | float(-1)) < 0
+                 or (start_sec | float(-1)) == (white_sec | float(-1)) -%}
+            false
+          {%- else -%}
+            {%- set n = now() -%}
+            {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+                + (n.microsecond / 1000000.0) -%}
+            {%- set s_sec = start_sec | float(-1) -%}
+            {%- set w_sec = white_sec | float(-1) -%}
+            {{ (ns >= s_sec and ns < w_sec)
+               if s_sec < w_sec else (ns >= s_sec or ns < w_sec) }}
+          {%- endif -%}
+
+actions:
+  - if:
+      # Positive-match form (mirroring top-level conditions) fails closed
+      # if a configured override or blocking entity is on, offline, or missing.
+      - condition: not
+        alias: Automation override is not active or offline
+        conditions:
+          - condition: state
+            entity_id: !input automation_override
+            match: any
+            state:
+              - "on"
+              - unknown
+              - unavailable
+      - condition: not
+        alias: No blocking entity is active or offline
+        conditions:
+          - condition: state
+            entity_id: !input blocking_entities
+            match: any
+            state:
+              - "on"
+              - unknown
+              - unavailable
+    then:
+      - if:
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+        then: []
+        else:
+          - stop: Extra conditions failed; no-op.
+    else:
+      - stop: >-
+          Automation override or blocking entity is active, offline, or
+          missing; no-op.
+
+  - choose:
+      - conditions:
+          - condition: template
+            alias: Triggered by ha_start (10 s settle)
+            value_template: "{{ trigger_id == 'ha_start' }}"
+        sequence:
+          - delay:
+              seconds: 10
+      - conditions:
+          - condition: template
+            alias: Triggered by power_restored (1 s settle)
+            value_template: "{{ trigger_id == 'power_restored' }}"
+        sequence:
+          - delay:
+              seconds: 1
+      - conditions:
+          - condition: template
+            alias: Triggered by white_override (1 s settle)
+            value_template: "{{ trigger_id == 'white_override' }}"
+        sequence:
+          - delay:
+              seconds: 1
+      - conditions:
+          - condition: template
+            alias: Triggered by turned_on (300 ms settle)
+            value_template: "{{ trigger_id == 'turned_on' }}"
+        sequence:
+          - delay:
+              milliseconds: 300
+      - conditions:
+          - condition: template
+            alias: Triggered by colour_start (immediate)
+            value_template: "{{ trigger_id == 'colour_start' }}"
+        sequence: []
+      - conditions:
+          - condition: template
+            alias: Triggered by white_time (immediate)
+            value_template: "{{ trigger_id == 'white_time' }}"
+        sequence: []
+      - conditions:
+          - condition: template
+            alias: Triggered by reloaded, override_off, blocker_off, or manual (immediate reconcile)
+            value_template: >-
+              {{ trigger_id in ['reloaded', 'override_off', 'blocker_off', 'manual'] }}
+        sequence: []
+    default:
+      - stop: Unrecognized trigger ID; no-op.
+
+  - if:
+      - condition: template
+        alias: Re-check controls after settle delay
+        value_template: >-
+          {{ trigger_id in ['ha_start', 'power_restored', 'white_override', 'turned_on'] }}
+    then:
+      - if:
+          - condition: not
+            alias: Automation override is not active or offline after delay
+            conditions:
+              - condition: state
+                entity_id: !input automation_override
+                match: any
+                state:
+                  - "on"
+                  - unknown
+                  - unavailable
+          - condition: not
+            alias: No blocking entity is active or offline after delay
+            conditions:
+              - condition: state
+                entity_id: !input blocking_entities
+                match: any
+                state:
+                  - "on"
+                  - unknown
+                  - unavailable
+        then:
+          - if:
+              - condition: and
+                alias: Extra conditions after delay
+                conditions: !input extra_conditions
+            then: []
+            else:
+              - stop: Extra conditions failed after settle delay; no-op.
+        else:
+          - stop: >-
+              Automation override or blocking entity became active, offline, or
+              missing during settle delay; no-op.
+
+  # Re-evaluate time, colour day month, and colour/theme maps directly inside
+  # actions after any settle delay (blueprint-level variables render at trigger
+  # time). Read and validate raw map values inside the same template.
+  - variables:
+      eval_in_colour_window: >-
+        {%- set s_sec = start_sec | float(-1) -%}
+        {%- set w_sec = white_sec | float(-1) -%}
+        {%- if s_sec < 0 or w_sec < 0 or s_sec == w_sec -%}
+          false
+        {%- else -%}
+          {%- set n = now() -%}
+          {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+              + (n.microsecond / 1000000.0) -%}
+          {{ (ns >= s_sec and ns < w_sec)
+             if s_sec < w_sec else (ns >= s_sec or ns < w_sec) }}
+        {%- endif -%}
+      eval_color_status: >-
+        {%- set s_sec = start_sec | float(-1) -%}
+        {%- set w_sec = white_sec | float(-1) -%}
+        {%- if s_sec < 0 or w_sec < 0 -%}
+          invalid_time
+        {%- elif month_colors_raw is not mapping -%}
+          invalid_map
+        {%- else -%}
+          {%- set n = now() -%}
+          {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+              + (n.microsecond / 1000000.0) -%}
+          {%- set m_int = n.month if ns >= s_sec
+              else (n.date() - timedelta(days=1)).month -%}
+          {%- set m_str = m_int | string -%}
+          {%- if (m_str not in month_colors_raw) and (m_int not in month_colors_raw) -%}
+            unconfigured
+          {%- else -%}
+            {%- set entry = month_colors_raw[m_str]
+                if m_str in month_colors_raw else month_colors_raw[m_int] -%}
+            {%- if entry is iterable and entry is not string and entry is not mapping -%}
+              {%- set rgb = entry | list -%}
+              {%- if (rgb | length) == 3
+                     and (rgb[0] is integer and rgb[0] is not boolean
+                          and rgb[0] >= 0 and rgb[0] <= 255)
+                     and (rgb[1] is integer and rgb[1] is not boolean
+                          and rgb[1] >= 0 and rgb[1] <= 255)
+                     and (rgb[2] is integer and rgb[2] is not boolean
+                          and rgb[2] >= 0 and rgb[2] <= 255) -%}
+                valid
+              {%- else -%}
+                invalid_entry
+              {%- endif -%}
+            {%- else -%}
+              invalid_entry
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+      eval_target_rgb: >-
+        {%- set s_sec = start_sec | float(-1) -%}
+        {%- set w_sec = white_sec | float(-1) -%}
+        {%- if s_sec < 0 or w_sec < 0 or (month_colors_raw is not mapping) -%}
+          []
+        {%- else -%}
+          {%- set n = now() -%}
+          {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+              + (n.microsecond / 1000000.0) -%}
+          {%- set m_int = n.month if ns >= s_sec
+              else (n.date() - timedelta(days=1)).month -%}
+          {%- set m_str = m_int | string -%}
+          {%- if (m_str not in month_colors_raw) and (m_int not in month_colors_raw) -%}
+            []
+          {%- else -%}
+            {%- set entry = month_colors_raw[m_str]
+                if m_str in month_colors_raw else month_colors_raw[m_int] -%}
+            {%- if entry is iterable and entry is not string and entry is not mapping -%}
+              {%- set rgb = entry | list -%}
+              {%- if (rgb | length) == 3
+                     and (rgb[0] is integer and rgb[0] is not boolean
+                          and rgb[0] >= 0 and rgb[0] <= 255)
+                     and (rgb[1] is integer and rgb[1] is not boolean
+                          and rgb[1] >= 0 and rgb[1] <= 255)
+                     and (rgb[2] is integer and rgb[2] is not boolean
+                          and rgb[2] >= 0 and rgb[2] <= 255) -%}
+                {{ [rgb[0] | int, rgb[1] | int, rgb[2] | int] }}
+              {%- else -%}
+                []
+              {%- endif -%}
+            {%- else -%}
+              []
+            {%- endif -%}
+          {%- endif -%}
+        {%- endif -%}
+      eval_has_valid_theme: >-
+        {%- set s_sec = start_sec | float(-1) -%}
+        {%- if s_sec < 0 or (month_themes_raw is not mapping) -%}
+          false
+        {%- else -%}
+          {%- set n = now() -%}
+          {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+              + (n.microsecond / 1000000.0) -%}
+          {%- set m_int = n.month if ns >= s_sec
+              else (n.date() - timedelta(days=1)).month -%}
+          {%- set m_str = m_int | string -%}
+          {%- if (m_str not in month_themes_raw) and (m_int not in month_themes_raw) -%}
+            false
+          {%- else -%}
+            {%- set th = month_themes_raw[m_str]
+                if m_str in month_themes_raw else month_themes_raw[m_int] -%}
+            {{ th is string and (th | trim | length > 0) }}
+          {%- endif -%}
+        {%- endif -%}
+      eval_target_theme: >-
+        {%- set s_sec = start_sec | float(-1) -%}
+        {%- if s_sec < 0 or (month_themes_raw is not mapping) -%}
+          ""
+        {%- else -%}
+          {%- set n = now() -%}
+          {%- set ns = (n.hour * 3600) + (n.minute * 60) + n.second
+              + (n.microsecond / 1000000.0) -%}
+          {%- set m_int = n.month if ns >= s_sec
+              else (n.date() - timedelta(days=1)).month -%}
+          {%- set m_str = m_int | string -%}
+          {%- if (m_str not in month_themes_raw) and (m_int not in month_themes_raw) -%}
+            ""
+          {%- else -%}
+            {%- set th = month_themes_raw[m_str]
+                if m_str in month_themes_raw else month_themes_raw[m_int] -%}
+            {{ (th | trim) if (th is string and (th | trim | length > 0)) else '' }}
+          {%- endif -%}
+        {%- endif -%}
+
+  - choose:
+      - conditions:
+          - condition: template
+            alias: Colour window times are invalid
+            value_template: "{{ eval_color_status == 'invalid_time' }}"
+        sequence:
+          - stop: Invalid colour_start_time or white_time; stopping safely.
+      - conditions:
+          - condition: template
+            alias: Month colours input is not a mapping
+            value_template: "{{ eval_color_status == 'invalid_map' }}"
+        sequence:
+          - stop: >-
+              month_colors is not a valid mapping; treating month as no colour
+              and stopping safely.
+      - conditions:
+          - condition: template
+            alias: Current month colour entry is invalid
+            value_template: "{{ eval_color_status == 'invalid_entry' }}"
+        sequence:
+          - stop: >-
+              Configured month_colors entry for the current colour-day month is
+              invalid (expected [r, g, b] integers 0..255); treating month as no
+              colour and stopping safely.
+      - conditions:
+          - condition: template
+            alias: Current month has no configured colour
+            value_template: "{{ eval_color_status != 'valid' }}"
+        sequence:
+          - stop: Current colour-day month has no configured colour; no action.
+
+  - if:
+      - condition: template
+        alias: White override outside colour window
+        value_template: >-
+          {{ trigger_id == 'white_override' and not eval_in_colour_window }}
+    then:
+      - stop: Outside colour window; ignoring white override.
+
+  - if:
+      - condition: template
+        alias: Lights are configured
+        value_template: "{{ has_lights }}"
+    then: []
+    else:
+      - stop: No lights configured; no-op.
+
+  - if:
+      - condition: template
+        alias: Inside colour window
+        value_template: "{{ eval_in_colour_window }}"
+    then:
+      # Native match:all fast path works with registry UUIDs when every light
+      # is on; otherwise fall back to scoped expand() (or trigger.entity_id
+      # for per-light triggers on UUID groups).
+      - if:
+          - condition: state
+            alias: All configured lights are on
+            entity_id: !input lights
+            match: all
+            state: "on"
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: !input lights
+            data:
+              rgb_color:
+                - "{{ eval_target_rgb[0] | int }}"
+                - "{{ eval_target_rgb[1] | int }}"
+                - "{{ eval_target_rgb[2] | int }}"
+              brightness_pct: "{{ brightness_pct_val | int(100) }}"
+        else:
+          - variables:
+              eval_on_lights: >-
+                {%- set raw = lights_raw | default([], true) -%}
+                {%- set items = [raw] if raw is string
+                    else (raw | list if raw is iterable and raw is not mapping
+                          else []) -%}
+                {%- set expanded_on = expand(items)
+                    | selectattr('state', 'eq', 'on')
+                    | map(attribute='entity_id') | list -%}
+                {%- if (expanded_on | length) > 0 -%}
+                  {{ expanded_on }}
+                {%- elif trigger_id in ['turned_on', 'power_restored', 'white_override']
+                       and trigger is defined and trigger is not none
+                       and trigger.entity_id is defined
+                       and is_state(trigger.entity_id, 'on') -%}
+                  {{ [trigger.entity_id] }}
+                {%- else -%}
+                  []
+                {%- endif -%}
+          - if:
+              - condition: template
+                alias: At least one on light resolved
+                value_template: "{{ (eval_on_lights | length) > 0 }}"
+            then:
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ eval_on_lights }}"
+                data:
+                  rgb_color:
+                    - "{{ eval_target_rgb[0] | int }}"
+                    - "{{ eval_target_rgb[1] | int }}"
+                    - "{{ eval_target_rgb[2] | int }}"
+                  brightness_pct: "{{ brightness_pct_val | int(100) }}"
+            else:
+              - stop: >-
+                  No configured lights are currently on (or mixed group uses
+                  registry UUIDs); skipping colour apply.
+
+      - if:
+          - condition: template
+            alias: LIFX light, effect enabled, and valid month theme
+            value_template: >-
+              {{ has_lifx_light and lifx_effect_enabled and eval_has_valid_theme }}
+          - condition: state
+            alias: LIFX light is on
+            entity_id: !input lifx_light
+            state: "on"
+        then:
+          - action: lifx.effect_move
+            # Integration may reject a theme or be unavailable; solid colour
+            # has already been applied.
+            continue_on_error: true
+            target:
+              entity_id: !input lifx_light
+            data:
+              theme: "{{ eval_target_theme | string }}"
+              power_on: false
+    else:
+      # Outside colour window: stop LIFX effect first, then set white on
+      # currently-on lights only. All-off or mixed-UUID groups stop before
+      # issuing any LIFX or light command.
+      - if:
+          - condition: state
+            alias: All configured lights are on
+            entity_id: !input lights
+            match: all
+            state: "on"
+        then:
+          - if:
+              - condition: template
+                alias: LIFX light configured and effect enabled
+                value_template: "{{ has_lifx_light and lifx_effect_enabled }}"
+              - condition: state
+                alias: LIFX light is on
+                entity_id: !input lifx_light
+                state: "on"
+            then:
+              - action: lifx.effect_stop
+                # Safe if no effect is running or LIFX integration is unavailable.
+                continue_on_error: true
+                target:
+                  entity_id: !input lifx_light
+          - action: light.turn_on
+            target:
+              entity_id: !input lights
+            data:
+              color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
+              brightness_pct: "{{ brightness_pct_val | int(100) }}"
+        else:
+          - variables:
+              eval_on_lights_white: >-
+                {%- set raw = lights_raw | default([], true) -%}
+                {%- set items = [raw] if raw is string
+                    else (raw | list if raw is iterable and raw is not mapping
+                          else []) -%}
+                {%- set expanded_on = expand(items)
+                    | selectattr('state', 'eq', 'on')
+                    | map(attribute='entity_id') | list -%}
+                {%- if (expanded_on | length) > 0 -%}
+                  {{ expanded_on }}
+                {%- elif trigger_id in ['turned_on', 'power_restored']
+                       and trigger is defined and trigger is not none
+                       and trigger.entity_id is defined
+                       and is_state(trigger.entity_id, 'on') -%}
+                  {{ [trigger.entity_id] }}
+                {%- else -%}
+                  []
+                {%- endif -%}
+          - if:
+              - condition: template
+                alias: At least one on light resolved for white apply
+                value_template: "{{ (eval_on_lights_white | length) > 0 }}"
+            then:
+              - if:
+                  - condition: template
+                    alias: LIFX light configured and effect enabled
+                    value_template: "{{ has_lifx_light and lifx_effect_enabled }}"
+                  - condition: state
+                    alias: LIFX light is on
+                    entity_id: !input lifx_light
+                    state: "on"
+                then:
+                  - action: lifx.effect_stop
+                    # Safe if no effect is running or LIFX integration is unavailable.
+                    continue_on_error: true
+                    target:
+                      entity_id: !input lifx_light
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ eval_on_lights_white }}"
+                data:
+                  color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
+                  brightness_pct: "{{ brightness_pct_val | int(100) }}"
+            else:
+              - stop: >-
+                  No configured lights are currently on (or mixed group uses
+                  registry UUIDs); skipping white apply.
