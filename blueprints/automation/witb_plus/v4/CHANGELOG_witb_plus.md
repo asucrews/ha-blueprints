@@ -5,6 +5,19 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.1] — 2026-12-08 — Render native boolean false in optional-input variables (#2)
+
+### Fixed
+
+- **Optional-input variable fallback branches** (`ov_on`, `force_on`, `manual_on`,
+  `exit_recent_rt`, `force_on_rt`, `manual_on_rt`): replace bare `false` with `{{ false }}`
+  so Home Assistant's variable parser evaluates omitted optional inputs to native boolean
+  `False` instead of the truthy string `'false'` (which caused `{{ not ov_on }}`,
+  `{{ not force_on }}`, and `{{ not manual_on }}` guards to evaluate `False` when those
+  inputs were left empty).
+
+---
+
 ## [4.6.0] — 2026-12-07 — Manual-on lights pending entry and failsafe motion check
 
 ### Added
