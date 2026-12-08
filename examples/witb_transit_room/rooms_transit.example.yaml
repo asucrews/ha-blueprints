@@ -11,7 +11,7 @@
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_transit.yaml
 # Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/witb_transit_room/rooms_transit.example.yaml --template blueprints/automation/witb_transit_room/v2/witb_transit_room_package_template.yaml --dry-run
+#   python blueprints/generate_witb_packages_templated.py --config examples/witb_transit_room/rooms_transit.example.yaml --template blueprints/automation/witb_transit_room/v1/witb_transit_room_package_template.yaml --dry-run
 
 template: witb_transit_room_package_template.yaml
 out: ./packages/transit
