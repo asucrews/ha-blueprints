@@ -49,9 +49,11 @@ blueprint:
         just finished — idle with last_changed under 5 s ago and its finish step
         hasn't run yet, i.e. auto_tag_lights still on, or time-only if unset).
         Limits: (1)
-        with verify disabled and no soft-off, there is no in-flight signal, so
-        re-entry before a slow-fading light reports 'off' can leave the room
-        dark; (2) after an HA restart mid-off, timers reset to idle (not
+        with verify disabled (with or without soft-off), auto_tag_lights is
+        cleared before the final off command (lights_off or soft_off_done), so
+        there is no in-flight signal during the fade and re-entry while a
+        fading light still reports 'on' can skip relighting (leaving the room
+        dark); (2) after an HA restart mid-off, timers reset to idle (not
         restored) while auto_tag_lights is restored, so a light that then reads
         'off' holds like a person's off until the next vacant cycle (or startup
         cleanup) clears auto_tag_lights.

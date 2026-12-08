@@ -49,11 +49,13 @@ Format: `[version] — date — summary`, followed by itemized changes.
     `occupied_effective` being `'on'`, so no-op `timer.finished` events cannot restart
     and cancel an active occupancy-change run.
   - **Known limits:**
-    - *Verify disabled without soft-off:* with `lights_off_verify_enabled` disabled
-      and no soft-off configured, there is no in-flight signal after the off command;
-      re-entry before a slow-fading light reports `off` can leave the room dark.
-      Enable off-verification with `lights_verify_timer` for guaranteed re-entry
-      recovery.
+    - *Verify disabled:* with `lights_off_verify_enabled` disabled (or
+      `lights_verify_timer` unset), with or without soft-off, `lights_off` and
+      `soft_off_done` clear `auto_tag_lights` before sending the final off
+      command, so there is no in-flight signal during the fade; re-entry while
+      a fading light still reports `on` can skip relighting and leave the room
+      dark. Enable off-verification with `lights_verify_timer` for guaranteed
+      re-entry recovery.
     - *HA restart mid-off:* after a Home Assistant restart mid-off, timers are reset
       to `idle` (not restored) while `auto_tag_lights` is restored; a light that
       then reads `off` holds like a person's off until the next vacant cycle (or

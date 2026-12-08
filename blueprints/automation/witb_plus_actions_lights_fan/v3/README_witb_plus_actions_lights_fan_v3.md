@@ -73,11 +73,14 @@ Controls lights and fan for a single room based on occupancy state changes from
   `idle` before `timer.finished` is dispatched), while ending the window
   immediately once the finish handler clears `auto_tag_lights` so a handed-back
   light is kept rather than overridden. Known limits:
-  - **Verify disabled without soft-off:** with `lights_off_verify_enabled`
-    disabled and no soft-off configured, there is no in-flight signal after the
-    off command; re-entry before a slow-fading light reports `off` can skip
-    turn-on or hold until the next vacant cycle. Enable off-verification with
-    `lights_verify_timer` for guaranteed re-entry recovery.
+  - **Verify disabled:** with `lights_off_verify_enabled` disabled (or
+    `lights_verify_timer` unset), with or without soft-off, there is no
+    in-flight signal after the final off command (`lights_off` or
+    `soft_off_done` clears `auto_tag_lights` before turning lights off).
+    Re-entry while a fading light still reports `on` can therefore skip
+    relighting (leaving the room dark once the fade finishes, and holding if
+    `lights_claim_if_already_on` re-claimed the light). Enable off-verification
+    with `lights_verify_timer` for guaranteed re-entry recovery.
   - **HA restart mid-off:** after a Home Assistant restart mid-off, timers are
     reset to `idle` (not restored) while `auto_tag_lights` is restored; a light
     that then reads `off` holds like a person's off until the next vacant cycle
