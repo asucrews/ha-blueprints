@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.4.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.5.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -24,15 +24,23 @@ Controls lights and fan for a single room based on occupancy state changes from
 - **Lights ON/OFF** with day/night brightness profiles and configurable transition speeds.
 - **Soft-off warning** — dims to 10% and starts `soft_off_timer` before full lights-off.
 - **Lights verify** — starts `lights_verify_timer` after turn-off and retries up to N
-  times if lights are still reporting ON.
+  times if lights are still reporting ON or unavailable. If a light went off after the
+  automatic off and was turned back ON by a person (no `parent_id`), verify stops
+  without retrying, clears `auto_tag_lights`, resets `lights_verify_attempts`, and
+  leaves the light ON.
 - **Lights claim** — `lights_claim_if_already_on` (default `true`): the blueprint
-  claims ownership of lights that were already on when the room became occupied and
-  will turn them off on vacancy. Set `false` only if you want the automation to
-  leave pre-existing light state alone entirely.
+  claims ownership (`auto_tag_lights`) of lights that were already on when the room
+  became occupied without re-sending `light.turn_on` or `lights_on_script` (preserving
+  the person's brightness), unless `soft_off_timer` was active at run start (in which
+  case lights are restored to the day/night level). Lights that are off still turn on
+  at the day/night level. Set `false` only if you want the automation to leave
+  pre-existing light state alone entirely.
 - **Fan claim** — `fan_claim_if_already_on` (default `true`): same ownership
   semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
-  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Optional
+  vacancy clears `auto_tag_lights`, then re-arm next occupancy. Automatic offs
+  (vacancy off, soft-off, off-verify) never count as a manual off, so occupancy
+  returning at any point after an automatic off turns lights back on. Optional
   `manual_off_hold_release` (default `00:00:00`, disabled) clears `auto_tag_lights`
   earlier after vacancy only when no blocking entity is on, all lights are off,
   and none are `unavailable`/`unknown`, cancelling any active soft-off/verify
@@ -89,6 +97,7 @@ When `lights_off_script` is called (vacancy / cleanup OFF):
 
 Notes:
 - **Hook fallback:** when the payload `lights` is empty (`[]`), `none`, or `''`, the hook uses its own configured `lights`; a non-empty list wins.
+- **Already-on lights with `lights_on_script`:** when `lights` is non-empty and `soft_off_timer` was not active at run start, only lights that are not currently `on` are passed in `lights` to `lights_on_script`; if all listed lights are already `on`, `lights_on_script` is not called (only `auto_tag_lights` is set when `lights_claim_if_already_on` is `true`). When `lights` is empty, WITB cannot inspect individual light states and calls `lights_on_script` as before.
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 

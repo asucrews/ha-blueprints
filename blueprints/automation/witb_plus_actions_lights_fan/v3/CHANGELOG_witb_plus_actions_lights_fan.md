@@ -5,9 +5,44 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
-## Unreleased
+## [3.5.0] — 2026-12-07 — Preserve manual brightness, auto-off hold isolation, and person-on verify stop
 
-- source_url fixed (metadata only; no behaviour or version change).
+### Fixed
+
+- **Automatic offs no longer trigger `manual_off_hold`.** Previously, `auto_tag_lights`
+  stayed `on` until `lights_verify_done` completed, so occupancy returning while
+  `lights_verify_timer` (or `soft_off_timer`) was active caused `occupied_on` to cancel the
+  timer and see `manual_off_hold` (`auto_tag_lights` on and all lights off) as `true`,
+  leaving the lights off:
+  - `manual_off_hold` now evaluates to `false` when `soft_off_active` or
+    `lights_verify_active` is `true` at run start.
+  - Direct-off (`lights_off`) and `soft_off_done` now start `lights_verify_timer` (or clear
+    `auto_tag_lights` when verify is disabled) before calling `light.turn_off` /
+    `lights_off_script`, so a `mode: restart` cancellation from `occupied_on` mid-turn-off
+    never leaves `auto_tag_lights` on with verify idle.
+  - `lights_verify_done` clears `auto_tag_lights` and resets `lights_verify_attempts` even
+    if `occupied_effective` turned `on` during `on_debounce` / cooldown when all lights are
+    already off (retries and exhaustion still require `occupied_effective` `off`).
+  - A person turning lights off at the switch while occupied (both timers idle,
+    `auto_tag_lights` on) still holds as before.
+- `source_url` fixed (carried from unreleased metadata fix).
+
+### Changed
+
+- **Claim already-on lights without re-sending `light.turn_on` / `lights_on_script`.**
+  When `lights_claim_if_already_on` is `true` in `occupied_on` and `soft_off_timer` was not
+  active at run start, lights that are already `on` are claimed by turning `auto_tag_lights`
+  on without calling `light.turn_on` or `lights_on_script`, preserving the person's
+  brightness. Only lights not currently `on` are turned on (or passed in the `lights`
+  payload to `lights_on_script`; when `lights` is empty, `lights_on_script` is still called
+  as before). When `soft_off_timer` was active at run start, all lights are restored to the
+  day/night level as before.
+- **`lights_verify_done` stops when a person turns a light back on.** If any light in
+  `lights` is `on` with `context.parent_id` `none` and `last_changed` at or after the
+  automatic off timestamp (`now() - (verify_delay + attempts * retry_interval)`),
+  `lights_verify_done` treats it as turned back on by a person: it does not retry, clears
+  `auto_tag_lights`, resets `lights_verify_attempts` to `0`, and leaves the light on. Lights
+  that never went off or are `unavailable`/`unknown` are still retried as before.
 
 ## [3.4.0] — 2026-12-03 — Early manual-off hold release and blocker release evaluation
 
