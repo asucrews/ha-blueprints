@@ -1,5 +1,13 @@
 # CHANGELOG — Smart Night Light
 
+## v1.4.0
+
+- Trigger when the room goes dark while motion is already `on`: a new template trigger (`id: dark`) fires when numeric `illuminance_sensor` drops to `<= lux_threshold` and holds for `3 s`.
+- Outside the always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` starts a fresh motion cycle when `enable_entity` is `on` and `extra_conditions` pass (same conditions as `motion`; `dark` does not adopt already-on lights in recovery).
+- Inside an active always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` turns the light on at `always_on_brightness_pct` (same as `motion` inside the window).
+- Requiring `light_entity` to have been `off` for at least `30 s` prevents a lux drop from the light's own glow disappearing (when turned off manually or by another automation) from turning it right back on.
+- `mode: single` is unchanged, so a `dark` trigger during an active cycle or post-off cooldown is dropped. The `3 s` hold ignores brief illuminance blips, and non-numeric illuminance (`unknown`/`unavailable`) does not fire the `dark` trigger (still counts as dark for the motion-trigger gate).
+
 ## v1.3.0
 
 - Fix: a light could stay on indefinitely if its run was cut off (automation save/reload, entity rename, HA restart), because a new motion cycle required the light to be `off`. Seen on a loft night light that stayed on ~33 h after an entity rename reloaded the automation mid-cycle.

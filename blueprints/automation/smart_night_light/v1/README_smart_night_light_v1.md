@@ -4,12 +4,12 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.3.0`).
+- `smart_night_light.yaml` — automation blueprint (`v1.4.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
 
-- **Trigger:** Fires when `motion_sensor` transitions to `on`. Runs in `mode: single` with `max_exceeded: silent`.
+- **Trigger:** Fires when `motion_sensor` transitions to `on` (`motion`), or when numeric `illuminance_sensor` stays at or below `lux_threshold` for `3 s` (`dark`) while `motion_sensor` is `on`. Runs in `mode: single` with `max_exceeded: silent`.
 - **Conditions (before switching on):**
   - `light_entity` is `off` (if already `on`, manual control wins and nothing runs).
   - `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) with `color_temp_kelvin` within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
@@ -28,7 +28,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 ## Always-On Window (v1.1.0, optional)
 
 - **Start:** at the window start (or after a Home Assistant restart or an automation save/reload inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
-- **During:** motion re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
+- **During:** motion (or going dark while motion is `on` and `light_entity` has been `off` for at least `30 s`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
 - **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
 - **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
 - **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
@@ -41,13 +41,22 @@ If a run is cut off partway (automation save/reload, entity rename, Home Assista
 - Lights at any other brightness or colour are treated as manual control and left alone.
 - Only when the always-on window is enabled: a light left at the always-on level outside the window (a missed window end) is turned off on restart or reload, or switched to the motion level and cycled on motion. Inside the window, a light left at the motion level is moved to the always-on level.
 
+## Dark During Motion (v1.4.0)
+
+If the room goes dark while `motion_sensor` is already `on` (for example, room lights are switched off while someone is present), a template trigger (`id: dark`) fires once numeric `illuminance_sensor` stays at or below `lux_threshold` for `3 s`.
+
+- Outside the always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` starts a fresh motion cycle under the same checks as `motion` (`light_entity` is `off`, `enable_entity` is `on`, `extra_conditions` pass). It does not adopt already-on lights in recovery.
+- Inside an active always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
+- Requiring `light_entity` to have been `off` for at least `30 s` ignores lux drops caused by the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation), so it does not turn itself right back on.
+- The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
+
 ## Device Setup Note
 
 Turn off the device's built-in local routine before enabling this automation. Per the manual, any hub command pauses the device's built-in local routine for 12 hours, so Home Assistant should manage the full motion/darkness cycle.
 
 **Always-on window:** the local routine must be disabled for the window to hold. In practice the 12-hour pause is not reliable: with the routine still enabled, the device switches the light off on its own about 100 s after motion clears, even inside the window, and Home Assistant shows no automation or user behind that off. If the night light keeps turning off during the window, check that the local routine is disabled.
 
-## Known Limits (v1.3.0)
+## Known Limits (v1.4.0)
 
 An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 
@@ -76,6 +85,6 @@ An external command during an active cycle that restores the exact same brightne
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.3.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.4.0)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness.
