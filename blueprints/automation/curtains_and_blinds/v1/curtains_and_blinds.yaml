@@ -469,6 +469,36 @@ variables:
   sun_is_setting: >-
     {{ has_value('sun.sun')
        and (state_attr('sun.sun', 'rising') is sameas false) }}
+  # Input-only parsing of the earliest open time in seconds since midnight
+  # (-1.0 fail-closed sentinel when malformed); sun.sun and now() stay in
+  # action guards for post-queue evaluation.
+  earliest_open_sec: >-
+    {%- set wd_parts = (weekday_open_time_raw | default('', true)
+        | string | trim).split(':') -%}
+    {%- set we_parts = (weekend_open_time_raw | default('', true)
+        | string | trim).split(':') -%}
+    {%- if (wd_parts | length) in [2, 3]
+           and (we_parts | length) in [2, 3] -%}
+      {%- set wd_h = wd_parts[0] | int(-1) -%}
+      {%- set wd_m = wd_parts[1] | int(-1) -%}
+      {%- set wd_s = (wd_parts[2] | float(-1))
+          if (wd_parts | length) == 3 else 0.0 -%}
+      {%- set we_h = we_parts[0] | int(-1) -%}
+      {%- set we_m = we_parts[1] | int(-1) -%}
+      {%- set we_s = (we_parts[2] | float(-1))
+          if (we_parts | length) == 3 else 0.0 -%}
+      {%- if wd_h >= 0 and wd_h <= 23 and wd_m >= 0 and wd_m <= 59
+             and wd_s >= 0 and wd_s < 60 and we_h >= 0 and we_h <= 23
+             and we_m >= 0 and we_m <= 59 and we_s >= 0 and we_s < 60 -%}
+        {%- set wd_sec = (wd_h * 3600) + (wd_m * 60) + wd_s -%}
+        {%- set we_sec = (we_h * 3600) + (we_m * 60) + we_s -%}
+        {{ [wd_sec, we_sec] | min }}
+      {%- else -%}
+        -1.0
+      {%- endif -%}
+    {%- else -%}
+      -1.0
+    {%- endif -%}
 
 triggers:
   - trigger: time
@@ -753,6 +783,92 @@ actions:
                                                         seconds: >-
                                                           {{ [(moving_wait_deadline_ts | float(0))
                                                               - now().timestamp(), 0.001] | max }}
+                                          - if:
+                                              - condition: template
+                                                alias: >-
+                                                  Moving wait wakeup limit reached before
+                                                  curtain open deadline
+                                                value_template: >-
+                                                  {{ now().timestamp()
+                                                     < (moving_wait_deadline_ts | float(0)) }}
+                                              - condition: not
+                                                alias: >-
+                                                  No curtain is unavailable, unknown,
+                                                  or missing
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input curtains
+                                                    match: any
+                                                    state:
+                                                      - unavailable
+                                                      - unknown
+                                              - condition: state
+                                                alias: At least one curtain is still closing
+                                                entity_id: !input curtains
+                                                match: any
+                                                state: "closing"
+                                              - condition: not
+                                                alias: >-
+                                                  Automation override is not active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input automation_override
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                              - condition: not
+                                                alias: No blocking entity is active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blocking_entities
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                            then:
+                                              - wait_for_trigger:
+                                                  - trigger: state
+                                                    id: control_active
+                                                    enabled: "{{ has_automation_override }}"
+                                                    entity_id: !input automation_override
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                  - trigger: state
+                                                    id: blocker_active
+                                                    enabled: "{{ has_blocking_entities }}"
+                                                    entity_id: !input blocking_entities
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                timeout:
+                                                  seconds: >-
+                                                    {{ [(moving_wait_deadline_ts | float(0))
+                                                        - now().timestamp(), 0.001] | max }}
+                                                continue_on_timeout: true
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Override or blocker became active or
+                                                      offline while waiting out moving curtain
+                                                      deadline
+                                                    value_template: >-
+                                                      {{ wait.trigger is not none
+                                                         and wait.trigger.id in [
+                                                           'control_active',
+                                                           'blocker_active'
+                                                         ] }}
+                                                then:
+                                                  - stop: >-
+                                                      Automation override or blocking entity
+                                                      became active or offline while waiting
+                                                      out moving curtain deadline; stopping
+                                                      curtain open.
                                           - if:
                                               - condition: not
                                                 alias: >-
@@ -1284,6 +1400,91 @@ actions:
                                                           {{ [(moving_wait_deadline_ts | float(0))
                                                               - now().timestamp(), 0.001] | max }}
                                           - if:
+                                              - condition: template
+                                                alias: >-
+                                                  Moving wait wakeup limit reached before
+                                                  blind open deadline
+                                                value_template: >-
+                                                  {{ now().timestamp()
+                                                     < (moving_wait_deadline_ts | float(0)) }}
+                                              - condition: not
+                                                alias: >-
+                                                  No blind is unavailable, unknown, or missing
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blinds
+                                                    match: any
+                                                    state:
+                                                      - unavailable
+                                                      - unknown
+                                              - condition: state
+                                                alias: At least one blind is still closing
+                                                entity_id: !input blinds
+                                                match: any
+                                                state: "closing"
+                                              - condition: not
+                                                alias: >-
+                                                  Automation override is not active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input automation_override
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                              - condition: not
+                                                alias: No blocking entity is active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blocking_entities
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                            then:
+                                              - wait_for_trigger:
+                                                  - trigger: state
+                                                    id: control_active
+                                                    enabled: "{{ has_automation_override }}"
+                                                    entity_id: !input automation_override
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                  - trigger: state
+                                                    id: blocker_active
+                                                    enabled: "{{ has_blocking_entities }}"
+                                                    entity_id: !input blocking_entities
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                timeout:
+                                                  seconds: >-
+                                                    {{ [(moving_wait_deadline_ts | float(0))
+                                                        - now().timestamp(), 0.001] | max }}
+                                                continue_on_timeout: true
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Override or blocker became active or
+                                                      offline while waiting out moving blind
+                                                      deadline
+                                                    value_template: >-
+                                                      {{ wait.trigger is not none
+                                                         and wait.trigger.id in [
+                                                           'control_active',
+                                                           'blocker_active'
+                                                         ] }}
+                                                then:
+                                                  - stop: >-
+                                                      Automation override or blocking entity
+                                                      became active or offline while waiting
+                                                      out moving blind deadline; stopping
+                                                      blind open.
+                                          - if:
                                               - condition: not
                                                 alias: >-
                                                   No blind is unavailable, unknown, or missing
@@ -1741,36 +1942,11 @@ actions:
                             {%- elif rising is sameas false -%}
                               true
                             {%- else -%}
-                              {%- set wd_parts = (weekday_open_time_raw | default('', true)
-                                  | string | trim).split(':') -%}
-                              {%- set we_parts = (weekend_open_time_raw | default('', true)
-                                  | string | trim).split(':') -%}
-                              {%- if (wd_parts | length) in [2, 3]
-                                     and (we_parts | length) in [2, 3] -%}
-                                {%- set wd_h = wd_parts[0] | int(-1) -%}
-                                {%- set wd_m = wd_parts[1] | int(-1) -%}
-                                {%- set wd_s = (wd_parts[2] | float(-1))
-                                    if (wd_parts | length) == 3 else 0.0 -%}
-                                {%- set we_h = we_parts[0] | int(-1) -%}
-                                {%- set we_m = we_parts[1] | int(-1) -%}
-                                {%- set we_s = (we_parts[2] | float(-1))
-                                    if (we_parts | length) == 3 else 0.0 -%}
-                                {%- if wd_h >= 0 and wd_h <= 23 and wd_m >= 0 and wd_m <= 59
-                                       and wd_s >= 0 and wd_s < 60 and we_h >= 0 and we_h <= 23
-                                       and we_m >= 0 and we_m <= 59 and we_s >= 0 and we_s < 60 -%}
-                                  {%- set wd_sec = (wd_h * 3600) + (wd_m * 60) + wd_s -%}
-                                  {%- set we_sec = (we_h * 3600) + (we_m * 60) + we_s -%}
-                                  {%- set min_open_sec = [wd_sec, we_sec] | min -%}
-                                  {%- set n = now() -%}
-                                  {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
-                                      + n.second + (n.microsecond / 1000000) -%}
-                                  {{ cur_sec < min_open_sec }}
-                                {%- else -%}
-                                  false
-                                {%- endif -%}
-                              {%- else -%}
-                                false
-                              {%- endif -%}
+                              {%- set min_open_sec = earliest_open_sec | float(-1.0) -%}
+                              {%- set n = now() -%}
+                              {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
+                                  + n.second + (n.microsecond / 1000000) -%}
+                              {{ min_open_sec >= 0 and cur_sec < min_open_sec }}
                             {%- endif -%}
                           {%- endif -%}
                     then:
@@ -1894,6 +2070,92 @@ actions:
                                                           {{ [(moving_wait_deadline_ts | float(0))
                                                               - now().timestamp(), 0.001] | max }}
                                           - if:
+                                              - condition: template
+                                                alias: >-
+                                                  Moving wait wakeup limit reached before
+                                                  curtain close deadline
+                                                value_template: >-
+                                                  {{ now().timestamp()
+                                                     < (moving_wait_deadline_ts | float(0)) }}
+                                              - condition: not
+                                                alias: >-
+                                                  No curtain is unavailable, unknown,
+                                                  or missing
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input curtains
+                                                    match: any
+                                                    state:
+                                                      - unavailable
+                                                      - unknown
+                                              - condition: state
+                                                alias: At least one curtain is still opening
+                                                entity_id: !input curtains
+                                                match: any
+                                                state: "opening"
+                                              - condition: not
+                                                alias: >-
+                                                  Automation override is not active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input automation_override
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                              - condition: not
+                                                alias: No blocking entity is active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blocking_entities
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                            then:
+                                              - wait_for_trigger:
+                                                  - trigger: state
+                                                    id: control_active
+                                                    enabled: "{{ has_automation_override }}"
+                                                    entity_id: !input automation_override
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                  - trigger: state
+                                                    id: blocker_active
+                                                    enabled: "{{ has_blocking_entities }}"
+                                                    entity_id: !input blocking_entities
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                timeout:
+                                                  seconds: >-
+                                                    {{ [(moving_wait_deadline_ts | float(0))
+                                                        - now().timestamp(), 0.001] | max }}
+                                                continue_on_timeout: true
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Override or blocker became active or
+                                                      offline while waiting out moving curtain
+                                                      deadline
+                                                    value_template: >-
+                                                      {{ wait.trigger is not none
+                                                         and wait.trigger.id in [
+                                                           'control_active',
+                                                           'blocker_active'
+                                                         ] }}
+                                                then:
+                                                  - stop: >-
+                                                      Automation override or blocking entity
+                                                      became active or offline while waiting
+                                                      out moving curtain deadline; stopping
+                                                      curtain close.
+                                          - if:
                                               - condition: not
                                                 alias: >-
                                                   No curtain is unavailable, unknown,
@@ -1984,36 +2246,11 @@ actions:
                                                     {%- elif rising is sameas false -%}
                                                       true
                                                     {%- else -%}
-                                                      {%- set wd_parts = (weekday_open_time_raw | default('', true)
-                                                          | string | trim).split(':') -%}
-                                                      {%- set we_parts = (weekend_open_time_raw | default('', true)
-                                                          | string | trim).split(':') -%}
-                                                      {%- if (wd_parts | length) in [2, 3]
-                                                             and (we_parts | length) in [2, 3] -%}
-                                                        {%- set wd_h = wd_parts[0] | int(-1) -%}
-                                                        {%- set wd_m = wd_parts[1] | int(-1) -%}
-                                                        {%- set wd_s = (wd_parts[2] | float(-1))
-                                                            if (wd_parts | length) == 3 else 0.0 -%}
-                                                        {%- set we_h = we_parts[0] | int(-1) -%}
-                                                        {%- set we_m = we_parts[1] | int(-1) -%}
-                                                        {%- set we_s = (we_parts[2] | float(-1))
-                                                            if (we_parts | length) == 3 else 0.0 -%}
-                                                        {%- if wd_h >= 0 and wd_h <= 23 and wd_m >= 0 and wd_m <= 59
-                                                               and wd_s >= 0 and wd_s < 60 and we_h >= 0 and we_h <= 23
-                                                               and we_m >= 0 and we_m <= 59 and we_s >= 0 and we_s < 60 -%}
-                                                          {%- set wd_sec = (wd_h * 3600) + (wd_m * 60) + wd_s -%}
-                                                          {%- set we_sec = (we_h * 3600) + (we_m * 60) + we_s -%}
-                                                          {%- set min_open_sec = [wd_sec, we_sec] | min -%}
-                                                          {%- set n = now() -%}
-                                                          {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
-                                                              + n.second + (n.microsecond / 1000000) -%}
-                                                          {{ cur_sec < min_open_sec }}
-                                                        {%- else -%}
-                                                          false
-                                                        {%- endif -%}
-                                                      {%- else -%}
-                                                        false
-                                                      {%- endif -%}
+                                                      {%- set min_open_sec = earliest_open_sec | float(-1.0) -%}
+                                                      {%- set n = now() -%}
+                                                      {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
+                                                          + n.second + (n.microsecond / 1000000) -%}
+                                                      {{ min_open_sec >= 0 and cur_sec < min_open_sec }}
                                                     {%- endif -%}
                                                   {%- endif -%}
                                             then: []
@@ -2453,6 +2690,91 @@ actions:
                                                           {{ [(moving_wait_deadline_ts | float(0))
                                                               - now().timestamp(), 0.001] | max }}
                                           - if:
+                                              - condition: template
+                                                alias: >-
+                                                  Moving wait wakeup limit reached before
+                                                  blind close deadline
+                                                value_template: >-
+                                                  {{ now().timestamp()
+                                                     < (moving_wait_deadline_ts | float(0)) }}
+                                              - condition: not
+                                                alias: >-
+                                                  No blind is unavailable, unknown, or missing
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blinds
+                                                    match: any
+                                                    state:
+                                                      - unavailable
+                                                      - unknown
+                                              - condition: state
+                                                alias: At least one blind is still opening
+                                                entity_id: !input blinds
+                                                match: any
+                                                state: "opening"
+                                              - condition: not
+                                                alias: >-
+                                                  Automation override is not active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input automation_override
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                              - condition: not
+                                                alias: No blocking entity is active or offline
+                                                conditions:
+                                                  - condition: state
+                                                    entity_id: !input blocking_entities
+                                                    match: any
+                                                    state:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                            then:
+                                              - wait_for_trigger:
+                                                  - trigger: state
+                                                    id: control_active
+                                                    enabled: "{{ has_automation_override }}"
+                                                    entity_id: !input automation_override
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                  - trigger: state
+                                                    id: blocker_active
+                                                    enabled: "{{ has_blocking_entities }}"
+                                                    entity_id: !input blocking_entities
+                                                    to:
+                                                      - "on"
+                                                      - unknown
+                                                      - unavailable
+                                                timeout:
+                                                  seconds: >-
+                                                    {{ [(moving_wait_deadline_ts | float(0))
+                                                        - now().timestamp(), 0.001] | max }}
+                                                continue_on_timeout: true
+                                              - if:
+                                                  - condition: template
+                                                    alias: >-
+                                                      Override or blocker became active or
+                                                      offline while waiting out moving blind
+                                                      deadline
+                                                    value_template: >-
+                                                      {{ wait.trigger is not none
+                                                         and wait.trigger.id in [
+                                                           'control_active',
+                                                           'blocker_active'
+                                                         ] }}
+                                                then:
+                                                  - stop: >-
+                                                      Automation override or blocking entity
+                                                      became active or offline while waiting
+                                                      out moving blind deadline; stopping
+                                                      blind close.
+                                          - if:
                                               - condition: not
                                                 alias: >-
                                                   No blind is unavailable, unknown, or missing
@@ -2542,36 +2864,11 @@ actions:
                                                     {%- elif rising is sameas false -%}
                                                       true
                                                     {%- else -%}
-                                                      {%- set wd_parts = (weekday_open_time_raw | default('', true)
-                                                          | string | trim).split(':') -%}
-                                                      {%- set we_parts = (weekend_open_time_raw | default('', true)
-                                                          | string | trim).split(':') -%}
-                                                      {%- if (wd_parts | length) in [2, 3]
-                                                             and (we_parts | length) in [2, 3] -%}
-                                                        {%- set wd_h = wd_parts[0] | int(-1) -%}
-                                                        {%- set wd_m = wd_parts[1] | int(-1) -%}
-                                                        {%- set wd_s = (wd_parts[2] | float(-1))
-                                                            if (wd_parts | length) == 3 else 0.0 -%}
-                                                        {%- set we_h = we_parts[0] | int(-1) -%}
-                                                        {%- set we_m = we_parts[1] | int(-1) -%}
-                                                        {%- set we_s = (we_parts[2] | float(-1))
-                                                            if (we_parts | length) == 3 else 0.0 -%}
-                                                        {%- if wd_h >= 0 and wd_h <= 23 and wd_m >= 0 and wd_m <= 59
-                                                               and wd_s >= 0 and wd_s < 60 and we_h >= 0 and we_h <= 23
-                                                               and we_m >= 0 and we_m <= 59 and we_s >= 0 and we_s < 60 -%}
-                                                          {%- set wd_sec = (wd_h * 3600) + (wd_m * 60) + wd_s -%}
-                                                          {%- set we_sec = (we_h * 3600) + (we_m * 60) + we_s -%}
-                                                          {%- set min_open_sec = [wd_sec, we_sec] | min -%}
-                                                          {%- set n = now() -%}
-                                                          {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
-                                                              + n.second + (n.microsecond / 1000000) -%}
-                                                          {{ cur_sec < min_open_sec }}
-                                                        {%- else -%}
-                                                          false
-                                                        {%- endif -%}
-                                                      {%- else -%}
-                                                        false
-                                                      {%- endif -%}
+                                                      {%- set min_open_sec = earliest_open_sec | float(-1.0) -%}
+                                                      {%- set n = now() -%}
+                                                      {%- set cur_sec = (n.hour * 3600) + (n.minute * 60)
+                                                          + n.second + (n.microsecond / 1000000) -%}
+                                                      {{ min_open_sec >= 0 and cur_sec < min_open_sec }}
                                                     {%- endif -%}
                                                   {%- endif -%}
                                             then: []
