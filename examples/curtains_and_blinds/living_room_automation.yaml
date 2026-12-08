@@ -1,0 +1,31 @@
+- id: curtains_and_blinds_living_room
+  alias: Living Room Curtains and Blinds
+  description: >
+    Example Curtains & Blinds automation opening curtains and tilting blinds on
+    a weekday/weekend morning schedule (unless the home alarm is armed away)
+    and closing them when sun elevation crosses below -0.833 degrees.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/curtains_and_blinds.yaml
+    input:
+      curtains:
+        - cover.living_room_curtains
+      blinds:
+        - cover.living_room_blinds
+      workday_sensor: binary_sensor.workday
+      weekday_open_time: "08:00:00"
+      weekend_open_time: "09:00:00"
+      blind_open_tilt: 50
+      close_sun_elevation: -0.833
+      blind_close_tilt: 100
+      retry_count: 3
+      retry_interval:
+        hours: 0
+        minutes: 7
+        seconds: 30
+      open_conditions:
+        - condition: not
+          conditions:
+            - condition: state
+              entity_id: alarm_control_panel.home_alarm
+              state: armed_away
