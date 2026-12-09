@@ -7,7 +7,7 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ## [1.0.1]
 
-- Example notify ID replaced with a placeholder (#11). No behaviour change.
+- Personal example IDs in the input descriptions replaced with placeholders (#11). No behaviour change.
 
 ---
 

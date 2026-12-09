@@ -24,7 +24,7 @@ blueprint:
           description: >
             The proximity distance entity for the tracked person. Accepts
             both proximity domain entities and sensor domain distance
-            entities (e.g. sensor.lan_proximity_to_home_lan_nguyen_distance).
+            entities (e.g. sensor.<person>_distance).
           selector:
             entity:
               domain:
