@@ -41,8 +41,11 @@ Format: `[version] — date — summary`, followed by itemized changes.
   5. Review this CHANGELOG from `3.0.8` to `3.6.2` for behaviour changes since
      the lights-only variant branched, especially `3.5.0`, which keeps existing
      brightness on already-on lights.
-  6. After migrating, reload automations, check for a persistent notification
-     titled `"WITB+ Actions: Config Warning"`, and fix anything it lists.
+  6. After migrating, check for a `"WITB+ Actions: Config Warning"` persistent
+     notification after the next Home Assistant restart and fix anything it
+     lists. The config check runs only when Home Assistant starts and only if
+     `startup_cleanup` is on (default); reloading automations does not run it,
+     and if `startup_cleanup` is off, the check never runs.
 
 ---
 

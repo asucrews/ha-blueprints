@@ -57,4 +57,4 @@ New setups should use `witb_plus_actions_lights_fan.yaml` with fan targets and h
 5. If soft-off (`lights_soft_off_enabled`) or off-verification (`lights_off_verify_enabled`) is used, set `cooldown_timer` and set `cooldown_duration` to at least 6 seconds (otherwise startup validation posts a Config Warning).
 6. Keep every other input as it is (same keys and defaults; new optional inputs `manual_off_hold_release` and the on-verify group `lights_on_verification` default to off or the previous behaviour).
 7. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2` for behaviour changes, especially `3.5.0`, which keeps existing brightness.
-8. After migrating, reload automations, check for a `"WITB+ Actions: Config Warning"` persistent notification, and fix anything it lists.
+8. After migrating, check for a `"WITB+ Actions: Config Warning"` persistent notification after the next Home Assistant restart and fix anything it lists. The config check runs only when Home Assistant starts and only if `startup_cleanup` is on (default); reloading automations does not run it, and if `startup_cleanup` is off, the check never runs.

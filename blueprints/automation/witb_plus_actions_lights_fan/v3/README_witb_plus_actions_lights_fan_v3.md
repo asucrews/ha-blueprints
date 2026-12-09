@@ -335,9 +335,11 @@ Notes:
 >    `lights_on_verification`) default to off or the previous behaviour.
 > 5. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2`
 >    for behaviour changes, especially `3.5.0`, which keeps existing brightness.
-> 6. After migrating, reload automations, check for a
->    `"WITB+ Actions: Config Warning"` persistent notification, and fix anything
->    it lists.
+> 6. After migrating, check for a `"WITB+ Actions: Config Warning"` persistent
+>    notification after the next Home Assistant restart and fix anything it
+>    lists. The config check runs only when Home Assistant starts and only if
+>    `startup_cleanup` is on (default); reloading automations does not run it,
+>    and if `startup_cleanup` is off, the check never runs.
 
 > **Note:** The companion `witb_plus_actions_cleanup` blueprint is still recommended
 > as belt-and-suspenders but is no longer the primary safety net in v3.

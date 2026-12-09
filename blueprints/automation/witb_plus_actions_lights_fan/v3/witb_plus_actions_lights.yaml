@@ -34,9 +34,12 @@ blueprint:
         • Review CHANGELOG_witb_plus_actions_lights_fan.md from 3.0.8 to 3.6.2
           for behaviour changes, especially 3.5.0, which keeps existing
           brightness.
-        • After migrating, reload automations, check for a persistent
-          notification titled "WITB+ Actions: Config Warning", and fix anything
-          it lists.
+        • After migrating, check for a persistent notification titled
+          "WITB+ Actions: Config Warning" after the next Home Assistant restart
+          and fix anything it lists. The config check runs only when Home
+          Assistant starts and only if startup_cleanup is on (default);
+          reloading automations does not run it, and if startup_cleanup is off,
+          the check never runs.
 
     Lights-only action orchestrator for a WITB+ room. Identical to the
     Lights + Fan blueprint but with all fan inputs and logic removed.
