@@ -40,7 +40,7 @@ Re-save the automation instance in the UI after deploying to wire up the new `ga
 - `README.md` — setup and usage documentation
 
 ### Root Cause (from trace `2026-03-15T20:40:10`)
-Automation triggered via WiFi backup (`binary_sensor.lan_s_esphome_ct_node_status` came online). Reached `choose/2/conditions/3` and failed because `person.lan_nguyen` was `home`. Node had been offline since `05:17:16`, missing the BLE rising edge. WiFi backup branch could not recover the departure because the `not_home` gate blocked it.
+Automation triggered via WiFi backup (`binary_sensor.<node>_status` came online). Reached `choose/2/conditions/3` and failed because `person.<tracked_person>` was `home`. Node had been offline since `05:17:16`, missing the BLE rising edge. WiFi backup branch could not recover the departure because the `not_home` gate blocked it.
 
 ### Use Cases Resolved
 - UC2 (departing via BLE) ✅

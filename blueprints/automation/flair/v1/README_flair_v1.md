@@ -1,10 +1,10 @@
 # README — flair v1
 
 **Blueprint:** `flair.yaml`
-**Version:** 1.1.0 (see `CHANGELOG_flair.md`)
+**Version:** 1.1.1 (see `CHANGELOG_flair.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/flair/v1/flair.yaml`
-**Author:** Jeremy Crews
+**Author:** asucrews
 **Min HA version:** 2026.3.0
 
 ---

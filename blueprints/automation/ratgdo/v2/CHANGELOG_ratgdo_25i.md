@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [2.2.1]
+
+- Author set to the public handle (#11). No behaviour change.
+
+---
+
 ## Unreleased
 
 - source_url fixed (metadata only; no behaviour or version change).

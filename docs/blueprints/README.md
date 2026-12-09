@@ -27,15 +27,15 @@ This folder contains implementation-focused documentation for the active bluepri
 | `curtains_and_blinds.yaml` | automation | `v1.0.0` | `2024.10.0` | `curtains_and_blinds.md` |
 | `holiday_lights.yaml` | automation | `v1.0.1` | `2024.10.0` | `holiday_lights.md` |
 | `zooz_zen37_remote.yaml` | automation | `v1.0.0` | `2024.10.0` | `zooz_zen37_remote.md` |
-| `air_purifier.yaml` | automation | `v1.1.1` | `2026.3.0` | [`air_purifier.md`](./air_purifier.md) |
+| `air_purifier.yaml` | automation | `v1.1.2` | `2026.3.0` | [`air_purifier.md`](./air_purifier.md) |
 | `camera_person_alert.yaml` | automation | `v1.3.0` | `2024.10.0` | [`camera_person_alert.md`](./camera_person_alert.md) |
-| `flair.yaml` | automation | `v1.1.0` | `2026.3.0` | [`flair.md`](./flair.md) |
+| `flair.yaml` | automation | `v1.1.1` | `2026.3.0` | [`flair.md`](./flair.md) |
 | `hvac_smart_vent_by_room_temp.yaml` | automation | `v1.0.0` | not declared | [`hvac_smart_vent_by_room_temp.md`](./hvac_smart_vent_by_room_temp.md) |
 | `lux_sensor_sync.yaml` | automation | `v1.1.0` | `2024.4.0` | [`lux_sensor_sync.md`](./lux_sensor_sync.md) |
-| `ratgdo_2.5i.yaml` | automation | `v2.1.1` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
-| `ratgdo_25i.yaml` | automation | `v2.2.0` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
-| `proximity_garage_opener.yaml` | automation | `v1.0.0` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
-| `proximity_test.yaml` | automation | `v1.0.0` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
+| `ratgdo_2.5i.yaml` | automation | `v2.1.2` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
+| `ratgdo_25i.yaml` | automation | `v2.2.1` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
+| `proximity_garage_opener.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
+| `proximity_test.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
 | `witb_plus_actions_lights.yaml` | automation | `v3.0.3` | `2026.3.0` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) |
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.1` | `2026.3.0` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.0` | not declared | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
@@ -155,7 +155,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 27. [Ratgdo 2.5i](./ratgdo.md)
     - Source (current): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
-    - Legacy v2.1.1: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
+    - Legacy v2.1.2: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
 
 28. [Proximity Garage Opener & Proximity Test](./real_automatic_garage_door_opener.md)
     - Sources: `blueprints/automation/real_automatic_garage_door_opener/v1/proximity_garage_opener.yaml`, `blueprints/automation/real_automatic_garage_door_opener/v1/proximity_test.yaml`

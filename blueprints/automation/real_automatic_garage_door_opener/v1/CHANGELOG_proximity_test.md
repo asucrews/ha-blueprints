@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.1]
+
+- Personal example IDs in the input descriptions replaced with placeholders (#11). No behaviour change.
+
+---
+
 ## [1.0.0] — Initial recorded release
 
 - Recorded version `1.0.0` in blueprint `name` and description `Version:` header (metadata only, no behaviour change (#14)).

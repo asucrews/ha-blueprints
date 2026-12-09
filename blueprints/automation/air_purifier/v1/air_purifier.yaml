@@ -1,12 +1,12 @@
 blueprint:
-  name: "Air Purifier Group Reconciler (1.1.1)"
+  name: "Air Purifier Group Reconciler (1.1.2)"
   description: >
-    Version: 1.1.1 — see CHANGELOG_air_purifier.md for full version history.
+    Version: 1.1.2 — see CHANGELOG_air_purifier.md for full version history.
 
     2x daily boost schedule with self-correction on boundaries, startup, and every 5 minutes.
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/air_purifier/v1/air_purifier.yaml
   domain: automation
-  author: Jeremy
+  author: asucrews
   homeassistant:
     min_version: 2026.3.0
   input:
