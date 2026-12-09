@@ -5,6 +5,12 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
 
 ---
 
+## [2.1.2]
+
+- Author set to the public handle (#11); changelog reference in description updated from `CHANGELOG_ratgdo_v2.md` to `CHANGELOG_ratgdo.md` (#42). No behaviour change.
+
+---
+
 ## Unreleased
 
 - source_url fixed (metadata only; no behaviour or version change).

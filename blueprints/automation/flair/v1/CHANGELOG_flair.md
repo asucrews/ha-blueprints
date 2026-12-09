@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.1]
+
+- Author set to the public handle (#11). No behaviour change.
+
+---
+
 ## [1.1.0] — Vacancy delay
 
 ### Added

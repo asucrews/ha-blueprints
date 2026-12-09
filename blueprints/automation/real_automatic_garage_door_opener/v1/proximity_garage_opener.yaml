@@ -1,7 +1,7 @@
 blueprint:
-  name: "Proximity Garage Opener (1.0.0)"
+  name: "Proximity Garage Opener (1.0.1)"
   description: >
-    Version: 1.0.0 — see CHANGELOG_proximity_garage_opener.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_proximity_garage_opener.md for full version history.
 
     Opens the garage door when a tracked person approaches within a configured
     distance, confirmed by a Car Tag iBeacon binary sensor. Sends a notification
@@ -153,7 +153,7 @@ blueprint:
           name: Notify Service (override)
           description: >
             Optional. Override device above with a specific notify service,
-            e.g. notify.mobile_app_jeremy_iphone. Leave blank to use the
+            e.g. notify.mobile_app_<your_phone>. Leave blank to use the
             device selected above.
           default: ""
           selector:

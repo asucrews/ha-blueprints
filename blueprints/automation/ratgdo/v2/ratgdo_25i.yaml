@@ -1,7 +1,7 @@
 blueprint:
-  name: Ratgdo 2.5i (2.2.0)
+  name: Ratgdo 2.5i (2.2.1)
   description: |
-    Version: 2.2.0 — see CHANGELOG_ratgdo_25i.md for full version history.
+    Version: 2.2.1 — see CHANGELOG_ratgdo_25i.md for full version history.
 
     Garage door mechanics automation for Ratgdo 2.5i devices.
 
@@ -18,7 +18,7 @@ blueprint:
     min_version: 2024.6.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/ratgdo/v2/ratgdo_25i.yaml
-  author: Jeremy Crews
+  author: asucrews
   input:
     required_entities:
       name: Required Entities

@@ -1,6 +1,6 @@
 # Air Purifier Group Reconciler
 
-Implementation documentation for `air_purifier.yaml` (`v1.1.1`).
+Implementation documentation for `air_purifier.yaml` (`v1.1.2`).
 
 ## Scope
 
@@ -43,5 +43,5 @@ Keeps a group of `fan` entities synchronized to two daily boost windows:
 ## Setup Order
 
 1. Install `blueprints/automation/air_purifier/v1/air_purifier.yaml`.
-2. Create an automation from `Air Purifier Group Reconciler (1.1.1)`.
+2. Create an automation from `Air Purifier Group Reconciler (1.1.2)`.
 3. Select the target `fan.*` entities (for example `fan.example_purifier`) and configure the two daily boost windows, `boost_percentage`, and `return_preset_mode`.

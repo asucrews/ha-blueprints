@@ -1,9 +1,9 @@
 # Ratgdo 2.5i Blueprint
 
-**Version:** 2.1.1
+**Version:** 2.1.2
 **Domain:** automation
 **Minimum HA Version:** 2024.6.0
-**Author:** Jeremy Crews
+**Author:** asucrews
 **Source:** [ratgdo_2.5i.yaml](https://raw.githubusercontent.com/asucrews/ha-blueprints/main/automations/ratgdo_2.5i/ratgdo_2.5i.yaml)
 
 ---
