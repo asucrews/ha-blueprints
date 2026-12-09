@@ -1,7 +1,7 @@
 blueprint:
-  name: Z-Wave Plus 700/800 Series S2 ZEN 71/72/76/77 Switches
+  name: Z-Wave Plus 700/800 Series S2 ZEN 71/72/76/77 Switches (1.0.0)
   description: |
-    Version: v1.
+    Version: 1.0.0 — see CHANGELOG_zooz_all_light_switch_modified.md for full version history.
 
     Button-event mapper for Zooz ZEN71/ZEN72/ZEN76/ZEN77 switches and dimmers
     on Z-Wave JS.

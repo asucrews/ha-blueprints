@@ -1,6 +1,8 @@
 blueprint:
-  name: "Proximity Test"
+  name: "Proximity Test (1.0.0)"
   description: >
+    Version: 1.0.0 — see CHANGELOG_proximity_test.md for full version history.
+
     Test blueprint for validating proximity trigger reliability.
     Sends a notification on approach and departure only — no garage
     door, no Car Tag gate. Supports both proximity domain entities

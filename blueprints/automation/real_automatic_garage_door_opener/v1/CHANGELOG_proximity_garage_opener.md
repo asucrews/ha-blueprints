@@ -1,0 +1,11 @@
+# CHANGELOG — Proximity Garage Opener
+
+All notable changes to `proximity_garage_opener.yaml` are documented here.
+Versioning follows [Semantic Versioning](https://semver.org/).
+
+---
+
+## [1.0.0] — Initial recorded release
+
+- Recorded version `1.0.0` in blueprint `name` and description `Version:` header (metadata only, no behaviour change (#14)).
+- Opens the garage door when a tracked person approaches within `distance_threshold`, confirmed by a Car Tag iBeacon sensor, with a one-shot arrival latch, cooldown, and notification.

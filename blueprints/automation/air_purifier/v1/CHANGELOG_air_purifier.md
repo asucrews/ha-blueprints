@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.1]
+
+- Added `Version: 1.1.1` header line to blueprint description and updated blueprint `name` from `(1.1.0)` to `(1.1.1)` (metadata only, no behaviour change (#14)).
+
+---
+
 ## [1.1.0] — Unreleased
 
 ### Fixed
