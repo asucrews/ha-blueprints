@@ -1,15 +1,16 @@
 # Smart Night Light v1
 
-Motion-activated night light automation with pre-turn-on illuminance gating, level-based motion-clear hold extension, state-based manual override detection, and a post-off cooldown — designed for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities or packages are required.
+Motion-activated night light automation with pre-turn-on illuminance gating, level-based motion-clear hold extension, state-based manual override detection, and a post-off cooldown — designed for a night light with built-in motion and illuminance sensors, e.g. Third Reality 3RSNL02043Z. No helper entities or packages are required; optional `input_number` helpers can override any tunable setting for dashboard control.
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.4.1`).
+- `smart_night_light.yaml` — automation blueprint (`v1.5.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
 
-- **Trigger:** Fires when `motion_sensor` transitions to `on` (`motion`), or when numeric `illuminance_sensor` stays at or below `lux_threshold` for `3 s` (`dark`) while `motion_sensor` is `on`. Runs in `mode: single` with `max_exceeded: silent` so an active cycle and its post-off cooldown never overlap or restart (ongoing motion is tracked inside the loop and dropped triggers are intentional).
+- **Trigger:** Fires when `motion_sensor` transitions to `on` (`motion`), or when numeric `illuminance_sensor` stays at or below the resolved `lux_threshold` (reading `lux_threshold_helper` live when configured and valid) for `3 s` (`dark`) while `motion_sensor` is `on`. Runs in `mode: single` with `max_exceeded: silent` so an active cycle and its post-off cooldown never overlap or restart (ongoing motion is tracked inside the loop and dropped triggers are intentional).
+- **Helper resolution (`v1.5.0`):** Each of the 7 tunable settings has an optional `input_number` helper. When a helper is set, numeric, and within its valid range (and within the light's `min_color_temp_kelvin`..`max_color_temp_kelvin` range for colour temperature), it overrides the fallback typed input; otherwise (`""`, `unknown`, `unavailable`, or out of range) the fallback value is used. Motion cycles read the helpers at run start in top-level `variables`, so a mid-cycle change takes effect on the next cycle.
 - **Conditions (before switching on):**
   - `light_entity` is `off` (if already `on`, manual control wins and nothing runs).
   - `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) with `color_temp_kelvin` within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
@@ -30,6 +31,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 - **Start:** at the window start (or after a Home Assistant restart or an automation save/reload inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
 - **During:** motion (or going dark while motion is `on` and `light_entity` has been `off` for at least `30 s`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
 - **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
+- **Live helper updates (`v1.5.0`):** inside an active window, changing `always_on_brightness_pct_helper` or `color_temp_kelvin_helper` (`ao_setting_changed`) checks whether an `on` light still matches the always-on level computed from the old resolved values (using `old_state.state` for the changed helper and the current resolved value for the other setting); if owned, the new always-on brightness and colour temperature are applied immediately. Outside the window, when the light is `off`, or when manually overridden, the change does nothing.
 - **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
 - **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
 
@@ -58,7 +60,66 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 ## Known Limits
 
-An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
+- An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
+- Recovery adoption on restart or reload matches the current resolved motion level. A light left on by a cut-off cycle after the brightness or colour helper changed is not adopted and stays on until it is turned off.
+- An always-on helper change during an active run or cooldown is dropped (`mode: single`). The light may then stay on past the window end.
+
+## Dashboard Helpers (optional, v1.5.0)
+
+No helpers are required — every `*_helper` input defaults to `""` and falls back to the typed setting. If you want to adjust settings from a dashboard, add an `input_number` package (example for a generic hallway night light):
+
+```yaml
+input_number:
+  hallway_night_light_lux_threshold:
+    name: Hallway Night Light Lux Threshold
+    min: 0
+    max: 1000
+    step: 1
+    unit_of_measurement: lx
+    mode: box
+  hallway_night_light_brightness:
+    name: Hallway Night Light Brightness
+    min: 1
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
+  hallway_night_light_always_on_brightness:
+    name: Hallway Night Light Always-On Brightness
+    min: 1
+    max: 100
+    step: 1
+    unit_of_measurement: "%"
+    mode: slider
+  hallway_night_light_color_temp_kelvin:
+    name: Hallway Night Light Colour Temperature
+    min: 2000
+    max: 6500
+    step: 100
+    unit_of_measurement: K
+    mode: box
+  hallway_night_light_on_time:
+    name: Hallway Night Light On-Time
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: min
+    mode: box
+  hallway_night_light_cooldown:
+    name: Hallway Night Light Cooldown
+    min: 0
+    max: 3600
+    step: 1
+    unit_of_measurement: s
+    mode: box
+  hallway_night_light_safety_timeout:
+    name: Hallway Night Light Safety Timeout
+    min: 1
+    max: 1440
+    step: 1
+    unit_of_measurement: min
+    mode: box
+```
 
 ## Key Inputs
 
@@ -67,12 +128,18 @@ An external command during an active cycle that restores the exact same brightne
 | `light_entity` | `light` | — | Night light entity to control |
 | `motion_sensor` | `binary_sensor` (`motion`) | — | Motion sensor that triggers and extends the light |
 | `illuminance_sensor` | `sensor` (`illuminance`) | — | Illuminance sensor checked before turn-on (`unknown`/`unavailable` counts as dark) |
-| `lux_threshold` | `number` (`lx`) | `3` | Maximum illuminance allowed to turn on (`unknown`/`unavailable` counts as dark) |
-| `brightness_pct` | `number` (`%`) | `30` | Brightness percentage on turn-on |
-| `color_temp_kelvin` | `color_temp` (`kelvin`) | `2200` | Colour temperature in Kelvin on turn-on |
-| `on_time` | `duration` | `00:02:00` | Motion-clear delay before turning off |
-| `cooldown` | `duration` | `00:00:05` | Post-off cooldown delay |
-| `safety_timeout` | `duration` | `00:30:00` | Maximum on-time if motion never clears (minimum effective `10 s`) |
+| `lux_threshold` | `number` (`lx`) | `3` | Fallback maximum illuminance allowed to turn on (`unknown`/`unavailable` counts as dark) |
+| `lux_threshold_helper` | `input_number` (`lx`) | `""` | Optional helper overriding `lux_threshold` (`0–1000`) |
+| `brightness_pct` | `number` (`%`) | `30` | Fallback brightness percentage on turn-on |
+| `brightness_pct_helper` | `input_number` (`%`) | `""` | Optional helper overriding `brightness_pct` (`1–100`) |
+| `color_temp_kelvin` | `color_temp` (`kelvin`) | `2200` | Fallback colour temperature in Kelvin on turn-on |
+| `color_temp_kelvin_helper` | `input_number` (`K`) | `""` | Optional helper overriding `color_temp_kelvin` (`2000–6500` and within light's min/max) |
+| `on_time` | `duration` | `00:02:00` | Fallback motion-clear delay before turning off |
+| `on_time_helper` | `input_number` (`min`) | `""` | Optional helper overriding `on_time` (`> 0` and `<= 1440`) |
+| `cooldown` | `duration` | `00:00:05` | Fallback post-off cooldown delay |
+| `cooldown_helper` | `input_number` (`s`) | `""` | Optional helper overriding `cooldown` (`0–3600`) |
+| `safety_timeout` | `duration` | `00:30:00` | Fallback maximum on-time if motion never clears (minimum effective `10 s`) |
+| `safety_timeout_helper` | `input_number` (`min`) | `""` | Optional helper overriding `safety_timeout` (`> 0` and `<= 1440`) |
 | `enable_entity` | `input_boolean` | `""` | Optional enable toggle |
 | `extra_conditions` | `condition` | `[]` | Optional additional conditions |
 | `always_on_enabled` | `boolean` | `false` | Enable the daily always-on window |
@@ -80,11 +147,12 @@ An external command during an active cycle that restores the exact same brightne
 | `always_on_end` | `time` | `06:00:00` | Window end (static fallback; equal to start disables the window) |
 | `always_on_start_helper` | `input_datetime` | `""` | Optional time-only helper overriding the start |
 | `always_on_end_helper` | `input_datetime` | `""` | Optional time-only helper overriding the end |
-| `always_on_brightness_pct` | `number` (`%`) | `10` | Brightness during the window (same `color_temp_kelvin`) |
+| `always_on_brightness_pct` | `number` (`%`) | `10` | Fallback brightness during the window (same `color_temp_kelvin`) |
+| `always_on_brightness_pct_helper` | `input_number` (`%`) | `""` | Optional helper overriding `always_on_brightness_pct` (`1–100`) |
 
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.4.1)` in the Home Assistant UI (or YAML).
-3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust thresholds or timing as needed.
-4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness.
+2. Create an automation from `Smart Night Light (1.5.0)` in the Home Assistant UI (or YAML).
+3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
+4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.
