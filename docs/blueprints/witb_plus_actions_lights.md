@@ -1,6 +1,8 @@
 # WITB+ Actions - Lights (v3)
 
-Implementation documentation for `witb_plus_actions_lights.yaml` (`v3.0.3`).
+> **Deprecated (v3.0.4):** This lights-only variant is deprecated and gets no further fixes. Use [`witb_plus_actions_lights_fan.yaml`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml) ([v3 README](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)) with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (setting them to `false` only prevents fan-related startup Config Warnings; see the migration steps below for cooldown and post-migration checks). The file stays at its current path so existing imports continue to work.
+
+Implementation documentation for `witb_plus_actions_lights.yaml` (`v3.0.4`).
 
 ## Scope
 
@@ -44,9 +46,15 @@ Lights-only event-driven action orchestrator for a WITB+ room. Equivalent to `wi
 - **Triggers:** `occupied_on` (`occupied_effective` → `on` for `on_debounce`), `lights_off` (`occupied_effective` → `off` for `lights_off_delay`), `soft_off_done` (`timer.finished` on `soft_off_timer`), `lights_verify_done` (`timer.finished` on `lights_verify_timer`), and `ha_start` (`homeassistant` `start`).
 - **Actions:** Evaluates `automation_override` and `blocking_entities`, then dispatches the matching branch to turn lights ON (via `light.turn_on` or `lights_on_script` with hook payload fields), start soft-off or turn OFF (via `light.turn_off` or `lights_off_script`), verify/retry OFF, or clean up stale tags after restart.
 
-## Setup Order
+## Migration
 
-1. Set up WITB+ v4 (or Transit Room v2) for the room and verify `binary_sensor.<slug>_occupied_effective`.
-2. Generate and load the room's helper package (`soft_off_timer`, `lights_verify_timer`, `lights_verify_attempts_helper`, `auto_tag_lights`, etc.).
-3. Install `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights.yaml`.
-4. Create an automation from `V3 WITB+ Actions - Lights (3.0.3)` and bind the occupancy sensor, lights, helpers, and optional hook scripts.
+New setups should use `witb_plus_actions_lights_fan.yaml` with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (which only prevents fan-related startup Config Warnings; other startup validation checks still apply). To migrate an existing automation from `V3 WITB+ Actions - Lights [DEPRECATED] (3.0.4)` (`witb_plus_actions_lights.yaml`):
+
+1. Keep your existing WITB+ v4 (or Transit Room v2) occupancy sensor (`binary_sensor.<slug>_occupied_effective`) and helper package (`soft_off_timer`, `lights_verify_timer`, `lights_verify_attempts_helper`, `auto_tag_lights`, etc.).
+2. Install `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml` if it is not already installed.
+3. Change `use_blueprint.path` in the automation to `witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`.
+4. Leave fan targets and helpers empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and set both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` to `false` (both default to `true`; setting them to `false` only prevents fan-related startup Config Warnings).
+5. If soft-off (`lights_soft_off_enabled`) or off-verification (`lights_off_verify_enabled`) is used, set `cooldown_timer` and set `cooldown_duration` to at least 6 seconds (otherwise startup validation posts a Config Warning).
+6. Keep every other input as it is (same keys and defaults; new optional inputs `manual_off_hold_release` and the on-verify group `lights_on_verification` default to off or the previous behaviour).
+7. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2` for behaviour changes, especially `3.5.0`, which keeps existing brightness.
+8. After migrating, check for a `"WITB+ Actions: Config Warning"` persistent notification after the next Home Assistant restart and fix anything it lists. The config check runs only when Home Assistant starts and only if `startup_cleanup` is on (default); reloading automations does not run it, and if `startup_cleanup` is off, the check never runs.
