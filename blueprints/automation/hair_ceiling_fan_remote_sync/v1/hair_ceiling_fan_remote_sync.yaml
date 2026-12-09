@@ -1,0 +1,358 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.10.0
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml
+  author: asucrews
+  name: HAIR Ceiling Fan Remote Sync (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_hair_ceiling_fan_remote_sync.md for full version history.
+
+    Synchronizes Home Assistant ceiling fan and optional fan-light helper
+    entities when HAIR (Home Assistant IR/RF) fires a `single_press` event from
+    a physical handheld RF remote. Never sends RF commands.
+
+    HOW IT WORKS
+      • Listens for state changes (`not_from: unavailable`,
+        `not_to: [unavailable, unknown]`) on the 8 fan button `event` entities
+        and the optional light button `event` entity (disabled via `enabled:`
+        when left empty).
+      • Filters out attribute-only updates, startup restores, and non-`single_press`
+        events (`trigger.to_state.attributes.get('event_type') == 'single_press'`).
+      • `fan_power`: toggles `fan_state_helper` (guarded by `has_value()`).
+      • `fan_speed_1`..`fan_speed_6`: turns on `fan_state_helper`, sets
+        `fan_speed_percentage_helper` to `(speed * 100 / 6) | int`, and selects
+        `"<speed>"` on `fan_speed_preset_helper`.
+      • `fan_direction`: toggles `fan_direction_helper` between `'forward'` and
+        `'reverse'` when its current state is one of those two values.
+      • `light_power` (optional): toggles `light_brightness_helper` between `0`
+        and `100` when configured and numeric.
+      • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
+        handheld button presses are applied in order without dropping or racing.
+
+    KNOWN LIMITS
+      • Helper-tracked toggles (`fan_power`, `fan_direction`, `light_power`) can
+        get out of step with the physical fan if an RF press is missed by the
+        receiver; speed buttons 1–6 always resynchronize state, percentage, and
+        preset.
+      • A manual Run from the UI does nothing because the condition rejects runs
+        without valid `trigger.from_state` / `trigger.to_state` state changes.
+      • No restart or reload recovery is needed because this blueprint has no
+        `for:` timers, waits, or delays.
+  input:
+    fan_events:
+      name: Handheld Fan Events
+      icon: mdi:remote
+      description: HAIR `event` entities for the 8 ceiling fan buttons on the handheld remote.
+      collapsed: false
+      input:
+        fan_power_event:
+          name: Fan power button event
+          description: HAIR event entity for the handheld remote fan power button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_1_event:
+          name: Fan speed 1 button event
+          description: HAIR event entity for the handheld remote speed 1 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_2_event:
+          name: Fan speed 2 button event
+          description: HAIR event entity for the handheld remote speed 2 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_3_event:
+          name: Fan speed 3 button event
+          description: HAIR event entity for the handheld remote speed 3 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_4_event:
+          name: Fan speed 4 button event
+          description: HAIR event entity for the handheld remote speed 4 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_5_event:
+          name: Fan speed 5 button event
+          description: HAIR event entity for the handheld remote speed 5 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_speed_6_event:
+          name: Fan speed 6 button event
+          description: HAIR event entity for the handheld remote speed 6 button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        fan_direction_event:
+          name: Fan direction button event
+          description: HAIR event entity for the handheld remote fan direction button.
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+    fan_helpers:
+      name: Fan State Helpers
+      icon: mdi:ceiling-fan
+      description: Helper entities backing the template ceiling fan.
+      collapsed: false
+      input:
+        fan_state_helper:
+          name: Fan power state helper
+          description: "`input_boolean` tracking whether the ceiling fan is on."
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+
+        fan_speed_percentage_helper:
+          name: Fan speed percentage helper
+          description: "`input_number` tracking the ceiling fan speed percentage (0–100)."
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+        fan_speed_preset_helper:
+          name: Fan speed preset helper
+          description: "`input_select` tracking the ceiling fan speed preset (`\"1\"`–`\"6\"`)."
+          selector:
+            entity:
+              domain: input_select
+              multiple: false
+
+        fan_direction_helper:
+          name: Fan direction helper
+          description: "`input_select` tracking the ceiling fan direction (`forward` / `reverse`)."
+          selector:
+            entity:
+              domain: input_select
+              multiple: false
+
+    light_sync:
+      name: Light Sync (optional)
+      icon: mdi:ceiling-fan-light
+      description: Optional HAIR event entity and brightness helper for the fan light.
+      collapsed: true
+      input:
+        light_power_event:
+          name: Light power button event (optional)
+          description: >
+            Optional HAIR event entity for the handheld remote light power
+            button. Leave empty (`[]`) to disable light sync.
+          default: []
+          selector:
+            entity:
+              domain: event
+              multiple: false
+
+        light_brightness_helper:
+          name: Light brightness helper (optional)
+          description: >
+            Optional `input_number` helper toggled between `0` and `100` on
+            light power presses. Leave empty to skip light brightness updates.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+# queued so rapid handheld button presses update helpers in order without dropping or racing.
+mode: queued
+max: 20
+max_exceeded: silent
+
+trigger_variables:
+  light_power_event_tv: !input light_power_event
+
+variables:
+  fan_state_helper: !input fan_state_helper
+  fan_speed_percentage_helper: !input fan_speed_percentage_helper
+  fan_speed_preset_helper: !input fan_speed_preset_helper
+  fan_direction_helper: !input fan_direction_helper
+  light_brightness_helper: !input light_brightness_helper
+
+triggers:
+  - trigger: state
+    id: fan_power
+    entity_id: !input fan_power_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_1
+    entity_id: !input fan_speed_1_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_2
+    entity_id: !input fan_speed_2_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_3
+    entity_id: !input fan_speed_3_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_4
+    entity_id: !input fan_speed_4_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_5
+    entity_id: !input fan_speed_5_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_speed_6
+    entity_id: !input fan_speed_6_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: fan_direction
+    entity_id: !input fan_direction_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: light_power
+    enabled: >-
+      {{ (light_power_event_tv is string
+          and (light_power_event_tv | trim | length > 0))
+         or (light_power_event_tv is iterable
+             and light_power_event_tv is not string
+             and (light_power_event_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+    entity_id: !input light_power_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+conditions:
+  # Ignore attribute-only updates, startup additions, non-single_press events, and manual UI runs.
+  - condition: template
+    value_template: >-
+      {{ trigger is defined
+         and trigger.from_state is defined
+         and trigger.to_state is defined
+         and trigger.from_state is not none
+         and trigger.to_state is not none
+         and trigger.from_state.state != 'unavailable'
+         and trigger.to_state.state not in ['unavailable', 'unknown']
+         and trigger.from_state.state != trigger.to_state.state
+         and trigger.to_state.attributes.get('event_type') == 'single_press' }}
+
+actions:
+  - choose:
+      - conditions:
+          - condition: trigger
+            id: fan_power
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ has_value(fan_state_helper) }}"
+            then:
+              - action: input_boolean.toggle
+                target:
+                  entity_id: !input fan_state_helper
+
+      - conditions:
+          - condition: trigger
+            id:
+              - fan_speed_1
+              - fan_speed_2
+              - fan_speed_3
+              - fan_speed_4
+              - fan_speed_5
+              - fan_speed_6
+        sequence:
+          - variables:
+              speed: "{{ trigger.id.split('_')[-1] | int }}"
+          - action: input_boolean.turn_on
+            target:
+              entity_id: !input fan_state_helper
+          - action: input_number.set_value
+            target:
+              entity_id: !input fan_speed_percentage_helper
+            data:
+              value: "{{ (speed | int * 100 / 6) | int }}"
+          - action: input_select.select_option
+            target:
+              entity_id: !input fan_speed_preset_helper
+            data:
+              option: "{{ speed | string }}"
+
+      - conditions:
+          - condition: trigger
+            id: fan_direction
+        sequence:
+          - if:
+              - condition: template
+                value_template: "{{ states(fan_direction_helper) in ['forward', 'reverse'] }}"
+            then:
+              - action: input_select.select_option
+                target:
+                  entity_id: !input fan_direction_helper
+                data:
+                  option: "{{ 'reverse' if is_state(fan_direction_helper, 'forward') else 'forward' }}"
+
+      - conditions:
+          - condition: trigger
+            id: light_power
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ light_brightness_helper is string
+                     and (light_brightness_helper | trim != '')
+                     and has_value(light_brightness_helper | trim)
+                     and is_number(states(light_brightness_helper | trim)) }}
+            then:
+              - action: input_number.set_value
+                target:
+                  entity_id: "{{ light_brightness_helper | trim }}"
+                data:
+                  value: "{{ 0 if states(light_brightness_helper | trim) | float(0) > 0 else 100 }}"

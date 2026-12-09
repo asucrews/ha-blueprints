@@ -1,0 +1,25 @@
+- id: living_room_ceiling_fan_remote_sync
+  alias: "Living Room Ceiling Fan Remote Sync (HAIR)"
+  description: >
+    Example HAIR handheld remote sync automation updating ceiling fan and light
+    helpers on single_press events without sending RF.
+  use_blueprint:
+    # Replace with your installed blueprint path in Home Assistant.
+    path: YOUR_NAMESPACE/hair_ceiling_fan_remote_sync.yaml
+    input:
+      fan_power_event: event.living_room_ceiling_fan_remote_fan_power_button
+      fan_speed_1_event: event.living_room_ceiling_fan_remote_fan_speed_1_button
+      fan_speed_2_event: event.living_room_ceiling_fan_remote_fan_speed_2_button
+      fan_speed_3_event: event.living_room_ceiling_fan_remote_fan_speed_3_button
+      fan_speed_4_event: event.living_room_ceiling_fan_remote_fan_speed_4_button
+      fan_speed_5_event: event.living_room_ceiling_fan_remote_fan_speed_5_button
+      fan_speed_6_event: event.living_room_ceiling_fan_remote_fan_speed_6_button
+      fan_direction_event: event.living_room_ceiling_fan_remote_fan_direction_button
+
+      fan_state_helper: input_boolean.living_room_ceiling_fan_state
+      fan_speed_percentage_helper: input_number.living_room_ceiling_fan_speed_percentage
+      fan_speed_preset_helper: input_select.living_room_ceiling_fan_speed_preset
+      fan_direction_helper: input_select.living_room_ceiling_fan_direction
+
+      light_power_event: event.living_room_ceiling_fan_remote_light_power_button
+      light_brightness_helper: input_number.living_room_ceiling_fan_light_brightness

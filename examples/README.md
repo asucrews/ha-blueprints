@@ -30,6 +30,8 @@ Copy-ready examples for the active blueprints in this repository.
   - Zooz Z-Wave switch button-mapping example (Zooz All Light Switch v1 blueprint).
 - `hair_ceiling_fan_send/`
   - HAIR ceiling fan and fan-light RF sender script example (HAIR Ceiling Fan Send v1 blueprint).
+- `hair_ceiling_fan_remote_sync/`
+  - HAIR handheld remote state-sync automation example (HAIR Ceiling Fan Remote Sync v1 blueprint).
 
 ## Notes
 
