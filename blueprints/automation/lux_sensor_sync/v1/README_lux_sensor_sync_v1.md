@@ -139,13 +139,16 @@ python blueprints/generate_witb_packages_templated.py \
   --out blueprints/automation/lux_sensor_sync/v1/packages
 ```
 
-The generator requires two additional token substitutions beyond `room_slug`
-and `Room Friendly Name` — set these in `rooms.yaml` under `tokens:`:
+The generator requires one additional token substitution beyond `room_slug`
+and `Room Friendly Name` — set it in `rooms.yaml` under `tokens:`:
 
 | Token | Example | Description |
 |---|---|---|
 | `__LUX_SENSOR__` | `sensor.master_bedroom_motion_illuminance` | Physical lux sensor entity ID |
-| `__LIGHT_BOOLEAN__` | `input_boolean.master_bedroom_fan_light_inferred` | Inferred light boolean entity ID |
+
+The light boolean follows the naming convention
+`input_boolean.<room_slug>_fan_light_inferred`, and the normal `room_slug` pass
+substitutes it, so it needs no custom token.
 
 By default, the `tuning_helpers` block is omitted and the baseline/delta
 templates use built-in defaults (tune by editing the YAML fallbacks). Since
