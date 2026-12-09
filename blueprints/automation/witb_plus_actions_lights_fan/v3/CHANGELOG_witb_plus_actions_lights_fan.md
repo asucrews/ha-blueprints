@@ -14,9 +14,9 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `witb_plus_actions_lights_fan.yaml` is optional, so running Lights + Fan with
   fan targets and helpers left empty (`fan_entity`, `fan_switches`,
   `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and
-  `fan_turn_off_on_vacant` set to `false` (otherwise the startup config check
-  posts a Config Warning) covers lights-only setups while including all fixes
-  from `3.0.8` through `3.6.2`.
+  `fan_turn_off_on_vacant` set to `false` (which only prevents fan-related
+  startup Config Warnings; other startup validation checks still apply) covers
+  lights-only setups while including all fixes from `3.0.8` through `3.6.2`.
 - **Metadata & docs only:** renamed to
   `V3 WITB+ Actions - Lights [DEPRECATED] (3.0.4)` with a `DEPRECATED` notice
   in the description, updated the v3 README, docs page, and compatibility
@@ -28,15 +28,21 @@ Format: `[version] — date — summary`, followed by itemized changes.
      (`blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`).
   2. Leave fan targets and helpers empty (`fan_entity`, `fan_switches`,
      `auto_tag_fan`, fan timers, etc.) and set both `fan_turn_on_on_occupy` and
-     `fan_turn_off_on_vacant` to `false` (both default to `true`; otherwise the
-     startup config check posts a Config Warning). Keep every other input as it
-     is (same keys and defaults).
-  3. New optional inputs in Lights + Fan (`manual_off_hold_release` and the
+     `fan_turn_off_on_vacant` to `false` (both default to `true`; setting them
+     to `false` only prevents fan-related startup Config Warnings).
+  3. If soft-off (`lights_soft_off_enabled`) or off-verification
+     (`lights_off_verify_enabled`) is used, set `cooldown_timer` and set
+     `cooldown_duration` to at least 6 seconds (otherwise startup validation
+     posts a Config Warning).
+  4. Keep every other input as it is (same keys and defaults). New optional
+     inputs in Lights + Fan (`manual_off_hold_release` and the
      `lights_on_verification` on-verify group) default to off or the previous
      behaviour.
-  4. Review this CHANGELOG from `3.0.8` to `3.6.2` for behaviour changes since
+  5. Review this CHANGELOG from `3.0.8` to `3.6.2` for behaviour changes since
      the lights-only variant branched, especially `3.5.0`, which keeps existing
      brightness on already-on lights.
+  6. After migrating, reload automations, check for a persistent notification
+     titled `"WITB+ Actions: Config Warning"`, and fix anything it lists.
 
 ---
 

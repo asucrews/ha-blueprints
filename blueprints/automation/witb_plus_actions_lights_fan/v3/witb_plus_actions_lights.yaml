@@ -13,7 +13,8 @@ blueprint:
       (witb_plus_actions_lights_fan.yaml in this same folder) with fan targets
       and helpers left empty (fan_entity, fan_switches, auto_tag_fan, fan
       timers, etc.) and both fan_turn_on_on_occupy and fan_turn_off_on_vacant
-      set to false (otherwise the startup config check posts a Config Warning).
+      set to false (which only prevents fan-related startup Config Warnings;
+      other startup validation checks still apply).
 
       Migration:
         • Change use_blueprint.path to
@@ -21,14 +22,21 @@ blueprint:
           (repo path: blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml).
         • Leave fan targets and helpers empty (fan_entity, fan_switches,
           auto_tag_fan, fan timers, etc.) and set both fan_turn_on_on_occupy
-          and fan_turn_off_on_vacant to false (both default to true; otherwise
-          the startup config check posts a Config Warning).
+          and fan_turn_off_on_vacant to false (both default to true; setting
+          them to false only prevents fan-related startup Config Warnings).
+        • If soft-off (lights_soft_off_enabled) or off-verification
+          (lights_off_verify_enabled) is used, set cooldown_timer and set
+          cooldown_duration to at least 6 seconds (otherwise startup
+          validation posts a Config Warning).
         • Keep every other input as it is (same keys and defaults). New
           optional inputs (manual_off_hold_release and the on-verify group
           lights_on_verification) default to off or the previous behaviour.
         • Review CHANGELOG_witb_plus_actions_lights_fan.md from 3.0.8 to 3.6.2
           for behaviour changes, especially 3.5.0, which keeps existing
           brightness.
+        • After migrating, reload automations, check for a persistent
+          notification titled "WITB+ Actions: Config Warning", and fix anything
+          it lists.
 
     Lights-only action orchestrator for a WITB+ room. Identical to the
     Lights + Fan blueprint but with all fan inputs and logic removed.

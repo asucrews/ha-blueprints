@@ -315,7 +315,8 @@ Notes:
 > Use `witb_plus_actions_lights_fan.yaml` (in this same folder) with fan targets
 > and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan
 > timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant`
-> set to `false` (otherwise the startup config check posts a Config Warning).
+> set to `false` (which only prevents fan-related startup Config Warnings; other
+> startup validation checks still apply).
 >
 > **Migration:**
 > 1. Change `use_blueprint.path` to
@@ -323,13 +324,20 @@ Notes:
 >    (`blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`).
 > 2. Leave fan targets and helpers empty (`fan_entity`, `fan_switches`,
 >    `auto_tag_fan`, fan timers, etc.) and set both `fan_turn_on_on_occupy`
->    and `fan_turn_off_on_vacant` to `false` (both default to `true`; otherwise
->    the startup config check posts a Config Warning). Keep every other input as
->    it is (same keys and defaults).
-> 3. New optional inputs (`manual_off_hold_release` and the on-verify group
+>    and `fan_turn_off_on_vacant` to `false` (both default to `true`; setting
+>    them to `false` only prevents fan-related startup Config Warnings).
+> 3. If soft-off (`lights_soft_off_enabled`) or off-verification
+>    (`lights_off_verify_enabled`) is used, set `cooldown_timer` and set
+>    `cooldown_duration` to at least 6 seconds (otherwise startup validation
+>    posts a Config Warning).
+> 4. Keep every other input as it is (same keys and defaults). New optional
+>    inputs (`manual_off_hold_release` and the on-verify group
 >    `lights_on_verification`) default to off or the previous behaviour.
-> 4. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2`
+> 5. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2`
 >    for behaviour changes, especially `3.5.0`, which keeps existing brightness.
+> 6. After migrating, reload automations, check for a
+>    `"WITB+ Actions: Config Warning"` persistent notification, and fix anything
+>    it lists.
 
 > **Note:** The companion `witb_plus_actions_cleanup` blueprint is still recommended
 > as belt-and-suspenders but is no longer the primary safety net in v3.
@@ -445,7 +453,7 @@ independently of ambient conditions.
 |---|---|---|
 | `witb_plus/v4` | Occupancy inference | One per room |
 | `witb_plus_actions_lights_fan` | Light + fan control | One per room |
-| `witb_plus_actions_lights` | Light-only control **(deprecated)** | Deprecated — use `witb_plus_actions_lights_fan` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` (avoids startup Config Warning) |
+| `witb_plus_actions_lights` | Light-only control **(deprecated)** | Deprecated — use `witb_plus_actions_lights_fan` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` (prevents fan-related startup Config Warnings; see migration steps) |
 | `witb_plus_actions_cleanup` | Tag stuck-ON recovery (optional; 1.0.1 allows an empty fan or lights side) | One per room |
 
 ## v3 vs v2 Helper Differences
