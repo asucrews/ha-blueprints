@@ -4,7 +4,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.5.0`).
+- `smart_night_light.yaml` — automation blueprint (`v1.5.1`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
@@ -153,6 +153,6 @@ input_number:
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.5.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.5.1)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.

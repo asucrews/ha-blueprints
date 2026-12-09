@@ -4,7 +4,7 @@ Smart Night Light blueprint.
 
 ## Current version
 
-**v1 (`1.5.0`)** — see [`v1/README_smart_night_light_v1.md`](v1/README_smart_night_light_v1.md)
+**v1 (`1.5.1`)** — see [`v1/README_smart_night_light_v1.md`](v1/README_smart_night_light_v1.md)
 
 ## Summary
 

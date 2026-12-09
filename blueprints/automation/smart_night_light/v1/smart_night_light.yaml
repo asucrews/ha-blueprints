@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.5.0)
+  name: Smart Night Light (1.5.1)
   description: |
-    Version: 1.5.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.5.1 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -425,7 +425,9 @@ max_exceeded: silent
 # Plain !input values only (trigger_variables are limited templates); also visible to actions.
 trigger_variables:
   illuminance_sensor: !input illuminance_sensor
-  lux_threshold: !input lux_threshold
+  # Named lux_threshold_typed (not lux_threshold) so variables.lux_threshold keeps its
+  # position after lux_threshold_helper and lux_threshold_input when HA merges dicts.
+  lux_threshold_typed: !input lux_threshold
   lux_threshold_helper: !input lux_threshold_helper
   always_on_enabled: !input always_on_enabled
   always_on_start: !input always_on_start
@@ -577,7 +579,7 @@ triggers:
       {%- set lh = lux_threshold_helper | default('', true) -%}
       {%- set l_raw = states(lh | trim) if (lh is string and (lh | trim | length > 0)) else '' -%}
       {%- set l_val = l_raw | float(0) -%}
-      {%- set lux = l_val if (is_number(l_raw) and 0 <= l_val <= 1000) else (lux_threshold | float(3)) -%}
+      {%- set lux = l_val if (is_number(l_raw) and 0 <= l_val <= 1000) else (lux_threshold_typed | float(3)) -%}
       {{ is_number(states(illuminance_sensor))
          and (states(illuminance_sensor) | float) <= lux }}
     for: {seconds: 3}
@@ -810,7 +812,7 @@ actions:
                       {%- set raw = states(illuminance_sensor) -%}
                       {{ not has_value(illuminance_sensor)
                          or not is_number(raw)
-                         or (raw | float) <= (lux_threshold | float(3)) }}
+                         or (raw | float) <= (lux_threshold | float(lux_threshold_input | float(3))) }}
                   - condition: template
                     alias: Enabled (if optional enable helper is configured)
                     value_template: "{{ enable_ok }}"

@@ -1,5 +1,9 @@
 # CHANGELOG — Smart Night Light
 
+## v1.5.1
+
+- **Fix:** Renamed the `trigger_variables` entry `lux_threshold` to `lux_threshold_typed` so it does not collide with `variables.lux_threshold` when Home Assistant merges `trigger_variables` and `variables` into one ordered dict (which previously caused `variables.lux_threshold` to evaluate before `lux_threshold_helper` and `lux_threshold_input`, resolving to `""` and falling back to `3 lx`). Updated the `dark` trigger fallback to `lux_threshold_typed | float(3)` and the motion-cycle lux gate fallback to `lux_threshold | float(lux_threshold_input | float(3))`.
+
 ## v1.5.0
 
 - **Optional `input_number` helpers:** Added an optional `input_number` helper input directly below each of the 7 tunable settings (`lux_threshold_helper`, `brightness_pct_helper`, `color_temp_kelvin_helper`, `on_time_helper`, `cooldown_helper`, `safety_timeout_helper`, `always_on_brightness_pct_helper`). Existing typed inputs are renamed `<name> (fallback)` and remain the fallback when the corresponding helper is empty, non-numeric (`unknown`/`unavailable`), or out of range (for `color_temp_kelvin_helper`, also outside the light's `min_color_temp_kelvin`..`max_color_temp_kelvin` range).
