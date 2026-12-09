@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.6.1)
+  name: V3 WITB+ Actions - Lights + Fan (3.6.2)
   description: |
-    Version: 3.6.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.6.2 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -473,7 +473,7 @@ blueprint:
 
     lights_on_verification:
       name: Lights on verification
-      icon: mdi:lightbulb-check-outline
+      icon: mdi:lightbulb-on-outline
       description: >
         Opt-in event-driven turn-on verification and retry. Requires
         lights_on_verify_timer and lights_on_verify_attempts_helper to be
