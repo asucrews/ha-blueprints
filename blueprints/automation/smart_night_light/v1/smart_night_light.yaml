@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.4.0)
+  name: Smart Night Light (1.4.1)
   description: |
-    Version: 1.4.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.4.1 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -42,6 +42,9 @@ blueprint:
         expires, turns the light off (1 s transition) only if it is still ON
         and at the automation's target brightness/colour, then waits the
         cooldown.
+      • Runs in `mode: single` (`max_exceeded: silent`) so an active cycle and
+        its post-off cooldown never overlap or restart; ongoing motion is
+        tracked inside the loop and dropped triggers are intentional.
 
     ALWAYS-ON WINDOW (optional, v1.1.0)
       • When enabled, the light turns on at the always-on brightness at the
@@ -92,7 +95,7 @@ blueprint:
         light off by itself ~100 s after motion clears, even inside the
         window (no automation or user shows in the logbook).
 
-    KNOWN LIMITS (v1.2.0)
+    KNOWN LIMITS
       • An external command that restores the exact same brightness and colour
         temperature (within the matching tolerance) is treated as still
         automation-owned.
@@ -319,6 +322,7 @@ blueprint:
               mode: slider
               unit_of_measurement: "%"
 
+# single ensures an active cycle (which already tracks motion and cooldown) never overlaps or restarts; dropped triggers are intentional.
 mode: single
 max_exceeded: silent
 

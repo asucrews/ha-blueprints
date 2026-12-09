@@ -1,6 +1,6 @@
 # Light Brightness Window
 
-Implementation documentation for `light_brightness_window.yaml` (`v1.0.0`).
+Implementation documentation for `light_brightness_window.yaml` (`v1.1.0`).
 
 ## Scope
 
@@ -70,12 +70,12 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Behavior
 
-- **Mode:** `queued`, `max: 20`, `max_exceeded: silent` (queues concurrent runs, up to 20).
+- **Mode:** `queued`, `max: 20`, `max_exceeded: silent` (queues concurrent multi-light turn-ons, boundaries, and helper/control triggers in order without dropping events; runs are short and re-evaluate state after dequeuing).
 - **Triggers:**
   - `window_start` / `window_end`: minute-resolution template triggers comparing `now().strftime('%H:%M')` with resolved `HH:MM` start and end times. `start > end` crosses midnight; `start == end` or an `unknown`/`unavailable` configured time helper disables the window (`window_enabled_now` is `false`, boundary actions are disabled, and any run stops cleanly as a logged no-op).
   - `light_on`: `state` trigger on `lights` (`from: "off"`, `to: "on"`). Brightness changes while already `on` never trigger, so manual adjustments hold.
   - `occupancy_empty`: `state` trigger on `occupancy_entity` (`to: "off"`, `for: empty_for`), enabled only when `occupancy_entity` is configured.
-  - `ha_start`: `homeassistant` `start` event to reconcile on startup.
+  - `ha_start`: `homeassistant` `start` and `automation_reloaded` events to reconcile on startup or reload (a reload resets `empty_for` and cancels any running `fix_delay`).
   - `override_off` / `blocker_released`: `state` triggers (`to: "off"`) enabled when their inputs are non-empty.
   - `window_brightness_helper_changed` / `normal_brightness_helper_changed`: `state` triggers enabled when configured; ignore attribute-only and non-numeric updates.
 - **Fresh-state guard evaluation:** At the start of `actions:`, runtime state (`override_ok_now`, `blockers_clear_now`, `is_occupied_now`, `window_enabled_now`, `is_in_window_now`, `y_pct_now`, `normal_pct_now`) is recomputed after dequeuing. Inside every loop and after `fix_delay`, override, blockers, occupancy (where applicable), and `is_state(light, 'on')` are re-checked immediately before each write (including between an awaited `scene.turn_on`/`light.turn_on` restore and `scene.delete`).
@@ -86,7 +86,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
   - Changing `window_start_helper` or `window_end_helper` takes effect at the next boundary.
   - Changing `window_brightness_helper` inside the window updates `on_level_entities` and (when unoccupied and unblocked) reapplies the new level to `on` lights, exempting lights still at `trigger.from_state` (`prev_y_pct`) from being treated as custom.
   - Changing `normal_brightness_helper` outside the window updates `on_level_entities` and (when unoccupied and unblocked) updates `on` lights that were at `trigger.from_state` (`prev_normal_pct`) and not custom to the new normal level. Inside the window, `on_level_entities` stay at window brightness until window end.
-- **Startup reconcile (`ha_start`):** Syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
+- **Startup & reload reconcile (`ha_start`):** Fires on Home Assistant start and `automation_reloaded`; syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
 - **Every `light.turn_on` / `scene.turn_on`:** Every `light.turn_on` skips lights already within `tolerance_pct` of the target, and both `light.turn_on` and `scene.turn_on` target only lights checked `on` in the same step (skipping on/off-only and `unavailable`/`unknown` lights).
 
 ## CONTROLS Priority
@@ -132,7 +132,7 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - **Untouched settings:** ZHA `power_on_level` (`StartUpCurrentLevel`, used after a mains power loss) is a separate setting and is never modified.
 - **How to undo:** Removing an entity from `on_level_entities` leaves its last written value in place. To restore "resume previous level" behavior, manually set the entity back to its device sentinel in Home Assistant (`255` on ZHA `on_level`, `0` on Inovelli `default_level_*`).
 
-## Known Limits (v1.0.0)
+## Known Limits (v1.1.0)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to `normal_brightness_pct`.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons and will be corrected on turn-on or room-empty reapply. Use a blocking entity or activate them from an automation.

@@ -12,9 +12,9 @@ This folder contains implementation-focused documentation for the active bluepri
 | `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.2` | `2026.3.0` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
-| `smart_night_light.yaml` | automation | `v1.4.0` | `2024.11.0` | `smart_night_light.md` |
+| `smart_night_light.yaml` | automation | `v1.4.1` | `2024.11.0` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.1.0` | `2024.10.0` | `light_flash_alert.md` |
-| `device_offline_alert.yaml` | automation | `v1.0.0` | `2024.10.0` | `device_offline_alert.md` |
+| `device_offline_alert.yaml` | automation | `v1.0.1` | `2024.10.0` | `device_offline_alert.md` |
 | `state_announcement.yaml` | automation | `v1.1.0` | `2024.10.0` | `state_announcement.md` |
 | `smart_dimmer.yaml` | automation | `v1.1.0` | `2025.6.0` | `smart_dimmer.md` |
 | `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
@@ -22,7 +22,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lights_at_sunset.yaml` | automation | `v1.2.0` | `2024.10.0` | `lights_at_sunset.md` |
 | `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v2.1.0` | not declared | `car_tag.md` |
-| `light_brightness_window.yaml` | automation | `v1.0.0` | `2024.11.0` | `light_brightness_window.md` |
+| `light_brightness_window.yaml` | automation | `v1.1.0` | `2024.11.0` | `light_brightness_window.md` |
 | `zwave_scene_switch.yaml` | automation | `v1.1.0` | `2024.10.0` | `zwave_scene_switch.md` |
 | `curtains_and_blinds.yaml` | automation | `v1.0.0` | `2024.10.0` | `curtains_and_blinds.md` |
 | `holiday_lights.yaml` | automation | `v1.0.1` | `2024.10.0` | `holiday_lights.md` |

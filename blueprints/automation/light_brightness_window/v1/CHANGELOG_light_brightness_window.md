@@ -1,5 +1,10 @@
 # CHANGELOG — Light Brightness Window
 
+## v1.1.0
+
+- **Reload recovery (#17):** Added an `automation_reloaded` trigger reusing `id: ha_start`, so reloading automations re-runs the same re-check as Home Assistant startup (recovering when a reload resets the `empty_for` timer or cancels a running `fix_delay`).
+- **Docs & standards (#17):** Added a comment next to `mode: queued` (`max: 20`) and a description line explaining why concurrent runs are queued rather than dropped, and updated the description, README, and docs page for `1.1.0`.
+
 ## v1.0.0
 
 Initial release.

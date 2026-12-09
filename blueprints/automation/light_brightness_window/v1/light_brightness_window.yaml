@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.11.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml
-  name: Light Brightness Window (1.0.0)
+  name: Light Brightness Window (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_light_brightness_window.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_light_brightness_window.md for full version history.
 
     Sets a target brightness on selected dimmable lights for a daily time
     window (start to end), then restores each light to its pre-window state
@@ -33,6 +33,13 @@ blueprint:
         only lights turning on near window brightness, "off" disables it).
       • Window start == end disables the window (logged no-op). Start > end
         crosses midnight.
+      • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so
+        simultaneous multi-light turn-ons, window boundaries, and helper or
+        control changes execute in order without dropping events (runs are
+        short and re-evaluate state after dequeuing).
+      • Reloading automations (`automation_reloaded`) re-runs the same check as
+        Home Assistant startup (`ha_start`), recovering if a reload cancels a
+        running `fix_delay` or resets the `empty_for` timer.
 
     CONTROLS (priority order)
       1. Automation Override ON → automation does nothing at all (no light
@@ -53,7 +60,7 @@ blueprint:
          brightness or restores lights at window brightness once empty for
          empty_for. The off -> on turn-on rule is not deferred.
 
-    KNOWN LIMITS (v1.0.0)
+    KNOWN LIMITS (v1.1.0)
       • Dynamic scene snapshots (scene.create) do not survive a Home Assistant
         restart; after a mid-window restart, window end falls back to normal
         brightness.
@@ -346,6 +353,7 @@ blueprint:
           selector:
             condition: {}
 
+# queued (max 20) so concurrent multi-light turn-ons, boundaries, and helper/control changes run in order without dropping events.
 mode: queued
 max: 20
 max_exceeded: silent
@@ -487,6 +495,10 @@ triggers:
 
   - trigger: homeassistant
     event: start
+    id: ha_start
+
+  - trigger: event
+    event_type: automation_reloaded
     id: ha_start
 
   - trigger: state

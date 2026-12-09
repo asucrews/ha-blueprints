@@ -4,7 +4,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 
 ## Files
 
-- `light_brightness_window.yaml` — automation blueprint (`v1.0.0`, `min_version: 2024.11.0`).
+- `light_brightness_window.yaml` — automation blueprint (`v1.1.0`, `min_version: 2024.11.0`).
 - `CHANGELOG_light_brightness_window.md` — version history.
 
 ## What the Blueprint Does
@@ -14,7 +14,8 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 - **Snapshots & restore:** At `window_start`, creates one temporary scene per `on` dimmable light (`lbw_<automation_id>_<light_object_id>`) and deletes any stale scene for `off` lights. At `window_end` (when unblocked and unoccupied), restores `on` lights that have a snapshot with `scene.turn_on`, sets any remaining `on` lights without a snapshot to `normal_brightness`, and deletes the temporary scenes.
 - **Mid-window turn-ons & manual holds:** Any selected light turning `off -> on` during the window is set to `window_brightness` immediately (skipped if already within `tolerance_pct` or set to a custom level by another automation). Brightness changes while already `on` do not trigger, so manual adjustments hold; if `occupancy_entity` is set and stays `off` for `empty_for`, `on` lights not at `window_brightness` (and not custom) are reapplied.
 - **Outside-window fix (`outside_fix`):** When a light turns `off -> on` outside the window, waits `fix_delay` (default `1 s`) and sets `normal_brightness` under `any` (any non-normal level), `stuck` (only levels within tolerance of `window_brightness`), or does nothing under `off`.
-- **Startup reconcile (`ha_start`):** Syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
+- **Startup & reload reconcile (`ha_start`):** Fires on Home Assistant start and `automation_reloaded` (a reload resets `empty_for` and cancels any running `fix_delay`). Syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
+- **Mode (`queued`, `max: 20`):** Queues concurrent runs (such as multiple lights turning on at once, boundaries, and helper/control changes) so events are handled in order rather than dropped.
 - **Optional device turn-on levels (`on_level_entities`):** Scales target percentage to `[1, hi]` where `hi = max - 1` when `max >= 255` (avoiding the ZHA `255` "previous" sentinel) else `max` (e.g. `0–99` Inovelli `default_level_*`, avoiding `0`), skipping entities already at target or unavailable.
 - **Controls (priority order):**
   1. `automation_override` ON → automation does nothing (reconciles when turned OFF).
@@ -22,7 +23,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
   3. `respect_others` (default ON) → leaves lights alone when `context.parent_id` is present and brightness is outside tolerance of both window and normal levels, until turned off.
   4. Occupancy deferral (`occupancy_entity` ON) → defers light changes for already-on lights on boundaries, restart, override off, blocker release, and helper changes until `occupancy_empty` (`off` for `empty_for`). `off -> on` turn-ons are not deferred.
 
-## Known Limits (v1.0.0)
+## Known Limits (v1.1.0)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to normal brightness.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons. Use a blocking entity or trigger them from an automation.
