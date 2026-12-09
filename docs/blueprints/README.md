@@ -28,7 +28,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `holiday_lights.yaml` | automation | `v1.0.1` | `2024.10.0` | `holiday_lights.md` |
 | `zooz_zen37_remote.yaml` | automation | `v1.0.0` | `2024.10.0` | `zooz_zen37_remote.md` |
 | `air_purifier.yaml` | automation | `v1.1.2` | `2026.3.0` | [`air_purifier.md`](./air_purifier.md) |
-| `camera_person_alert.yaml` | automation | `v1.3.0` | `2024.10.0` | [`camera_person_alert.md`](./camera_person_alert.md) |
+| `camera_person_alert.yaml` | automation | `v1.3.1` | `2024.10.0` | [`camera_person_alert.md`](./camera_person_alert.md) |
 | `flair.yaml` | automation | `v1.1.1` | `2026.3.0` | [`flair.md`](./flair.md) |
 | `hvac_smart_vent_by_room_temp.yaml` | automation | `v1.0.0` | not declared | [`hvac_smart_vent_by_room_temp.md`](./hvac_smart_vent_by_room_temp.md) |
 | `lux_sensor_sync.yaml` | automation | `v1.1.0` | `2024.4.0` | [`lux_sensor_sync.md`](./lux_sensor_sync.md) |

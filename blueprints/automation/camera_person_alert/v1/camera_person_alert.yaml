@@ -1,9 +1,9 @@
 blueprint:
-  name: Camera Person Alert (1.3.0)
+  name: Camera Person Alert (1.3.1)
   homeassistant:
     min_version: 2024.10.0
   description: |
-    Version: 1.3.0
+    Version: 1.3.1 — see CHANGELOG_camera_person_alert.md for full version history.
 
     Sends a Home Assistant Companion app notification with a camera snapshot
     when a Reolink person binary sensor transitions from off to on, gated by
@@ -23,20 +23,23 @@ blueprint:
     SNAPSHOT & NOTIFICATION
       • Resolves recipients as the deduplicated union (preserving order) of
         mobile_app devices carrying notify_label and devices in notify_device.
-        Non-mobile_app devices on notify_label are skipped. If no recipients
-        resolve, the run stops early with a reason (skipping snapshot and
-        cooldown).
+        Non-mobile_app devices on notify_label are skipped. Companion device
+        names must be unique after slugify: any recipient whose slug is shared
+        by more than one mobile_app device is skipped while other recipients
+        continue. If no recipients resolve, the run stops early with a reason
+        (skipping snapshot and cooldown).
       • Saves a rolling snapshot to /media/camera_alerts/<camera_object_id>.jpg
         using snapshot_camera when set, otherwise camera (requires /media in
         allowlist_external_dirs). Uses continue_on_error: true so a snapshot
         failure never suppresses the text alert.
-      • Sends a high-priority Companion app notification to each recipient
-        (continue_on_error: true per device) with camera_name (or camera
-        friendly_name), a cache-busted
+      • Sends a high-priority Companion app notification to each valid
+        recipient (continue_on_error: true per device) with camera_name (or
+        camera friendly_name), a cache-busted
         /media/local/camera_alerts/<camera_object_id>.jpg?ts=<ts> attachment,
         Android tap/channel/priority keys (clickAction opening camera), iOS
         live-view/tap/time-sensitive keys (url, entity_id,
-        push.interruption-level), and a per-camera notification tag.
+        push.interruption-level), and a per-camera notification tag
+        (camera-person-<camera_entity>).
 
     COOLDOWN
       • Runs in mode: single (max_exceeded: silent) with a trailing delay of
@@ -46,6 +49,7 @@ blueprint:
     1.1.0: person sensor picker limited to Reolink; Notify Devices accepts multiple phones
     1.2.0: add alert_always and daily alert_time_start/alert_time_end gating options
     1.3.0: add notify_label, camera_name, snapshot_camera, iOS live-view/time-sensitive keys, and early stop when no recipients resolve (only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert)
+    1.3.1: use full camera entity ID in notification tag (camera-person-<camera_entity>) and skip recipients with ambiguous Companion device-name slugs
 
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml
@@ -104,9 +108,13 @@ blueprint:
           description: >
             Optional label whose mobile_app devices receive notifications.
             Non-mobile_app devices with this label are skipped. Combined with
-            Notify Devices and deduplicated. Only use devices that receive
-            Companion app notifications; a device without push support stops
-            the remaining sends for that alert.
+            Notify Devices and deduplicated. Companion device names must be
+            unique after slugify: recipients whose slug is shared by more than
+            one mobile_app device are skipped (other recipients still receive
+            the alert); rename the device in the Companion app (Settings >
+            Companion app > device name) and restart the app. Only use devices
+            that receive Companion app notifications; a device without push
+            support stops the remaining sends for that alert.
           default: ""
           selector:
             label: {}
@@ -114,9 +122,14 @@ blueprint:
           name: Notify Devices (optional)
           description: >
             Optional devices running the Home Assistant Companion app to
-            notify. Combined with Notify Label and deduplicated. Only use
-            devices that receive Companion app notifications; a device without
-            push support stops the remaining sends for that alert.
+            notify. Combined with Notify Label and deduplicated. Companion
+            device names must be unique after slugify: recipients whose slug is
+            shared by more than one mobile_app device are skipped (other
+            recipients still receive the alert); rename the device in the
+            Companion app (Settings > Companion app > device name) and restart
+            the app. Only use devices that receive Companion app notifications;
+            a device without push support stops the remaining sends for that
+            alert.
           default: []
           selector:
             device:
@@ -320,32 +333,60 @@ actions:
     data:
       filename: "{{ snapshot_file }}"
 
+  - variables:
+      ambiguous_notify_slugs: >-
+        {%- set ns = namespace(seen=[], ambiguous=[]) -%}
+        {%- for d in (integration_entities('mobile_app') | map('device_id') | reject('none') | unique) -%}
+          {%- set n = device_attr(d, 'name') -%}
+          {%- if n is string and (n | trim | length > 0) -%}
+            {%- set s = n | slugify -%}
+            {%- if s | length > 0 -%}
+              {%- if s in ns.seen -%}
+                {%- if s not in ns.ambiguous -%}
+                  {%- set ns.ambiguous = ns.ambiguous + [s] -%}
+                {%- endif -%}
+              {%- else -%}
+                {%- set ns.seen = ns.seen + [s] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.ambiguous }}
+
   - repeat:
       for_each: "{{ notify_devices }}"
       sequence:
-        - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
-          continue_on_error: true
-          data:
-            title: "Person at {{ camera_name }}"
-            message: >-
-              {%- if alarm_state -%}
-                {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }} (alarm: {{ alarm_state }})
-              {%- else -%}
-                {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }}
-              {%- endif -%}
-            data:
-              image: "{{ snapshot_url }}"
-              clickAction: "entityId:{{ camera_entity }}"
-              url: "/?more-info-entity-id={{ camera_entity }}"
-              entity_id: "{{ camera_entity }}"
-              tag: "person-{{ camera_object_id }}"
-              group: camera-person-alerts
-              channel: Camera person alerts
-              importance: high
-              ttl: 0
-              priority: high
-              push:
-                interruption-level: time-sensitive
+        - if:
+            - condition: template
+              alias: Recipient has a non-empty unique mobile_app device name slug
+              value_template: >-
+                {%- set n = device_attr(repeat.item, 'name') -%}
+                {%- set s = (n | slugify) if (n is string and (n | trim | length > 0)) else '' -%}
+                {{ (s | length > 0) and (s not in ambiguous_notify_slugs) }}
+          then:
+            - action: "notify.mobile_app_{{ device_attr(repeat.item, 'name') | slugify }}"
+              continue_on_error: true
+              data:
+                title: "Person at {{ camera_name }}"
+                message: >-
+                  {%- if alarm_state -%}
+                    {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }} (alarm: {{ alarm_state }})
+                  {%- else -%}
+                    {{ camera_name }} camera saw a person at {{ now().strftime('%H:%M') }}
+                  {%- endif -%}
+                data:
+                  image: "{{ snapshot_url }}"
+                  clickAction: "entityId:{{ camera_entity }}"
+                  url: "/?more-info-entity-id={{ camera_entity }}"
+                  entity_id: "{{ camera_entity }}"
+                  tag: "camera-person-{{ camera_entity }}"
+                  group: camera-person-alerts
+                  channel: Camera person alerts
+                  importance: high
+                  ttl: 0
+                  priority: high
+                  push:
+                    interruption-level: time-sensitive
 
   - delay:
       minutes: !input cooldown_minutes
