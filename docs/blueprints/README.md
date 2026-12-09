@@ -43,6 +43,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.1` | `2025.4.0` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
 | `witb_lights_off_hook_zen71.yaml` | script | `v1.0.1` | `2025.4.0` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
+| `hair_ceiling_fan_send.yaml` | script | `v1.0.0` | `2024.10.0` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
 
 ## Automation Blueprints
 
@@ -186,6 +187,10 @@ This folder contains implementation-focused documentation for the active bluepri
 
 5. [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md)
    - Source: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_zen71.yaml`
+
+6. [HAIR Ceiling Fan Send](./hair_ceiling_fan_send.md)
+   - Source: `blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml`
+   - Example: `examples/hair_ceiling_fan_send/living_room_scripts.yaml`
 
 ## Relationship
 

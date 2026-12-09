@@ -1,0 +1,33 @@
+script:
+  living_room_ceiling_fan_hair_send:
+    alias: Living Room ceiling fan HAIR send
+    use_blueprint:
+      # Replace with your installed script blueprint path in Home Assistant.
+      path: YOUR_NAMESPACE/hair_ceiling_fan_send.yaml
+      input:
+        fan_name: Living Room ceiling fan
+        main_remote_status: binary_sensor.living_room_rf_remote_node_status
+        main_remote_name: Living Room RF remote
+        backup_remote_status: binary_sensor.adjacent_room_rf_remote_node_status
+        backup_remote_name: Adjacent Room RF remote
+        notify_entity: notify.all_devices
+
+        main_power_button: button.living_room_ceiling_fan_power
+        main_speed_1_button: button.living_room_ceiling_fan_speed_1
+        main_speed_2_button: button.living_room_ceiling_fan_speed_2
+        main_speed_3_button: button.living_room_ceiling_fan_speed_3
+        main_speed_4_button: button.living_room_ceiling_fan_speed_4
+        main_speed_5_button: button.living_room_ceiling_fan_speed_5
+        main_speed_6_button: button.living_room_ceiling_fan_speed_6
+        main_direction_button: button.living_room_ceiling_fan_direction
+        main_light_button: button.living_room_ceiling_fan_light_on
+
+        backup_power_button: button.living_room_ceiling_fan_backup_power
+        backup_speed_1_button: button.living_room_ceiling_fan_backup_speed_1
+        backup_speed_2_button: button.living_room_ceiling_fan_backup_speed_2
+        backup_speed_3_button: button.living_room_ceiling_fan_backup_speed_3
+        backup_speed_4_button: button.living_room_ceiling_fan_backup_speed_4
+        backup_speed_5_button: button.living_room_ceiling_fan_backup_speed_5
+        backup_speed_6_button: button.living_room_ceiling_fan_backup_speed_6
+        backup_direction_button: button.living_room_ceiling_fan_backup_direction
+        backup_light_button: button.living_room_ceiling_fan_light_backup_on
