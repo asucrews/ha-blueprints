@@ -105,7 +105,7 @@ bottom of this file.
   sensor. Fires on every lux state change and every 5 minutes.
 - Baseline freeze logic:
   - **Freeze while light on**: when `input_boolean.room_slug_lux_freeze_while_light_on`
-    is `on` and the inferred light boolean (`__LIGHT_BOOLEAN__`) is `on`, the
+    is `on` and the inferred light boolean (`input_boolean.room_slug_fan_light_inferred`) is `on`, the
     baseline holds its previous value. Prevents the baseline from chasing the
     light-on level and eroding the delta signal over time.
   - **Big rise freeze**: a sudden lux jump ≥ `big_rise_freeze` threshold freezes
