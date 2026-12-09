@@ -1,0 +1,448 @@
+blueprint:
+  homeassistant:
+    min_version: 2024.10.0
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml
+  author: asucrews
+  name: HAIR Ceiling Fan Send (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_hair_ceiling_fan_send.md for full version history.
+
+    Sends a HAIR (Home Assistant IR/RF) ceiling fan or fan-light button press on
+    the main RF transmitter, falling back to an optional backup transmitter when
+    the main board is offline or has no button configured for that command, or
+    notifies and returns `{sent: false, remote: null}` when neither can send.
+
+    HOW IT WORKS
+      • Accepts `command` (`power`, `speed_1`..`speed_6`, `direction`, `light_on`)
+        and an optional `label` for failure notifications.
+      • Evaluates board readiness in order: main first, then optional backup. A
+        board is ready only when its status `binary_sensor` is `'on'` AND a
+        button entity is configured for the requested command.
+      • When a board is ready, presses its button via `button.press` and stops
+        with response `{sent: true, remote: "main"}` or `{sent: true, remote: "backup"}`.
+      • When the command is unknown or no ready board exists, creates a
+        persistent notification, optionally sends `notify.send_message` to
+        `notify_entity`, and stops with `{sent: false, remote: null}`.
+      • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
+        fan/light commands execute in order without dropping or overlapping.
+
+    FIELDS
+      • `command` (required): one of `power`, `speed_1`..`speed_6`,
+        `direction`, `light_on`.
+      • `label` (optional): caller context shown in failure messages; falls back
+        to `<fan_name>: <command>` when omitted.
+
+    KNOWN LIMITS
+      • Only checks the transmitter `binary_sensor` state (`'on'`) and whether a
+        button entity is configured — it cannot verify RF reception by the fan.
+      • If `notify_entity` is unavailable when a send fails, `notify.send_message`
+        is marked `continue_on_error: true` so `{sent: false, remote: null}` is
+        still returned to the caller.
+  input:
+    general:
+      name: General & Transmitters
+      icon: mdi:remote
+      description: Display name, transmitter status sensors, and notification target.
+      collapsed: false
+      input:
+        fan_name:
+          name: Fan name
+          description: >
+            Friendly name for this ceiling fan shown in failure notification
+            titles and when the caller omits `label`.
+          selector:
+            text: {}
+
+        main_remote_status:
+          name: Main transmitter status sensor
+          description: >
+            Binary sensor indicating whether the main RF transmitter board is
+            online (`'on'`).
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: false
+
+        main_remote_name:
+          name: Main transmitter name
+          description: >
+            Human-readable name for the main transmitter used in offline
+            notifications.
+          default: Main remote
+          selector:
+            text: {}
+
+        backup_remote_status:
+          name: Backup transmitter status sensor (optional)
+          description: >
+            Optional binary sensor for a fallback RF transmitter board (`'on'`
+            when online). Leave empty to disable backup fallback.
+          default: ""
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: false
+
+        backup_remote_name:
+          name: Backup transmitter name (optional)
+          description: >
+            Human-readable name for the backup transmitter used in offline
+            notifications.
+          default: Backup remote
+          selector:
+            text: {}
+
+        notify_entity:
+          name: Notify entity (optional)
+          description: >
+            Optional notify entity (e.g. `notify.example_group`) sent a message
+            alongside persistent notifications when a command cannot be sent.
+            Leave empty for persistent notifications only.
+          default: ""
+          selector:
+            entity:
+              domain: notify
+              multiple: false
+
+    main_buttons:
+      name: Main Transmitter Buttons
+      icon: mdi:ceiling-fan
+      description: HAIR button entities on the main RF transmitter.
+      collapsed: false
+      input:
+        main_power_button:
+          name: Main power button
+          description: Button entity for fan power on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_1_button:
+          name: Main speed 1 button
+          description: Button entity for fan speed 1 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_2_button:
+          name: Main speed 2 button
+          description: Button entity for fan speed 2 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_3_button:
+          name: Main speed 3 button
+          description: Button entity for fan speed 3 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_4_button:
+          name: Main speed 4 button
+          description: Button entity for fan speed 4 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_5_button:
+          name: Main speed 5 button
+          description: Button entity for fan speed 5 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_speed_6_button:
+          name: Main speed 6 button
+          description: Button entity for fan speed 6 on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_button:
+          name: Main direction button
+          description: Button entity for fan direction on the main transmitter.
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_button:
+          name: Main light button (optional)
+          description: >
+            Optional button entity for the fan light on the main transmitter.
+            Leave empty if this fan has no light or the main board lacks it.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+    backup_buttons:
+      name: Backup Transmitter Buttons (optional)
+      icon: mdi:backup-restore
+      description: Optional HAIR button entities on the backup RF transmitter.
+      collapsed: true
+      input:
+        backup_power_button:
+          name: Backup power button (optional)
+          description: >
+            Optional button entity for fan power on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_1_button:
+          name: Backup speed 1 button (optional)
+          description: >
+            Optional button entity for fan speed 1 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_2_button:
+          name: Backup speed 2 button (optional)
+          description: >
+            Optional button entity for fan speed 2 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_3_button:
+          name: Backup speed 3 button (optional)
+          description: >
+            Optional button entity for fan speed 3 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_4_button:
+          name: Backup speed 4 button (optional)
+          description: >
+            Optional button entity for fan speed 4 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_5_button:
+          name: Backup speed 5 button (optional)
+          description: >
+            Optional button entity for fan speed 5 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_speed_6_button:
+          name: Backup speed 6 button (optional)
+          description: >
+            Optional button entity for fan speed 6 on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_button:
+          name: Backup direction button (optional)
+          description: >
+            Optional button entity for fan direction on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_button:
+          name: Backup light button (optional)
+          description: >
+            Optional button entity for the fan light on the backup transmitter.
+            Leave empty if no backup button exists for this command.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+# queued so rapid fan/light calls press RF buttons in order without overlapping.
+mode: queued
+max: 20
+max_exceeded: silent
+
+fields:
+  command:
+    name: Command
+    description: Command key (power, speed_1..speed_6, direction, light_on).
+    required: true
+    selector:
+      select:
+        options:
+          - power
+          - speed_1
+          - speed_2
+          - speed_3
+          - speed_4
+          - speed_5
+          - speed_6
+          - direction
+          - light_on
+  label:
+    name: Label
+    description: 'Context shown in failure notifications (e.g. "Living Room Ceiling Fan: set_percentage").'
+    required: false
+    default: ""
+    selector:
+      text: {}
+
+sequence:
+  - variables:
+      fan_name: !input fan_name
+      main_remote_status: !input main_remote_status
+      main_remote_name: !input main_remote_name
+      backup_remote_status: !input backup_remote_status
+      backup_remote_name: !input backup_remote_name
+      notify_entity: !input notify_entity
+      buttons:
+        power:
+          main: !input main_power_button
+          backup: !input backup_power_button
+        speed_1:
+          main: !input main_speed_1_button
+          backup: !input backup_speed_1_button
+        speed_2:
+          main: !input main_speed_2_button
+          backup: !input backup_speed_2_button
+        speed_3:
+          main: !input main_speed_3_button
+          backup: !input backup_speed_3_button
+        speed_4:
+          main: !input main_speed_4_button
+          backup: !input backup_speed_4_button
+        speed_5:
+          main: !input main_speed_5_button
+          backup: !input backup_speed_5_button
+        speed_6:
+          main: !input main_speed_6_button
+          backup: !input backup_speed_6_button
+        direction:
+          main: !input main_direction_button
+          backup: !input backup_direction_button
+        light_on:
+          main: !input main_light_button
+          backup: !input backup_light_button
+
+  - variables:
+      command_key: "{{ command | default('', true) | string | trim }}"
+      command_valid: "{{ command_key in buttons }}"
+      fan_label: "{{ fan_name | default('', true) | string | trim }}"
+      display_label: >-
+        {%- if label | default('', true) | string | trim != '' -%}
+          {{ label | string | trim }}
+        {%- elif fan_label != '' -%}
+          {{ fan_label ~ ': ' ~ (command_key if command_key != '' else 'RF command') }}
+        {%- else -%}
+          {{ command_key | default('RF command', true) }}
+        {%- endif -%}
+      notification_title: "{{ (fan_label ~ ': command not sent') if fan_label != '' else 'Ceiling fan command not sent' }}"
+      main_status_entity: "{{ main_remote_status | default('', true) | string | trim }}"
+      backup_status_entity: "{{ backup_remote_status | default('', true) | string | trim }}"
+      main_btn: "{{ (buttons[command_key].main | default('', true) | string | trim) if command_valid else '' }}"
+      backup_btn: "{{ (buttons[command_key].backup | default('', true) | string | trim) if command_valid else '' }}"
+      main_online: "{{ main_status_entity != '' and is_state(main_status_entity, 'on') }}"
+      backup_online: "{{ backup_status_entity != '' and is_state(backup_status_entity, 'on') }}"
+      main_ready: "{{ command_valid and main_online and main_btn != '' }}"
+      backup_ready: "{{ command_valid and backup_online and backup_btn != '' }}"
+
+  - variables:
+      selected_remote: >-
+        {%- if main_ready -%}
+          main
+        {%- elif backup_ready -%}
+          backup
+        {%- endif -%}
+      target_button: >-
+        {%- if selected_remote == 'main' -%}
+          {{ main_btn }}
+        {%- elif selected_remote == 'backup' -%}
+          {{ backup_btn }}
+        {%- endif -%}
+      failure_message: >-
+        {%- set m_name = (main_remote_name | default('', true) | string | trim) or 'Main remote' -%}
+        {%- set b_name = (backup_remote_name | default('', true) | string | trim) or 'Backup remote' -%}
+        {%- set candidates = [] -%}
+        {%- if main_btn != '' and main_status_entity != '' -%}
+          {%- set candidates = candidates + [m_name] -%}
+        {%- endif -%}
+        {%- if backup_btn != '' and backup_status_entity != '' -%}
+          {%- set candidates = candidates + [b_name] -%}
+        {%- endif -%}
+        {%- if not command_valid -%}
+          {{ display_label }} not sent. Unknown HAIR command "{{ command_key }}".
+        {%- elif candidates | length == 2 -%}
+          {{ display_label }} not sent. {{ candidates[0] }} and {{ candidates[1] }} are both offline.
+        {%- elif candidates | length == 1 -%}
+          {{ display_label }} not sent. {{ candidates[0] }} is offline.
+        {%- else -%}
+          {{ display_label }} not sent. No button and online transmitter configured for command "{{ command_key }}".
+        {%- endif -%}
+
+  - if: "{{ target_button == '' }}"
+    then:
+      - action: persistent_notification.create
+        data:
+          title: "{{ notification_title }}"
+          message: "{{ failure_message }}"
+      - if: "{{ notify_entity | default('', true) | string | trim != '' }}"
+        then:
+          # Still return {sent: false, remote: null} if the notify target is unavailable.
+          - action: notify.send_message
+            continue_on_error: true
+            target:
+              entity_id: "{{ notify_entity | string | trim }}"
+            data:
+              title: "{{ notification_title }}"
+              message: "{{ failure_message }}"
+      - variables:
+          rf_response:
+            sent: false
+            remote: null
+      - stop: "{{ failure_message }}"
+        response_variable: rf_response
+
+  - action: button.press
+    target:
+      entity_id: "{{ target_button }}"
+
+  - variables:
+      rf_response:
+        sent: true
+        remote: "{{ selected_remote }}"
+  - stop: "HAIR button pressed"
+    response_variable: rf_response
