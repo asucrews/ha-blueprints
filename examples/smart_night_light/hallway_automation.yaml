@@ -12,6 +12,8 @@
       illuminance_sensor: sensor.hallway_night_light_illuminance
       lux_threshold: 3
       brightness_pct: 30
+      # Optional dashboard helper (v1.5.0): overrides brightness_pct when set and valid.
+      brightness_pct_helper: input_number.hallway_night_light_brightness
       color_temp_kelvin: 2200
       on_time:
         hours: 0

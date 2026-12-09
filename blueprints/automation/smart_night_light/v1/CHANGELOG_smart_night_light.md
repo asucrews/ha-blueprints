@@ -1,5 +1,13 @@
 # CHANGELOG — Smart Night Light
 
+## v1.5.0
+
+- **Optional `input_number` helpers:** Added an optional `input_number` helper input directly below each of the 7 tunable settings (`lux_threshold_helper`, `brightness_pct_helper`, `color_temp_kelvin_helper`, `on_time_helper`, `cooldown_helper`, `safety_timeout_helper`, `always_on_brightness_pct_helper`). Existing typed inputs are renamed `<name> (fallback)` and remain the fallback when the corresponding helper is empty, non-numeric (`unknown`/`unavailable`), or out of range (for `color_temp_kelvin_helper`, also outside the light's `min_color_temp_kelvin`..`max_color_temp_kelvin` range).
+- **Run-start resolution for motion cycles:** Resolved values are computed in top-level `variables` at run start, so changes made mid-cycle apply on the next cycle. Replaced all remaining direct tunable `!input` reads in actions with resolved variables.
+- **Live lux trigger:** Updated the `dark` template trigger to read `lux_threshold_helper` live (via `trigger_variables`), with the motion-cycle lux gate reading the run-start resolved threshold.
+- **Always-on window live helper updates:** Added `state_changed` event triggers (`id: ao_setting_changed`) for `always_on_brightness_pct_helper` and `color_temp_kelvin_helper`. Inside an active always-on window, when the light is `on` and still matches the always-on level computed from the old resolved values, the new always-on brightness and colour temperature are applied immediately. Outside the window, when the light is off, or when manually overridden, helper changes do nothing.
+- **Docs & known limits:** Documented that recovery adoption on restart/reload matches the current resolved motion level (so a cut-off cycle is not adopted if the brightness or colour helper changed afterwards), and that always-on helper changes arriving during an active run or cooldown are dropped by `mode: single` (so the light may stay on past window end).
+
 ## v1.4.1
 
 - **Docs & standards (#17):** Added a comment next to `mode: single` and a description line explaining why overlapping runs are dropped (ongoing motion is tracked inside the active loop, and dropped triggers during a cycle or cooldown are intentional).
