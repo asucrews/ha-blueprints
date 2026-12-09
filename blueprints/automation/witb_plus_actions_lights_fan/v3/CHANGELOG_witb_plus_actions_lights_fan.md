@@ -5,6 +5,34 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.0.4] — 2026-12-09 — Deprecate lights-only variant in favour of Lights + Fan with no fan (#10)
+
+### Deprecated
+
+- **`witb_plus_actions_lights.yaml` (lights-only variant)** is deprecated and
+  receives no further fixes. Every fan input in `witb_plus_actions_lights_fan.yaml`
+  is optional, so running Lights + Fan with every fan input left empty covers
+  lights-only setups while including all fixes from `3.0.8` through `3.6.2`.
+- **Metadata & docs only:** renamed to
+  `V3 WITB+ Actions - Lights [DEPRECATED] (3.0.4)` with a `DEPRECATED` notice
+  in the description, updated the v3 README, docs page, and compatibility
+  matrix. The file remains at its existing path so existing imports continue to
+  work; automation behaviour does not change.
+- **Migration:**
+  1. Change `use_blueprint.path` to
+     `witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
+     (`blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`),
+     leave every fan input empty, and keep every other input as it is (same keys
+     and defaults).
+  2. New optional inputs in Lights + Fan (`manual_off_hold_release` and the
+     `lights_on_verification` on-verify group) default to off or the previous
+     behaviour.
+  3. Review this CHANGELOG from `3.0.8` to `3.6.2` for behaviour changes since
+     the lights-only variant branched, especially `3.5.0`, which keeps existing
+     brightness on already-on lights.
+
+---
+
 ## [3.6.2] — 2026-12-08 — Replace missing on-verify icon (`mdi:lightbulb-on-outline`)
 
 ### Fixed

@@ -309,9 +309,21 @@ Notes:
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
-### `witb_plus_actions_lights.yaml` — lights-only variant (v3.0.3)
+### `witb_plus_actions_lights.yaml` — lights-only variant (deprecated, v3.0.4)
 
-Same as above but with fan control removed. Use for rooms with no fan.
+> **Deprecated:** This lights-only variant is deprecated and gets no further fixes.
+> Use `witb_plus_actions_lights_fan.yaml` (in this same folder) with every fan
+> input left empty instead.
+>
+> **Migration:**
+> 1. Change `use_blueprint.path` to
+>    `witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
+>    (`blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`)
+>    and keep every other input as it is (same keys and defaults).
+> 2. New optional inputs (`manual_off_hold_release` and the on-verify group
+>    `lights_on_verification`) default to off or the previous behaviour.
+> 3. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2`
+>    for behaviour changes, especially `3.5.0`, which keeps existing brightness.
 
 > **Note:** The companion `witb_plus_actions_cleanup` blueprint is still recommended
 > as belt-and-suspenders but is no longer the primary safety net in v3.
@@ -427,7 +439,7 @@ independently of ambient conditions.
 |---|---|---|
 | `witb_plus/v4` | Occupancy inference | One per room |
 | `witb_plus_actions_lights_fan` | Light + fan control | One per room |
-| `witb_plus_actions_lights` | Light-only control | One per room (no fan) |
+| `witb_plus_actions_lights` | Light-only control **(deprecated)** | Deprecated — use `witb_plus_actions_lights_fan` with empty fan inputs |
 | `witb_plus_actions_cleanup` | Tag stuck-ON recovery (optional; 1.0.1 allows an empty fan or lights side) | One per room |
 
 ## v3 vs v2 Helper Differences

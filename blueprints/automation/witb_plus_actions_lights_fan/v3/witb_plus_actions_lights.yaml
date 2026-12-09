@@ -3,9 +3,26 @@ blueprint:
     min_version: 2026.3.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights.yaml
-  name: V3 WITB+ Actions - Lights (3.0.3)
+  name: V3 WITB+ Actions - Lights [DEPRECATED] (3.0.4)
   description: |
-    Version: 3.0.3 — see CHANGELOG.md for full version history.
+    Version: 3.0.4 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+
+    DEPRECATED
+      This lights-only variant is deprecated and gets no further fixes.
+      The replacement is V3 WITB+ Actions - Lights + Fan
+      (witb_plus_actions_lights_fan.yaml in this same folder) with every fan
+      input left empty.
+
+      Migration:
+        • Change use_blueprint.path to
+          witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
+          (repo path: blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml)
+          and keep every other input as it is (same keys and defaults).
+        • New optional inputs (manual_off_hold_release and the on-verify group
+          lights_on_verification) default to off or the previous behaviour.
+        • Review CHANGELOG_witb_plus_actions_lights_fan.md from 3.0.8 to 3.6.2
+          for behaviour changes, especially 3.5.0, which keeps existing
+          brightness.
 
     Lights-only action orchestrator for a WITB+ room. Identical to the
     Lights + Fan blueprint but with all fan inputs and logic removed.
