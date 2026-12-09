@@ -3,11 +3,17 @@
 Cross-check blueprint YAML versions against the compatibility matrix in
 docs/blueprints/README.md.
 
+When several blueprint files share a file name, only the one in the highest
+v<N> folder (nearest ancestor matching ^v(\\d+)$, or 0 if none; ties broken
+by sorted path order and reported as an error) is checked — older v<N>
+folders are legacy and not version-checked.
+
 Checks:
   - Every matrix row has a findable blueprint YAML under blueprints/.
   - Every blueprint YAML has a detectable version string.
   - The blueprint version matches the matrix version.
   - Every blueprint YAML appears in the matrix (no orphan blueprints).
+  - No two blueprint YAMLs share both a file name and a v<N> folder level.
 
 Exit 0 on pass, 1 on any failure.
 """
@@ -26,6 +32,16 @@ DOCS_INDEX = ROOT / "docs" / "blueprints" / "README.md"
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
+def extract_folder_version(path: Path) -> int:
+    """Return the integer N from the nearest ancestor matching ^v(\\d+)$, or 0."""
+    rel_parts = path.relative_to(BLUEPRINTS_DIR).parent.parts
+    for part in reversed(rel_parts):
+        m = re.match(r"^v(\d+)$", part)
+        if m:
+            return int(m.group(1))
+    return 0
+
 
 def read_text(path: Path) -> str:
     return path.read_text(encoding="utf-8", errors="ignore")
@@ -112,12 +128,34 @@ def main() -> int:
         print("ERROR: No rows parsed from the compatibility matrix.")
         return 1
 
-    # Discover all blueprint YAML files
-    blueprint_map: dict[str, tuple[Path, str]] = {}
-    for path in BLUEPRINTS_DIR.rglob("*.yaml"):
+    # Discover all blueprint YAML files deterministically; newest v<N> folder wins.
+    discovered: dict[str, tuple[int, Path, str]] = {}
+    seen_name_version: dict[tuple[str, int], list[Path]] = {}
+    for path in sorted(BLUEPRINTS_DIR.rglob("*.yaml")):
         text = read_text(path)
-        if is_blueprint_yaml(text):
-            blueprint_map[path.name] = (path, text)
+        if not is_blueprint_yaml(text):
+            continue
+        folder_v = extract_folder_version(path)
+        seen_name_version.setdefault((path.name, folder_v), []).append(path)
+        if path.name not in discovered:
+            discovered[path.name] = (folder_v, path, text)
+        else:
+            existing_v, existing_path, _ = discovered[path.name]
+            if folder_v > existing_v or (folder_v == existing_v and path < existing_path):
+                discovered[path.name] = (folder_v, path, text)
+
+    for (filename, folder_v), paths in sorted(seen_name_version.items()):
+        if len(paths) > 1:
+            rel_paths = ", ".join(str(p.relative_to(ROOT)) for p in sorted(paths))
+            errors.append(
+                f"Duplicate blueprint filename '{filename}' in version folder "
+                f"v{folder_v}: {rel_paths}"
+            )
+
+    blueprint_map: dict[str, tuple[Path, str]] = {
+        filename: (path, text)
+        for filename, (_, path, text) in sorted(discovered.items(), key=lambda item: item[1][1])
+    }
 
     # Check each matrix row
     for filename, matrix_version in matrix.items():
