@@ -5,6 +5,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.6.2] — 2026-12-08 — Replace missing on-verify icon (`mdi:lightbulb-on-outline`)
+
+### Fixed
+
+- **Icons:** replaced `mdi:lightbulb-check-outline` with `mdi:lightbulb-on-outline`
+  on the `lights_on_verification` input section and on the
+  `room_slug_actions_lights_on_verify` timer in the v3 package template.
+  `mdi:lightbulb-check-outline` is not in the Material Design Icons 7.4.47 set
+  that Home Assistant ships, so it renders blank. No behavior change.
+
+---
+
 ## [3.6.1] — 2026-12-08 — Warn when cooldown is under 6 s with soft-off or off-verify
 
 ### Added

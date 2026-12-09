@@ -164,7 +164,7 @@ room_witb_actions:
     # Keep restore: false so a post-restart expiry cannot falsely confirm against reset last_changed.
     room_slug_actions_lights_on_verify:
       name: "Room Friendly Name lights on verify"
-      icon: mdi:lightbulb-check-outline
+      icon: mdi:lightbulb-on-outline
       duration: "00:00:05"
       restore: false
     # --- END lights ---
