@@ -36,7 +36,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `ratgdo_25i.yaml` | automation | `v2.2.1` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
 | `proximity_garage_opener.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
 | `proximity_test.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
-| `witb_plus_actions_lights.yaml` | automation | `v3.0.4` | `2026.3.0` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan) |
+| `witb_plus_actions_lights.yaml` | automation | `v3.0.4` | `2026.3.0` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to avoid a startup Config Warning) |
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.1` | `2026.3.0` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.0` | not declared | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.0` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
