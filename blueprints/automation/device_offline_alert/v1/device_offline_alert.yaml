@@ -3,9 +3,9 @@ blueprint:
     min_version: 2024.10.0
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/device_offline_alert/v1/device_offline_alert.yaml
-  name: Device Offline Alert (1.0.0)
+  name: Device Offline Alert (1.0.1)
   description: |
-    Version: 1.0.0 — see CHANGELOG_device_offline_alert.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_device_offline_alert.md for full version history.
 
     Notifies when a monitored entity stays offline for a configured continuous
     duration, clears the notification when it comes back online, and handles
@@ -37,6 +37,21 @@ blueprint:
         cleanly supersedes an active init wait.
       • Message templating: `notification_message` (and `notification_title`)
         can reference `entity_id`, `state`, and `minutes` in Jinja templates.
+
+    KNOWN LIMITS
+      • `notification_tag` is required and must be unique per automation
+        instance, because a shared tag lets one device's recovery clear
+        another device's alert.
+      • Uses the Home Assistant Companion App `message: clear_notification` +
+        `data.tag` convention. Notification services that do not support
+        `clear_notification` will deliver "clear_notification" literally or
+        reject it.
+      • Home Assistant does not persist `for:` timer progress across restarts
+        or automation reloads: if a device went offline 8 minutes before a
+        restart with a 10-minute `offline_duration`, `init` starts a fresh
+        10-minute wait. Reloading automations (`automation_reloaded`) while a
+        device is already offline (even after an earlier alert) also waits
+        `offline_duration` and re-alerts with the same tag.
   input:
     monitored:
       name: Monitored Entity & Offline Rule

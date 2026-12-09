@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.4.0`).
+Implementation documentation for `smart_night_light.yaml` (`v1.4.1`).
 
 ## Source
 
@@ -45,7 +45,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 
 ## Behavior
 
-- **Mode:** `single` with `max_exceeded: silent`.
+- **Mode:** `single` with `max_exceeded: silent` — ensures an active cycle and its post-off cooldown never overlap or restart (ongoing motion is tracked inside the loop, dropped triggers are intentional, and a window start during the cycle or cooldown is handled at handover or after cooldown).
 - **Triggers:** `motion_sensor` transitions to `on` (`motion`); numeric `illuminance_sensor` stays `<= lux_threshold` for `3 s` (`dark`); always-on window start/end template triggers (`window_start`, `window_end`); Home Assistant start (`ha_start`); `automation_reloaded` event (`reloaded`). Actions dispatch on trigger id via `choose`.
 - **Motion-cycle conditions** (outside the always-on window, on `motion`, or on `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s`):
   1. `light_entity` is `off` (if already `on`, manual control is left alone).
@@ -93,7 +93,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 **Always-on window:** the local routine must be disabled for the window to hold. In practice the 12-hour pause is not reliable: with the routine still enabled, the device switches the light off on its own about 100 s after motion clears, even inside the window, and Home Assistant shows no automation or user behind that off. If the night light keeps turning off during the window, check that the local routine is disabled.
 
-## Known Limits (v1.4.0)
+## Known Limits
 
 An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 
@@ -101,6 +101,6 @@ An external command during an active motion cycle that restores the exact same b
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.4.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.4.1)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness.

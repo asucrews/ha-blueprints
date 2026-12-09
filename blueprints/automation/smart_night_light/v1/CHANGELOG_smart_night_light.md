@@ -1,5 +1,10 @@
 # CHANGELOG — Smart Night Light
 
+## v1.4.1
+
+- **Docs & standards (#17):** Added a comment next to `mode: single` and a description line explaining why overlapping runs are dropped (ongoing motion is tracked inside the active loop, and dropped triggers during a cycle or cooldown are intentional).
+- **Docs (#17):** Dropped the version suffix from the `KNOWN LIMITS` heading so it cannot drift across releases.
+
 ## v1.4.0
 
 - Trigger when the room goes dark while motion is already `on`: a new template trigger (`id: dark`) fires when numeric `illuminance_sensor` drops to `<= lux_threshold` and holds for `3 s`.

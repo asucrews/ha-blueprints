@@ -1,5 +1,9 @@
 # CHANGELOG — Device Offline Alert
 
+## v1.0.1
+
+- **Docs & standards (#17):** Added the `KNOWN LIMITS` section to the blueprint `description` (matching the README's Notes & Limits section). No behaviour change.
+
 ## v1.0.0
 
 Initial release.

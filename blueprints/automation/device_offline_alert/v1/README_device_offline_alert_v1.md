@@ -4,7 +4,7 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 
 ## Files
 
-- `device_offline_alert.yaml` — automation blueprint (`v1.0.0`).
+- `device_offline_alert.yaml` — automation blueprint (`v1.0.1`).
 - `CHANGELOG_device_offline_alert.md` — version history.
 
 ## What the Blueprint Does
@@ -50,6 +50,6 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 
 ## Setup
 
-1. Create an automation from `Device Offline Alert (1.0.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Device Offline Alert (1.0.1)` in the Home Assistant UI (or YAML).
 2. Select `monitored_entity`, choose `offline_rule` (and `online_state` if using `state_is_not`), and set `offline_duration`.
 3. Set `notify_action` to your full notify action name (e.g. `notify.mobile_app_example_phone`), configure a unique `notification_tag` per instance, and customize title and message.

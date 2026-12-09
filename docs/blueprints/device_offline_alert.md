@@ -1,6 +1,6 @@
 # Device Offline Alert
 
-Implementation documentation for `device_offline_alert.yaml` (`v1.0.0`).
+Implementation documentation for `device_offline_alert.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -60,5 +60,5 @@ Home Assistant does not persist active `for:` timers across a core restart or an
 ## Setup Order
 
 1. Install `blueprints/automation/device_offline_alert/v1/device_offline_alert.yaml`.
-2. Create an automation from `Device Offline Alert (1.0.0)` (or a package `use_blueprint` entry).
+2. Create an automation from `Device Offline Alert (1.0.1)` (or a package `use_blueprint` entry).
 3. Bind `monitored_entity`, select `offline_rule` (and `online_state` if using `state_is_not`), set `offline_duration`, and configure `notify_action`, `notification_title`, `notification_message`, and `notification_tag`.
