@@ -20,8 +20,8 @@ blueprint:
         if your sensor has clean room isolation).
       • Force Occupied ON → pins occupancy ON, blocks all clearing paths.
         Supports multiple helpers — any one ON is sufficient to pin the room.
-      • Manual Occupied ON → asserts occupied but still allows normal clearing
-        once it is turned OFF and motion has stopped.
+      • Manual Occupied ON → asserts occupied and holds it while any manual
+        helper is ON; normal clearing resumes once all are OFF.
         Supports multiple helpers — any one ON is sufficient.
 
     OCCUPANCY CLEARING
@@ -433,7 +433,7 @@ action:
     default: []
 
   # ---------------------------------------------------------------------------
-  # 2. Manual Occupied: assert ON (soft); normal clearing still applies once OFF.
+  # 2. Manual Occupied: assert ON and hold it; clearing is blocked while any helper is ON.
   #    manual_on is true if ANY of the configured helpers is ON.
   # ---------------------------------------------------------------------------
   - choose:

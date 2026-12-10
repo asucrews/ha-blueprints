@@ -264,12 +264,12 @@ Controls lights and fan for a single room based on occupancy state changes from
   or leaving lights ON for `lights_off` at `lights_off_delay`).
 - **Bed suppress** — if a bed sensor is configured and someone is in bed, occupancy
   re-assertion does not turn lights back on.
-- **Light gating** — wire an external `binary_sensor` computed from lux, sun
+- **Light gating** — wire an external `binary_sensor` or `input_boolean` computed from lux, sun
   elevation, curtains, or season. Blueprint does not evaluate these inline.
 - **Fan ON on occupancy** via `fan_on_delay_timer` (no blocking delay).
 - **Fan run-on timer** after vacancy, with optional gate to hold the fan on while
   humidity or other conditions require it.
-- **Fan vacancy gate** — wire an external `binary_sensor` (e.g. humidity threshold).
+- **Fan vacancy gate** — wire an external `binary_sensor` or `input_boolean` (e.g. humidity threshold).
   OFF = hold fan on; ON = ok to turn off. When the gate clears while the room is
   already vacant the fan turns off automatically.
 - **Auto-tag helpers** (`input_boolean`) track automation ownership of lights and fan
@@ -459,7 +459,7 @@ belt-and-suspenders.
 
 **Why external gating?**
 Lux evaluation and humidity hold logic are handled in dedicated automations that
-write their verdict to a binary sensor. This keeps Actions simple and testable —
+write their verdict to a binary_sensor or input_boolean. This keeps Actions simple and testable —
 you can force the gate ON/OFF manually in the UI to test lighting behavior
 independently of ambient conditions.
 

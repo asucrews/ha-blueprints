@@ -5,7 +5,7 @@ blueprint:
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml
   name: WITB+ Bed → Force Occupied (1.0.1)
   description: |
-    Version: 1.0.1 — see CHANGELOG.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_witb_plus_bed_force_occupied.md for full version history.
 
     Drives an input_boolean force_occupied helper so WITB+ keeps a bedroom
     "occupied" while someone is in bed — preventing false vacancy clearances

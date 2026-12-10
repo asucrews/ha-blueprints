@@ -13,7 +13,7 @@
 blueprint:
   name: WITB Transit Room Driver (1.0.1)
   description: |
-    Version: 1.0.1 — see CHANGELOG.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_witb_transit_room.md for full version history.
 
     Transit-area occupancy driver (hallways/stairs/open connectors) using
     PIR-only decay logic and WITB-compatible helper outputs.

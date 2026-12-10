@@ -945,7 +945,7 @@ action:
     default: []
 
   # ---------------------------------------------------------------------------
-  # 3) Manual Occupied: assert ON (soft); normal exit-based clearing still applies.
+  # 3) Manual Occupied: assert ON and hold it; clearing is blocked while any helper is ON.
   #    v4.2.2: manual_on now true if ANY of the configured helpers is ON.
   # ---------------------------------------------------------------------------
   - choose:

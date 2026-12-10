@@ -158,7 +158,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 27. [Ratgdo 2.5i](./ratgdo.md)
     - Source (current): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
-    - Legacy v2.1.2: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
+    - Legacy v2.1.3: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
     - Example: `examples/ratgdo/ratgdo_automation.yaml`
 
 28. [Proximity Garage Opener & Proximity Test](./real_automatic_garage_door_opener.md)

@@ -53,7 +53,7 @@ If you don't have a `packages/` directory yet, create one alongside `configurati
 
 Optional but recommended:
 - An mmWave presence sensor for more reliable occupancy hold
-- A binary sensor that is `on` when it is dark, to gate lights (optional `light_gating_entity` input of the Actions blueprint)
+- A binary_sensor or input_boolean that is `on` when it is dark, to gate lights (optional `light_gating_entity` input of the Actions blueprint)
 
 ### Python 3 on your workstation
 

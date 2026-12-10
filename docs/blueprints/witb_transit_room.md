@@ -222,4 +222,4 @@ homeassistant:
 
 ### Minimum HA Version
 
-Not declared in the v1 YAML.
+`2026.12.1`

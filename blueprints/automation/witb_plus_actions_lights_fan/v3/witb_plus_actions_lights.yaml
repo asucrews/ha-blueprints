@@ -75,7 +75,7 @@ blueprint:
       • timer — lights_verify_timer   (required when lights_off_verify_enabled is true)
       • input_number — lights_verify_attempts_helper  (required when retries > 0)
 
-    See CHANGELOG.md for full version history and migration notes.
+    See CHANGELOG_witb_plus_actions_lights_fan.md for full version history and migration notes.
 
   input:
     core:

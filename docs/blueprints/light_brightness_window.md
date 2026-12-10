@@ -132,7 +132,7 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - **Untouched settings:** ZHA `power_on_level` (`StartUpCurrentLevel`, used after a mains power loss) is a separate setting and is never modified.
 - **How to undo:** Removing an entity from `on_level_entities` leaves its last written value in place. To restore "resume previous level" behavior, manually set the entity back to its device sentinel in Home Assistant (`255` on ZHA `on_level`, `0` on Inovelli `default_level_*`).
 
-## Known Limits (v1.1.0)
+## Known Limits (v1.1.1)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to `normal_brightness_pct`.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons and will be corrected on turn-on or room-empty reapply. Use a blocking entity or activate them from an automation.

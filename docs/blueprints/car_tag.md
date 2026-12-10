@@ -1,8 +1,8 @@
 # Car Tag
 
 Implementation documentation for `car_tag.yaml`. Two versions exist side by side:
-- **`v2`** (`2.1.0`, current): opens on a BLE group edge or the car tag node coming online; no close timer.
-- **`v1`** (`1.7.0`, legacy): documented in [Legacy v1](#legacy-v1-170) below.
+- **`v2`** (`2.1.1`, current): opens on a BLE group edge or the car tag node coming online; no close timer.
+- **`v1`** (`1.7.1`, legacy): documented in [Legacy v1](#legacy-v1-171) below.
 
 ## Source
 
@@ -16,7 +16,7 @@ Implementation documentation for `car_tag.yaml`. Two versions exist side by side
   - Use cases: `blueprints/automation/car_tag/v1/use_cases_car_tag.md`
 - Example: `examples/car_tag/car_tag_automation.yaml` (written for v2)
 
-## Scope (v2 2.1.0)
+## Scope (v2 2.1.1)
 
 Opens the garage door when a powered BLE car tag appears, and optionally records whether the car parked near the garage.
 
@@ -25,7 +25,7 @@ Opens the garage door when a powered BLE car tag appears, and optionally records
 
 ## Min HA Version (v2)
 
-Not declared in the YAML.
+`2026.12.1`
 
 ## Inputs (v2)
 
@@ -60,7 +60,7 @@ Not declared in the YAML.
 2. Create an automation from `Car Tag (2.1.1)` and bind `esphome_ble` and `garage_door_cover`; add `wifi_backup_entity` (Node Status), `ha_uptime_sensor`, `car_home` and `garage_rssi` as needed.
 3. Keep a separate automation that closes the door; v2 has no close timer.
 
-# Legacy v1 (1.7.0)
+# Legacy v1 (1.7.1)
 
 Scope (v1) follows. Kept for existing automations; new setups should use v2.
 
@@ -73,7 +73,7 @@ Automates garage door opening and auto-close timer start from an ignition-powere
 
 ## Min HA Version (v1)
 
-Not declared in the YAML.
+`2026.12.1`
 
 ## Inputs (v1)
 
