@@ -392,16 +392,28 @@ homeassistant:
 
 ## 3. Generator Script
 
-**File:** `assign_areas.py` (generated — see `rooms.yaml`)
+**File:** `blueprints/generate_witb_packages_templated.py` (shared generator; config in `rooms.yaml` next to this README)
 
-Generates per-room helper package YAML files from the template using `rooms.yaml`.
-Does **not** generate automations — those are created from blueprints in the HA UI.
+Generates per-room helper package YAML files from the template. Does **not** generate automations — those are
+created from blueprints in the HA UI. From the repo root:
+
+```bash
+python3 blueprints/generate_witb_packages_templated.py \
+  --rooms "Office" \
+  --key-suffix _witb_actions \
+  --template blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml \
+  --out packages/witb_actions
+```
+
+The `--key-suffix _witb_actions` gives the package key `<slug>_witb_actions`, so it does not collide with the
+occupancy package (`<slug>_witb`) for the same room. Feature blocks `lights`, `fan` and `night` can be removed per room
+with `no_lights`, `no_fan` and `no_night` (see `blueprints/rooms.md`).
 
 ---
 
 ## 4. Typical Setup Flow
 
-1. Run `witb_plus/v4` blueprint for the room to get `binary_sensor.<slug>_occupied_effective`.
+1. Run the `witb_plus/v4` (or `witb_transit_room/v2`) blueprint for the room to get `binary_sensor.<slug>_occupied_effective`.
 2. Generate helpers via the script and reload/restart HA so all helpers exist.
 3. Create an automation from **V3 WITB+ Actions - Lights + Fan** and wire:
    - `occupied_effective` → `binary_sensor.<slug>_occupied_effective`
@@ -412,10 +424,14 @@ Does **not** generate automations — those are created from blueprints in the H
    - `lights_verify_timer` → `timer.<slug>_actions_lights_verify`
    - `fan_runon_timer` → `timer.<slug>_actions_fan_runon`
    - `fan_on_delay_timer` → `timer.<slug>_actions_fan_on_delay`
-   - `verify_attempts` → `input_number.<slug>_actions_verify_attempts`
+   - `lights_verify_attempts_helper` → `input_number.<slug>_actions_verify_attempts`
    - (Optional on-verify) `lights_on_verify_timer` → `timer.<slug>_actions_lights_on_verify` (`restore: false`), `lights_on_verify_attempts_helper` → `input_number.<slug>_actions_on_verify_attempts` (no `*_active` binary sensor)
    - `night_start_helper` / `night_end_helper` → corresponding `input_datetime` helpers
-   - Brightness and fan % helpers → corresponding `input_number` helpers
+   - `brightness_day_helper` / `brightness_night_helper` → `input_number.<slug>_actions_brightness_day_pct` / `_night_pct`
+   - `fan_percentage_day_helper` / `fan_percentage_night_helper` → `input_number.<slug>_actions_fan_pct_day` / `_fan_pct_night`
+   - `fan_runon_minutes_helper` → `input_number.<slug>_actions_fan_runon_minutes`
+   - `fan_on_delay_seconds_helper` → `input_number.<slug>_actions_fan_on_delay_seconds`
+   - `blocking_entities` → `input_boolean.<slug>_keep_on` (optional)
    - `light_gating_entity` → your external lux/sun gate sensor (optional)
    - `fan_vacancy_gate_entity` → your external humidity gate sensor (optional)
 4. Verify in Developer Tools → Template that the `occupied_effective` sensor

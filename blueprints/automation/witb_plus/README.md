@@ -8,4 +8,4 @@ WITB (Wasp-in-the-Box) Occupancy blueprint.
 
 ## Summary
 
-Infers room occupancy from a seal door, transition doors, PIR motion, and optional mmWave sensor. Produces a `binary_sensor.<slug>_occupied_effective` template sensor consumed by WITB+ Actions.
+Infers room occupancy from a seal door, transition doors, PIR motion, and optional mmWave sensor. Drives an occupancy `input_boolean`; the generated helper package provides `binary_sensor.<slug>_occupied_effective`, which WITB+ Actions consumes.

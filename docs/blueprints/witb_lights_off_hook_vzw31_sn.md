@@ -3,8 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
-- Previous filename: `blueprints/script/witb_switch_light_profiles/v1/final_updated_witb_hook_off_vzw31sn_no_value_source_cleaned_final.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.3.0`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.0`
 - Domain: `script`
 - Home Assistant minimum: `2025.4.0` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` remains `2025.4.0`)
 
@@ -44,6 +43,8 @@ All fields are optional (`required: false`). Passed values override the configur
 - timing: `power_on_delay_ms`, `availability_timeout_s`, `settle_after_rejoin_ms`
 - recheck: `recheck_enabled`, `recheck_interval_s`, `recheck_attempts`, `recheck_only_if_any_missing`
 - recovery toggles: `reset_power_if_unavailable`, `ensure_smart_bulb_mode_enabled`
+- verify and retry: `verify_enabled` (default `true`), `verify_attempts` (default `3`), `verify_delay_ms` (default `600`)
+- `check_lights` (optional, default `[]`, v2.4.0): individual bulbs used for the availability, recovery, verify, recheck and notification checks; set it to the member bulbs when `lights` is a light group (a group stays available while any member is). Falls back to the resolved `lights` when empty; commands still target the resolved `lights`.
 
 ### Notifications
 
@@ -51,6 +52,9 @@ All fields are optional (`required: false`). Passed values override the configur
 - `notify_mode` (`persistent`, `notify`, `both`)
 - `notify_service`
 - `notify_prefix`
+- Mobile tag (v2.4.0+): every `notify_service` call sends `data.tag: "witb-hook-<vzw31_entity>"` so newer phone alerts replace older ones for the same switch; `notify_service` targets that reject unknown `data` keys can fail with `notify_mode` `notify` or `both`
+- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_off`): persistent notification ID; set a unique value per room so rooms do not overwrite each other
+- `clear_status_notifications_on_success` (default: `true`): dismiss the status notification when healthy
 
 ### Smart Bulb Mode Advanced
 
@@ -58,6 +62,16 @@ All fields are optional (`required: false`). Passed values override the configur
 - `smart_bulb_mode_disabled_value` (default: `0`)
 - `smart_bulb_mode_enabled_value` (default: `1`)
 - `sbm_toggle_delay_ms` (default: `300`)
+- `sbm_last_reset_helper` (optional): `input_datetime` (written directly) or timestamp sensor (updated through the `sbm_reset_event_type` event) that records the last reset; the cooldown is enforced only when it is set
+- `sbm_reset_event_type` (default: `witb_switch_light_profile_sbm_reset`)
+- `sbm_reset_cooldown_s` (default: `600`) and `sbm_reset_cooldown_helper` (optional `input_number` that overrides it)
+- `sbm_skip_if_recovered` (default: `true`): skip the reset when the bulbs have already recovered
+- `sbm_force_output_on_during_toggle` (default: `true`): force the switch output ON before and after the toggle
+
+### Local Protection
+
+- `enforce_local_protection` (default: `false`): set `local_protection_select` to `local_protection_option` on each run, to stop the wall paddle cutting power or changing level
+- `local_protection_select` (optional, `zwave_js` `select` entity) and `local_protection_option` (optional text, for example `No operation possible`)
 
 ## Integration Notes
 

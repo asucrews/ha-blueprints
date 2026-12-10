@@ -6,7 +6,7 @@ This folder contains the WITB occupancy blueprint and the templated package gene
 
 - `witb_plus.yaml`: occupancy blueprint (automation domain).
 - `witb_plus_package_template.yaml`: template used by the generator.
-- `packages/`: output location for generated room package files.
+- `packages/`: not in the repo; generated room package files go wherever you point `--out` (`packages/` is git-ignored).
 - Generator: `blueprints/generate_witb_packages_templated.py` (run from repo root).
 
 ## What the Blueprint Does
@@ -64,6 +64,7 @@ Typical entities include:
 - `input_datetime.<slug>_last_motion`
 - `input_datetime.<slug>_last_door`
 - `input_datetime.<slug>_last_exit_door` (optional)
+- `timer.<slug>_exit_eval` (required by the blueprint)
 - `timer.<slug>_failsafe` (optional)
 - `binary_sensor.<slug>_occupied_effective` (template sensor)
 
@@ -72,8 +73,8 @@ Typical entities include:
 Run from repo root:
 
 ```bash
-python blueprints/generate_witb_packages_templated.py \
+python3 blueprints/generate_witb_packages_templated.py \
   --rooms "Office" "Master Bathroom Toilet" \
   --template blueprints/automation/witb_plus/v4/witb_plus_package_template.yaml \
-  --out blueprints/automation/witb_plus/v4/packages
+  --out packages/witb
 ```

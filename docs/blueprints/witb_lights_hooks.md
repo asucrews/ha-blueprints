@@ -54,6 +54,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 
 ### VZW31-SN Device
 
+- `check_lights` (default: `[]`, v2.4.0): individual bulbs used for health, verify, recheck and notification checks (set to the member bulbs when `lights` is a light group)
 - `vzw31_entity` (required, `zwave_js` entity)
 - `vzw31_node_status` (optional)
 - `vzw31_ping_button` (optional)
@@ -74,6 +75,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - `recheck_attempts` (default: `6`)
 - `reset_power_if_unavailable` (default: `true`)
 - `ensure_smart_bulb_mode_enabled` (default: `true`)
+- `verify_enabled` (default: `true`), `verify_attempts` (default: `3`), `verify_delay_ms` (default: `600`)
 
 ### Notifications
 
@@ -81,6 +83,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - `notify_mode` (`persistent`, `notify`, `both`; default: `persistent`)
 - `notify_service` (default: empty)
 - `notify_prefix` (default: `WITB`)
+- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_on` / `witb_vzw31_sn_switch_bulb_off`) and `clear_status_notifications_on_success` (default: `true`)
 
 ### Smart Bulb Mode Advanced
 
@@ -88,6 +91,12 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - `smart_bulb_mode_disabled_value` (default: `0`)
 - `smart_bulb_mode_enabled_value` (default: `1`)
 - `sbm_toggle_delay_ms` (default: `300`)
+- `sbm_last_reset_helper`, `sbm_reset_event_type` (default: `witb_switch_light_profile_sbm_reset`), `sbm_reset_cooldown_s` (default: `600`), `sbm_reset_cooldown_helper`
+- `sbm_skip_if_recovered` (default: `true`), `sbm_force_output_on_during_toggle` (default: `true`)
+
+### Local Protection
+
+- `enforce_local_protection` (default: `false`), `local_protection_select`, `local_protection_option`: set the VZW31-SN local protection select to the chosen option on each run
 
 ## ON Script Specific
 
