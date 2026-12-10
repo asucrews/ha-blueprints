@@ -1,5 +1,9 @@
 # CHANGELOG — 6 Speed Ceiling Fan Remote
 
+## v1.2.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.2.0
 
 Brought up to `STANDARDS.md` and added multi-code matching, `input_number` light toggle support, optional speed percentage updates, and an optional echo filter.

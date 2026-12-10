@@ -6,8 +6,8 @@ WITB Lights Hook Scripts blueprints (VZW31-SN and ZEN71 profiles).
 
 **v1** folder, two profiles:
 
-- Inovelli VZW31-SN switch + smart bulb (hooks v2.4.0) — see [`v1/README_witb_lights_hooks_vzw31sn_v1.md`](v1/README_witb_lights_hooks_vzw31sn_v1.md)
-- Zooz ZEN71 switch + smart bulb (hooks v1.0.1) — see [`v1/README_witb_lights_hooks_zen71_v1.md`](v1/README_witb_lights_hooks_zen71_v1.md)
+- Inovelli VZW31-SN switch + smart bulb (hooks v2.4.1) — see [`v1/README_witb_lights_hooks_vzw31sn_v1.md`](v1/README_witb_lights_hooks_vzw31sn_v1.md)
+- Zooz ZEN71 switch + smart bulb (hooks v1.0.2) — see [`v1/README_witb_lights_hooks_zen71_v1.md`](v1/README_witb_lights_hooks_zen71_v1.md)
 
 ## Summary
 

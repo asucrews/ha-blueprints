@@ -1,6 +1,6 @@
 # Auto Lock Door When Closed
 
-Implementation documentation for `lock_management_new.yaml` (`v0.1.0`).
+Implementation documentation for `lock_management_new.yaml` (`v0.1.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Automatically re-locks a smart door lock after unlocking while preventing the bo
 
 ## Min HA Version
 
-`2025.6.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -47,4 +47,4 @@ Automatically re-locks a smart door lock after unlocking while preventing the bo
 
 1. Create a `timer` helper in Home Assistant (for example `timer.side_door_auto_lock` with duration `00:05:00`).
 2. Install `blueprints/automation/lock_management_new/v1/lock_management_new.yaml`.
-3. Create an automation from `Auto Lock Door When Closed (0.1.0)` and bind `door_lock`, `door_sensor`, and `lock_timer`.
+3. Create an automation from `Auto Lock Door When Closed (0.1.1)` and bind `door_lock`, `door_sensor`, and `lock_timer`.

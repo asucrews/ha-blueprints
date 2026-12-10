@@ -1,9 +1,9 @@
 blueprint:
-  name: Lights Based on Sun (Offset Restore) (1.2.0)
+  name: Lights Based on Sun (Offset Restore) (1.2.1)
   homeassistant:
-    min_version: 2024.10.0
+    min_version: 2026.12.1
   description: |
-    Version: 1.2.0 — see CHANGELOG_lights_at_sunset.md for full version history.
+    Version: 1.2.1 — see CHANGELOG_lights_at_sunset.md for full version history.
 
     Turns primary, optional accent, and secondary lights ON around sunset (and
     at an optional fixed daily time) and OFF around sunrise, and restores them
@@ -48,7 +48,7 @@ blueprint:
        skips/stops, whereas a deleted registry UUID fails automation validation
        at load/reload — see KNOWN LIMITS.)
 
-    KNOWN LIMITS (v1.2.0)
+    KNOWN LIMITS (v1.2.1)
       • `override_off` and `blocker_off` only trigger on `from: "on"` to `"off"`
         (so `unavailable`/`unknown` → `"off"` and initial publication do not
         reconcile when gating never changed). Accepted gap: if an active

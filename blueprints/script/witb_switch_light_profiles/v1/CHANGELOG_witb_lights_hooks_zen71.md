@@ -6,6 +6,13 @@ Covers both hook scripts:
 
 ---
 
+## v1.0.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+- Versions: `witb_lights_off_hook_zen71.yaml` 1.0.1 → 1.0.2; `witb_lights_on_hook_zen71.yaml` 1.0.1 → 1.0.2.
+
+---
+
 ## v1.0.1 — 2026-12-03 — Per-switch mobile notification tag
 
 ### Changed

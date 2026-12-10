@@ -4,15 +4,15 @@
 
 Script blueprints:
 
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.4.0)
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.4.0)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.4.1)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.4.1)
 
 For Zooz ZEN71 switches in Smart Switch Mode, see the sibling ZEN71 profile docs:
 
-- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.1)
-- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.1)
+- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.2)
+- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.2)
 
-Both are `domain: script` with minimum Home Assistant `2025.4.0` (`_had_wait` has been removed, eliminating the nested-variable scoping dependency; `min_version` remains `2025.4.0`).
+Both are `domain: script` with minimum Home Assistant `2026.12.1` (`_had_wait` has been removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`).
 
 ## Purpose
 

@@ -1,6 +1,6 @@
 # Holiday Lights
 
-Implementation documentation for `holiday_lights.yaml` (`v1.1.0`).
+Implementation documentation for `holiday_lights.yaml` (`v1.1.1`).
 
 ## Source
 
@@ -30,7 +30,7 @@ Applies monthly RGB holiday colours to already-on lights during a configurable d
 
 ## Min HA Version
 
-`2024.10.0` (oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`, HA 2024.8 release notes], collapsible input sections with `icon`/`description` and templated `enabled:` on triggers [`2024.6.0`, HA 2024.6 release notes / blueprint schema], `color_temp` selector `unit: kelvin` [`2023.12.0`, [`home-assistant/core#103799`](https://github.com/home-assistant/core/pull/103799) / [`home-assistant/frontend#18627`](https://github.com/home-assistant/frontend/pull/18627)], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `color_temp_kelvin` in `light.turn_on` [`2022.11.0`, HA 2022.11 release notes], `if`/`then`/`else`, `stop:`, `continue_on_error: true`, `match: all`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release notes], `is_state` Jinja test [`2021.12.0`], `is_number` Jinja helper [`2021.4.0`], `object` selector [`2021.2.0`, HA 2021.2 release notes], `repeat` [`0.113+`], `system_log.write`, and `timedelta()` in Jinja templates [`0.116+` / HA templating]).
+`2026.12.1` (the release the author runs and tests on; the features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`, HA 2024.8 release notes], collapsible input sections with `icon`/`description` and templated `enabled:` on triggers [`2024.6.0`, HA 2024.6 release notes / blueprint schema], `color_temp` selector `unit: kelvin` [`2023.12.0`, [`home-assistant/core#103799`](https://github.com/home-assistant/core/pull/103799) / [`home-assistant/frontend#18627`](https://github.com/home-assistant/frontend/pull/18627)], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `color_temp_kelvin` in `light.turn_on` [`2022.11.0`, HA 2022.11 release notes], `if`/`then`/`else`, `stop:`, `continue_on_error: true`, `match: all`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release notes], `is_state` Jinja test [`2021.12.0`], `is_number` Jinja helper [`2021.4.0`], `object` selector [`2021.2.0`, HA 2021.2 release notes], `repeat` [`0.113+`], `system_log.write`, and `timedelta()` in Jinja templates [`0.116+` / HA templating]).
 
 ## Inputs
 
@@ -91,5 +91,5 @@ Applies monthly RGB holiday colours to already-on lights during a configurable d
 
 1. Confirm your target light entities are in Home Assistant and support RGB colour (`rgb_color`) and white colour temperature (`color_temp_kelvin`).
 2. Install `blueprints/automation/holiday_lights/v1/holiday_lights.yaml`.
-3. Create an automation from `Holiday Lights (1.1.0)` and select `lights`, `month_colors`, `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin`.
+3. Create an automation from `Holiday Lights (1.1.1)` and select `lights`, `month_colors`, `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin`.
 4. Optionally configure **LIFX effects (optional)** (`lifx_light`, `lifx_effect_enabled`, `month_themes`) and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

@@ -4,7 +4,7 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
 
 ## Files
 
-- `state_announcement.yaml` — automation blueprint (`v1.1.0`).
+- `state_announcement.yaml` — automation blueprint (`v1.1.1`).
 - `CHANGELOG_state_announcement.md` — version history.
 
 ## What the Blueprint Does
@@ -55,7 +55,7 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
 
 ## Setup
 
-1. Create an automation from `State Announcement (1.1.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `State Announcement (1.1.1)` in the Home Assistant UI (or YAML).
 2. Choose `entity`, set `state_a` and `message_a` (and optionally `state_b` and `message_b`).
 3. Choose `tts_entity`, `media_player`, and `cache`.
 4. Optionally configure `notify_label`, `notify_device`, `notify_title`, `speaker_switch`, `notify_switch`, and `extra_conditions`.

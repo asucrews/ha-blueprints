@@ -1,12 +1,12 @@
 blueprint:
   homeassistant:
-    min_version: 2024.10.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml
   author: asucrews
-  name: HAIR Ceiling Fan Remote Sync (1.0.0)
+  name: HAIR Ceiling Fan Remote Sync (1.0.1)
   description: |
-    Version: 1.0.0 — see CHANGELOG_hair_ceiling_fan_remote_sync.md for full version history.
+    Version: 1.0.1 — see CHANGELOG_hair_ceiling_fan_remote_sync.md for full version history.
 
     Synchronizes Home Assistant ceiling fan and optional fan-light helper
     entities when HAIR (Home Assistant IR/RF) fires a `single_press` event from

@@ -5,6 +5,13 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.7.0] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+- Versions: `witb_plus_actions_lights.yaml` 3.0.4 → 3.0.5; `witb_plus_actions_lights_fan.yaml` 3.6.2 → 3.7.0.
+
+---
+
 ## [3.0.4] — 2026-12-09 — Deprecate lights-only variant in favour of Lights + Fan with no fan (#10)
 
 ### Deprecated

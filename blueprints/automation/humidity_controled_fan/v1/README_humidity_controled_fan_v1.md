@@ -1,11 +1,11 @@
 # README — humidity_controled_fan v1
 
 **Blueprint:** `humidity_controled_fan.yaml`
-**Version:** 1.1.2 (see `CHANGELOG_humidity_controled_fan.md`)
+**Version:** 1.1.3 (see `CHANGELOG_humidity_controled_fan.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
 **Author:** asucrews
-**Min HA version:** 2026.3.0
+**Min HA version:** 2026.12.1
 
 ---
 

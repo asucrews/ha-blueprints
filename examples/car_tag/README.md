@@ -1,7 +1,7 @@
 # Car Tag - Garage Door Examples
 
 Blueprint source:
-- `blueprints/automation/car_tag/v2/car_tag.yaml` (2.1.0)
+- `blueprints/automation/car_tag/v2/car_tag.yaml` (2.1.1)
 
 The v1 blueprint (`blueprints/automation/car_tag/v1/car_tag.yaml`) is legacy and has no example here.
 

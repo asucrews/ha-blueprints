@@ -1,6 +1,6 @@
 # Camera Person Alert
 
-Implementation documentation for `camera_person_alert.yaml` (`v1.3.1`).
+Implementation documentation for `camera_person_alert.yaml` (`v1.3.2`).
 
 ## Scope
 
@@ -17,7 +17,7 @@ Sends a high-priority Home Assistant Companion app notification with a rolling c
 
 ## Min HA Version
 
-`2024.10.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -53,5 +53,5 @@ Sends a high-priority Home Assistant Companion app notification with a rolling c
 
 1. Ensure `/media` is configured in Home Assistant's `allowlist_external_dirs` for snapshot writes.
 2. Install `blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml`.
-3. Create an automation from `Camera Person Alert (1.3.1)` and bind `person_sensor`, `camera` (e.g. `camera.example_entry`), and recipient devices/label (ensuring Companion device names are unique after `slugify`).
+3. Create an automation from `Camera Person Alert (1.3.2)` and bind `person_sensor`, `camera` (e.g. `camera.example_entry`), and recipient devices/label (ensuring Companion device names are unique after `slugify`).
 4. Configure gating (`alert_always`, `alarm_panel`, `alert_at_night`, or time window) and `cooldown_minutes`.

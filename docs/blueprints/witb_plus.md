@@ -3,8 +3,8 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus/v4/witb_plus.yaml`
-- Blueprint name: `WITB+ (4.6.1)`
-- Home Assistant minimum: `2026.3.0`
+- Blueprint name: `WITB+ (4.6.2)`
+- Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 
 This blueprint infers occupancy for one room using door semantics plus motion:

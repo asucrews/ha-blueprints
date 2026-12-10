@@ -8,6 +8,12 @@ see the sections at the bottom of this file.
 
 ---
 
+## [1.1.3] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
+---
+
 ## [1.1.2] — 2026-12-08
 
 ### Fixed

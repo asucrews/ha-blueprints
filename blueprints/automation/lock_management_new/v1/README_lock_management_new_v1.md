@@ -1,10 +1,10 @@
 # Auto Lock Door When Closed v1
 
-Timer-backed auto-lock automation blueprint (`v0.1.0`). Locks a door automatically 5 seconds after unlocking if the door is closed, or defers locking via a `timer` helper while the door remains open.
+Timer-backed auto-lock automation blueprint (`v0.1.1`). Locks a door automatically 5 seconds after unlocking if the door is closed, or defers locking via a `timer` helper while the door remains open.
 
 ## Files
 
-- `lock_management_new.yaml` — automation blueprint (`v0.1.0`).
+- `lock_management_new.yaml` — automation blueprint (`v0.1.1`).
 - `CHANGELOG_lock_management_new.md` — version history.
 
 ## What the Blueprint Does
@@ -36,5 +36,5 @@ Requires one `timer` helper per door (created in Home Assistant UI under **Setti
 ## Setup
 
 1. Create a `timer` helper for the door with your preferred re-check duration (for example `00:05:00`).
-2. Create an automation from `Auto Lock Door When Closed (0.1.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Auto Lock Door When Closed (0.1.1)` in the Home Assistant UI (or YAML).
 3. Bind `door_lock`, `door_sensor`, and `lock_timer`.

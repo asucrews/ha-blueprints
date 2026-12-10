@@ -4,7 +4,7 @@ Curtains & Blinds automation blueprint.
 
 ## Current version
 
-**v1 (`1.0.0`)** — see [`v1/README_curtains_and_blinds_v1.md`](v1/README_curtains_and_blinds_v1.md)
+**v1 (`1.0.1`)** — see [`v1/README_curtains_and_blinds_v1.md`](v1/README_curtains_and_blinds_v1.md)
 
 ## Summary
 

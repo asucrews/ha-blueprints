@@ -1,5 +1,9 @@
 # CHANGELOG — Device Offline Alert
 
+## v1.0.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.0.1
 
 - **Docs & standards (#17):** Added the `KNOWN LIMITS` section to the blueprint `description` (matching the README's Notes & Limits section). No behaviour change.

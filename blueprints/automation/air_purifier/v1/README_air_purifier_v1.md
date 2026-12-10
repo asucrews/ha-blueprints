@@ -1,10 +1,10 @@
 # README — air_purifier v1
 
 **Blueprint:** `air_purifier.yaml`
-**Version:** 1.1.2 (see `CHANGELOG_air_purifier.md`)
+**Version:** 1.1.3 (see `CHANGELOG_air_purifier.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/air_purifier/v1/air_purifier.yaml`
-**Min HA version:** 2026.3.0
+**Min HA version:** 2026.12.1
 
 ---
 

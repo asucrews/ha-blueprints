@@ -1,10 +1,10 @@
 # 6 Speed Ceiling Fan Remote v1
 
-Automation blueprint (`v1.2.0`) for mapping RF remote button events (such as `esphome.rf_code_received` from an ESPHome RF receiver) to ceiling fan helper entities (`input_boolean` or `input_number` for light state, `input_boolean` for fan power, `input_select` for speed preset and direction, and optional `input_number` for speed percentage), with optional echo filtering and override/blocker/condition gating.
+Automation blueprint (`v1.2.1`) for mapping RF remote button events (such as `esphome.rf_code_received` from an ESPHome RF receiver) to ceiling fan helper entities (`input_boolean` or `input_number` for light state, `input_boolean` for fan power, `input_select` for speed preset and direction, and optional `input_number` for speed percentage), with optional echo filtering and override/blocker/condition gating.
 
 ## Files
 
-- `6_speed_fan.yaml` — automation blueprint (`v1.2.0`).
+- `6_speed_fan.yaml` — automation blueprint (`v1.2.1`).
 - `6_speed_fan_package_template.yaml` — companion helper package template (`input_boolean`, `input_number`, `input_select`).
 - `CHANGELOG_6_speed_fan.md` — version history.
 
@@ -57,7 +57,7 @@ Helpers are all optional (unmapped helpers are skipped):
 
 1. Create the helper entities you want to update (`light_state`, `fan_state`, `preset_mode`, optional `percentage`, `direction`) from [`6_speed_fan_package_template.yaml`](./6_speed_fan_package_template.yaml) (or in the UI).
 2. Capture the RF `protocol` and `code` values for each button on your remote via **Developer Tools → Events** (`esphome.rf_code_received`). Set `protocol` to `0` if your remote varies protocol numbers across captures.
-3. Create an automation from `6 Speed Ceiling Fan Remote (1.2.0)` and populate the helper entities, button codes, and optional echo filter / controls.
+3. Create an automation from `6 Speed Ceiling Fan Remote (1.2.1)` and populate the helper entities, button codes, and optional echo filter / controls.
 
 ## Known Limits
 

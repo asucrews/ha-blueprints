@@ -4,7 +4,7 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
 
 ## Files
 
-- `light_flash_alert.yaml` — automation blueprint (`v1.1.0`).
+- `light_flash_alert.yaml` — automation blueprint (`v1.1.1`).
 - `CHANGELOG_light_flash_alert.md` — version history.
 
 ## What the Blueprint Does
@@ -33,7 +33,7 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
   - Motion detected by `smart_night_light` while a flashed light is lit is ignored, because that blueprint only starts when the light is off. A motion sensor that stays on will not retrigger it.
   - Confirm-off adds about `confirm_off_retries × confirm_off_delay` (default `~4 s`) to the run time; while the automation is still running (`mode: single`), another sensor opening is ignored.
   - If a light's off command is lost on every confirm-off retry (or a state report arrives after the confirm-off window), the light can later show up on in the alert colour and is not flashed by subsequent alerts until turned off by hand. That also blocks `smart_night_light`, which needs the light off to start.
-- **Minimum HA version:** `2024.10.0`.
+- **Minimum HA version:** `2026.12.1`.
 
 ## Key Inputs
 
@@ -53,6 +53,6 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
 
 ## Setup
 
-1. Create an automation from `Light Flash Alert (1.1.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Light Flash Alert (1.1.1)` in the Home Assistant UI (or YAML).
 2. Bind `trigger_sensors` and colour-capable `lights`, and optionally select `alarm_panel`.
 3. Adjust colours, brightness, flash count, or timing if needed.

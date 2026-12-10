@@ -1,9 +1,9 @@
 # Ratgdo 2.5i Examples
 
 Blueprint source:
-- `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (2.2.1)
+- `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (2.2.2)
 
-The older `ratgdo_2.5i.yaml` (2.1.2) still exists next to it with the same six inputs; use `ratgdo_25i.yaml` for new setups.
+The older `ratgdo_2.5i.yaml` (2.1.3) still exists next to it with the same six inputs; use `ratgdo_25i.yaml` for new setups.
 
 ## Files
 

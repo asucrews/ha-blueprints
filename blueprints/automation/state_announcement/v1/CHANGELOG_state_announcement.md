@@ -1,5 +1,9 @@
 # CHANGELOG — State Announcement
 
+## v1.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.1.0
 
 Add optional Companion app phone notifications and independent per-channel switches while remaining backward-compatible with `v1.0.0` defaults.

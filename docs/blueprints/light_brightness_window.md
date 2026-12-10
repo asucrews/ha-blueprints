@@ -1,6 +1,6 @@
 # Light Brightness Window
 
-Implementation documentation for `light_brightness_window.yaml` (`v1.1.0`).
+Implementation documentation for `light_brightness_window.yaml` (`v1.1.1`).
 
 ## Scope
 
@@ -19,7 +19,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Min HA Version
 
-`2024.11.0` (uses `triggers:`/`conditions:`/`actions:` blueprint syntax and modern selector defaults).
+`2026.12.1` (the features used need at least `2024.11.0`: it uses `triggers:`/`conditions:`/`actions:` blueprint syntax and modern selector defaults).
 
 ## Inputs
 
@@ -98,7 +98,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Setup Order
 
-1. Install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` in Home Assistant (`min_version: 2024.11.0`).
+1. Install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` in Home Assistant (`min_version: 2026.12.1`).
 2. Create one automation per room or group of dimmable lights.
 3. Select the dimmable `lights` (and optional `on_level_entities`).
 4. Configure static fallback times/brightnesses, or point the four optional helper inputs at shared `input_datetime` / `input_number` helpers.

@@ -1,5 +1,9 @@
 # CHANGELOG — Camera Person Alert
 
+## v1.3.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.3.1
 
 Use the full camera entity ID in the notification tag and skip recipients with ambiguous Companion device-name slugs.

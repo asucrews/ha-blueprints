@@ -3,9 +3,9 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager.yaml`
-- Blueprint name: `Vacuum Job Manager - iRobot (1.3)`
+- Blueprint name: `Vacuum Job Manager - iRobot (1.3.1)`
 - Domain: `automation`
-- Home Assistant minimum: `2026.3.0`
+- Home Assistant minimum: `2026.12.1`
 
 This blueprint manages vacuum job lifecycle and helper state with iRobot mission-counter completion, watchdog handling, and optional WITB/light integration.
 

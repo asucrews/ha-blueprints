@@ -1,5 +1,9 @@
 # Car Tag Automation Changelog
 
+## [1.7.1] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## [1.7.0] - 2026-12-03
 
 ### Changed

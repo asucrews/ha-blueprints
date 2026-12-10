@@ -1,11 +1,11 @@
 # README — ratgdo_25i v2
 
 **Blueprint:** `ratgdo_25i.yaml`
-**Version:** 2.2.1 (see `CHANGELOG_ratgdo_25i.md`)
+**Version:** 2.2.2 (see `CHANGELOG_ratgdo_25i.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
 **Author:** asucrews
-**Min HA version:** 2024.6.0
+**Min HA version:** 2026.12.1
 
 ---
 

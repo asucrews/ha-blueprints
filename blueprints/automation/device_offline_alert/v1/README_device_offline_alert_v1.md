@@ -4,7 +4,7 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 
 ## Files
 
-- `device_offline_alert.yaml` — automation blueprint (`v1.0.1`).
+- `device_offline_alert.yaml` — automation blueprint (`v1.0.2`).
 - `CHANGELOG_device_offline_alert.md` — version history.
 
 ## What the Blueprint Does
@@ -33,7 +33,7 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 - **Unique `notification_tag` per instance:** `notification_tag` is required and must be unique per automation instance, because a shared tag lets one device's recovery clear another device's alert.
 - **`clear_notification` format:** Uses the Home Assistant Companion App `message: clear_notification` + `data.tag` convention. Notification services that do not support `clear_notification` will deliver `"clear_notification"` literally or reject it.
 - **Restart/reload timing:** If a device went offline 8 minutes before a restart with a 10-minute `offline_duration`, `init` starts a fresh 10-minute wait from startup/reload because prior `for:` timer progress is not persisted by Home Assistant. Likewise, if automations are reloaded (`automation_reloaded`) while a device is already offline (even after an earlier alert), `init` waits `offline_duration` and re-alerts with the same tag—matching the behavior of the original hand-written automations.
-- **Minimum HA version:** `2024.10.0`.
+- **Minimum HA version:** `2026.12.1`.
 
 ## Key Inputs
 
@@ -50,6 +50,6 @@ Monitors an entity for a sustained offline state, sends a tagged mobile notifica
 
 ## Setup
 
-1. Create an automation from `Device Offline Alert (1.0.1)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Device Offline Alert (1.0.2)` in the Home Assistant UI (or YAML).
 2. Select `monitored_entity`, choose `offline_rule` (and `online_state` if using `state_is_not`), and set `offline_duration`.
 3. Set `notify_action` to your full notify action name (e.g. `notify.mobile_app_example_phone`), configure a unique `notification_tag` per instance, and customize title and message.

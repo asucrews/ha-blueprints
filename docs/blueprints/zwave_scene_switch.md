@@ -1,6 +1,6 @@
 # Z-Wave Scene Switch
 
-Implementation documentation for `zwave_scene_switch.yaml` (`v1.1.0`).
+Implementation documentation for `zwave_scene_switch.yaml` (`v1.1.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Maps Z-Wave JS Central Scene events (`zwave_js_value_notification`, `command_cla
 
 ## Min HA Version
 
-`2024.10.0` (oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`], collapsible input sections with `icon` and `description` [`2024.6.0`, HA blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release], `device`/`entity` selector `filter:`/`domain:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `if`/`then`/`else`, `stop:`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release], and `device_attr()` [`2021.8.0`, HA template docs]).
+`2026.12.1` (the release the author runs and tests on; the features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`], collapsible input sections with `icon` and `description` [`2024.6.0`, HA blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release], `device`/`entity` selector `filter:`/`domain:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `if`/`then`/`else`, `stop:`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release], and `device_attr()` [`2021.8.0`, HA template docs]).
 
 ## Hardware & Scene Numbering Sources
 
@@ -71,5 +71,5 @@ Verified from Z-Wave JS device configuration files (`zwave-js/zwave-js`):
 
 1. Pair the Zooz or Inovelli switch via Z-Wave JS and configure parameters as needed (Zooz: enable Scene Control; `LZW30-SN`/`LZW31-SN` parameter 51 where exposed: disable **Instant On** on `LZW30-SN` or enable **Button Delay** on `LZW31-SN`; `VZW31-SN`: keep **Button Delay Time** parameter 50 non-zero — `0` = **No delay** / **Instant On** disables `2x`–`5x` multi-taps — and if smart bulbs are wired to the dimmer's load output, enable **Smart Bulb Mode** parameter 52; for scene-only use where a fan or fixture is powered separately from the switch's load output, parameter 52 does not affect it, and do not wire a fan or other inductive/motor load to the `VZW31-SN`'s load output per the [VZW31-SN manual](https://help.inovelli.com/en/articles/8194492-red-series-dimmer-switch-manual)).
 2. Install `blueprints/automation/zwave_scene_switch/v1/zwave_scene_switch.yaml`.
-3. Create an automation from `Z-Wave Scene Switch (1.1.0)` and select the target switch(es) under `devices`.
+3. Create an automation from `Z-Wave Scene Switch (1.1.1)` and select the target switch(es) under `devices`.
 4. Configure desired paddle/config actions and optional **Controls & Gating (optional)**.

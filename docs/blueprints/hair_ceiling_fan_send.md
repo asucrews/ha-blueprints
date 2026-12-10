@@ -1,6 +1,6 @@
 # HAIR Ceiling Fan Send
 
-Implementation documentation for `hair_ceiling_fan_send.yaml` (`v1.0.0`).
+Implementation documentation for `hair_ceiling_fan_send.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Provides a reusable sender script for template fans and template lights backed b
 
 ## Min HA Version
 
-`2024.10.0` (uses `action:` syntax, `notify.send_message`, `stop:` `response_variable`, and collapsible input sections).
+`2026.12.1` (the features used need at least `2024.10.0`: it uses `action:` syntax, `notify.send_message`, `stop:` `response_variable`, and collapsible input sections).
 
 ## Inputs
 
@@ -62,5 +62,5 @@ Provides a reusable sender script for template fans and template lights backed b
 ## Setup Order
 
 1. Install `blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml` into Home Assistant (`blueprints/script/<namespace>/hair_ceiling_fan_send.yaml`).
-2. Create a script instance from `HAIR Ceiling Fan Send (1.0.0)` and bind `fan_name`, `main_remote_status`, the main buttons, and optionally the backup transmitter status/buttons and `notify_entity`.
+2. Create a script instance from `HAIR Ceiling Fan Send (1.0.1)` and bind `fan_name`, `main_remote_status`, the main buttons, and optionally the backup transmitter status/buttons and `notify_entity`.
 3. Call the script from your template fan/light actions with `command`, optional `label`, and `response_variable: rf`, checking `rf.sent` before updating helpers.

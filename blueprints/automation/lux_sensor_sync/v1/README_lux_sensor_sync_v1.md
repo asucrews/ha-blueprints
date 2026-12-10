@@ -1,11 +1,11 @@
 # README — lux_sensor_sync v1
 
 **Blueprint:** `lux_sensor_sync.yaml`
-**Version:** 1.1.0 (see `CHANGELOG_lux_sensor_sync.md`)
+**Version:** 1.1.1 (see `CHANGELOG_lux_sensor_sync.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync.yaml`
 **Author:** asucrews
-**Min HA version:** 2024.4.0
+**Min HA version:** 2026.12.1
 
 ---
 

@@ -4,7 +4,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 
 ## Files
 
-- `light_brightness_window.yaml` — automation blueprint (`v1.1.0`, `min_version: 2024.11.0`).
+- `light_brightness_window.yaml` — automation blueprint (`v1.1.1`, `min_version: 2026.12.1`).
 - `CHANGELOG_light_brightness_window.md` — version history.
 
 ## What the Blueprint Does
@@ -23,7 +23,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
   3. `respect_others` (default ON) → leaves lights alone when `context.parent_id` is present and brightness is outside tolerance of both window and normal levels, until turned off.
   4. Occupancy deferral (`occupancy_entity` ON) → defers light changes for already-on lights on boundaries, restart, override off, blocker release, and helper changes until `occupancy_empty` (`off` for `empty_for`). `off -> on` turn-ons are not deferred.
 
-## Known Limits (v1.1.0)
+## Known Limits (v1.1.1)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to normal brightness.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons. Use a blocking entity or trigger them from an automation.
@@ -62,7 +62,7 @@ Automation blueprint that dims selected dimmable lights to a window brightness f
 
 ## Setup
 
-1. Import or install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` (`min_version: 2024.11.0`).
+1. Import or install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` (`min_version: 2026.12.1`).
 2. Create one automation instance per room or light group and select dimmable `lights`.
 3. Configure static window/brightness values or link the four optional helpers (for WITB+ rooms, point them to `room_slug_actions_*` and keep `use_night_profile: true` in WITB+ Actions).
 4. Optionally add `occupancy_entity`, `on_level_entities`, `automation_override`, and `blocking_entities`.

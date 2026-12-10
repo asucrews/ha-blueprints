@@ -1,6 +1,6 @@
 # Inovelli Smart Dimmer (VZW31-SN)
 
-Implementation documentation for `smart_dimmer.yaml` (`v1.1.0`).
+Implementation documentation for `smart_dimmer.yaml` (`v1.1.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Maps Z-Wave JS Central Scene events from an Inovelli Smart Dimmer 2-1 Switch (`V
 
 ## Min HA Version
 
-`2025.6.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -51,5 +51,5 @@ Multi-tap scenes (`x2`, `x3`, `x4`, `x5`) do not fire if **Instant On** mode is 
 
 1. Pair the Inovelli `VZW31-SN` switch via Z-Wave JS and disable Instant On if using `x2`–`x5` multi-taps.
 2. Install `blueprints/automation/smart_dimmer/v1/smart_dimmer.yaml`.
-3. Create an automation from `Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.1.0)` and select `inovelli_switch`.
+3. Create an automation from `Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.1.1)` and select `inovelli_switch`.
 4. Populate the desired button press, hold, or release action sequences, and optionally configure **Controls & Gating (optional)**.

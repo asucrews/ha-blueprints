@@ -1,10 +1,10 @@
-# HAIR Ceiling Fan Remote Sync (v1.0.0)
+# HAIR Ceiling Fan Remote Sync (v1.0.1)
 
 Automation blueprint (`domain: automation`) that keeps template ceiling fan and fan-light helper entities synchronized with physical handheld remote presses reported as HAIR `event` entities.
 
 ## Files
 
-- [`hair_ceiling_fan_remote_sync.yaml`](hair_ceiling_fan_remote_sync.yaml) (`v1.0.0`, min HA `2024.10.0`)
+- [`hair_ceiling_fan_remote_sync.yaml`](hair_ceiling_fan_remote_sync.yaml) (`v1.0.1`, min HA `2026.12.1`)
 - [`CHANGELOG_hair_ceiling_fan_remote_sync.md`](CHANGELOG_hair_ceiling_fan_remote_sync.md)
 
 ## How It Works

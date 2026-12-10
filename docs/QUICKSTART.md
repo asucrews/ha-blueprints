@@ -8,7 +8,7 @@
 
 ## Prerequisites
 
-- Home Assistant 2026.3.0+
+- Home Assistant 2026.12.1+
 - A packages directory configured in `configuration.yaml`:
   ```yaml
   homeassistant:
@@ -25,8 +25,8 @@ In HA: **Settings → Automations & Scenes → Blueprints → Import Blueprint**
 
 | Blueprint | Raw GitHub URL |
 |---|---|
-| WITB+ (4.6.1) | `https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_plus/v4/witb_plus.yaml` |
-| V3 WITB+ Actions - Lights + Fan (3.6.2) | `https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml` |
+| WITB+ (4.6.2) | `https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_plus/v4/witb_plus.yaml` |
+| V3 WITB+ Actions - Lights + Fan (3.7.0) | `https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml` |
 
 ---
 
@@ -69,8 +69,8 @@ Then reload: **Developer Tools → YAML → Reload All YAML** (or restart HA). K
 
 In HA: **Settings → Automations & Scenes → Create Automation → Use Blueprint**
 
-1. Create one automation from **WITB+ (4.6.1)** — bind `seal_door`, `transition_doors`, `motion_sensor` and the generated helpers: `occupancy_helper` (`input_boolean.office_occupied`), `last_motion_helper`, `last_door_helper`, `exit_eval_timer` (`timer.office_exit_eval`, required), plus the optional `last_exit_door_helper`, `latched_helper`, `automation_override`, `force_occupied`, `manual_occupied`, `failsafe_timer`, `failsafe_timeout_helper`, `entry_window_helper`.
-2. Create one automation from **V3 WITB+ Actions - Lights + Fan (3.6.2)** — bind `binary_sensor.<slug>_occupied_effective` as `occupied_effective` (the only required input), then your `lights`, `fan_entity`, `auto_tag_lights`, `auto_tag_fan` and the matching `timer.<slug>_actions_*` / `input_number.<slug>_actions_*` helpers. The full input-to-entity mapping is in [`GETTING_STARTED.md`](GETTING_STARTED.md#step-4--create-automations-in-home-assistant). For a room with no fan, leave the fan inputs empty and set `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` to `false`, or the startup check posts a Config Warning.
+1. Create one automation from **WITB+ (4.6.2)** — bind `seal_door`, `transition_doors`, `motion_sensor` and the generated helpers: `occupancy_helper` (`input_boolean.office_occupied`), `last_motion_helper`, `last_door_helper`, `exit_eval_timer` (`timer.office_exit_eval`, required), plus the optional `last_exit_door_helper`, `latched_helper`, `automation_override`, `force_occupied`, `manual_occupied`, `failsafe_timer`, `failsafe_timeout_helper`, `entry_window_helper`.
+2. Create one automation from **V3 WITB+ Actions - Lights + Fan (3.7.0)** — bind `binary_sensor.<slug>_occupied_effective` as `occupied_effective` (the only required input), then your `lights`, `fan_entity`, `auto_tag_lights`, `auto_tag_fan` and the matching `timer.<slug>_actions_*` / `input_number.<slug>_actions_*` helpers. The full input-to-entity mapping is in [`GETTING_STARTED.md`](GETTING_STARTED.md#step-4--create-automations-in-home-assistant). For a room with no fan, leave the fan inputs empty and set `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` to `false`, or the startup check posts a Config Warning.
 
 ---
 
@@ -94,7 +94,7 @@ Trigger motion — `input_boolean.office_occupied` should turn `on`. Leave with 
 
 | Blueprint | Template | Notes |
 |---|---|---|
-| WITB Transit Room (2.0.2) (hallway, stairs) | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | WITB+ minus doors; v1 template is legacy |
+| WITB Transit Room (2.0.3) (hallway, stairs) | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | WITB+ minus doors; v1 template is legacy |
 | Bathroom Fan From Humidity Delta | `humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml` | Needs `__HUMIDITY_SENSOR__` and `__FAN_ENTITY__` tokens in a rooms config; use `--key-suffix _humidity` |
 | Vacuum Job Manager | `vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml` | Generate with `--rooms "Roomba" --key-suffix _vacuum` so the entities are `*.roomba_vacjob_*`; a direct copy keeps the literal `room_slug` in every entity ID |
 | WITB+ Bed → Force Occupied | none | Reuses WITB+ v4 helpers |

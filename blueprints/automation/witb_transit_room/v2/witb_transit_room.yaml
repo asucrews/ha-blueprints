@@ -1,11 +1,11 @@
 blueprint:
   homeassistant:
-    min_version: 2026.3.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
-  name: WITB Transit Room (2.0.2)
+  name: WITB Transit Room (2.0.3)
   description: |
-    Version: 2.0.2 — see CHANGELOG_witb_transit_room.md for full version history.
+    Version: 2.0.3 — see CHANGELOG_witb_transit_room.md for full version history.
 
     WITB+ 4.4.0 minus doors, for transit rooms (stairs, hallways, open
     connectors) that have no door to anchor state. Uses PIR motion and optional

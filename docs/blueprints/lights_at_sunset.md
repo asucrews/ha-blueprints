@@ -1,6 +1,6 @@
 # Lights Based on Sun (Offset Restore)
 
-Implementation documentation for `lights_at_sunset.yaml` (`v1.2.0`).
+Implementation documentation for `lights_at_sunset.yaml` (`v1.2.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Controls two main exterior light groups (plus an optional accent light group) on
 
 ## Min HA Version
 
-`2024.10.0` (`max(2024.10.0, 2024.7.0)`: oldest release supporting every feature used — plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`], `duration` selector `allow_negative` [`2024.7.0`, `home-assistant/core#116134`], templated `enabled:` and collapsible sections [`2024.6.0`], plus `match: any`, `stop:`, and `not_from` [`2022.5`]).
+`2026.12.1` (the release the author runs and tests on; the features used need at least `2024.10.0`, from `max(2024.10.0, 2024.7.0)`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`], `duration` selector `allow_negative` [`2024.7.0`, `home-assistant/core#116134`], templated `enabled:` and collapsible sections [`2024.6.0`], plus `match: any`, `stop:`, and `not_from` [`2022.5`]).
 
 ## Inputs
 
@@ -73,5 +73,5 @@ Controls two main exterior light groups (plus an optional accent light group) on
 
 1. Confirm a `sensor` entity exists that reports `"night"` during nighttime (no companion helper entities or package template needed).
 2. Install `blueprints/automation/lights_at_sunset/v1/lights_at_sunset.yaml`.
-3. Create an automation from `Lights Based on Sun (Offset Restore) (1.2.0)` and select `front_lights`, `garage_lights`, optional `string_lights`, and `sun_phase_sensor`.
+3. Create an automation from `Lights Based on Sun (Offset Restore) (1.2.1)` and select `front_lights`, `garage_lights`, optional `string_lights`, and `sun_phase_sensor`.
 4. Optionally configure **Timing** (`sunset_offset`, `sunrise_offset`, `fixed_on_time`), **Light settings (optional)** (`brightness_pct`, `color_temp_kelvin`), and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

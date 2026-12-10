@@ -1,6 +1,6 @@
 # Car Tag Automation Blueprint (v1, legacy)
 
-**Blueprint:** `car_tag.yaml` (version 1.7.0, `blueprints/automation/car_tag/v1/car_tag.yaml`). Min HA version: not declared. Superseded by [v2](../v2/README_car_tag_v2.md); kept for existing automations.
+**Blueprint:** `car_tag.yaml` (version 1.7.1, `blueprints/automation/car_tag/v1/car_tag.yaml`). Min HA version: 2026.12.1. Superseded by [v2](../v2/README_car_tag_v2.md); kept for existing automations.
 
 A Home Assistant blueprint that automates garage door control using a BLE car tag sensor, with an optional WiFi backup trigger for resilience when an ESPHome node is temporarily offline.
 

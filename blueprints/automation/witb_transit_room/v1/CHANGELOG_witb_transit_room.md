@@ -1,5 +1,9 @@
 # CHANGELOG — WITB Transit Room Driver
 
+## 1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## Unreleased
 
 - source_url fixed (metadata only; no behaviour or version change).

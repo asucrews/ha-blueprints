@@ -1,6 +1,6 @@
 # Curtains & Blinds
 
-Implementation documentation for `curtains_and_blinds.yaml` (`v1.0.0`).
+Implementation documentation for `curtains_and_blinds.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Controls position-based curtain covers and optional tilt-only blind covers on a 
 
 ## Min HA Version
 
-`2024.10.0` (oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`, HA 2024.8 release notes], collapsible input sections with `icon`/`description` and templated `enabled:` on triggers [`2024.6.0`, HA 2024.6 release notes / blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `has_value()` [`2023.4.0`, HA 2023.4 release notes], `entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `parallel`, `if`/`then`/`else`, `stop:`, `match: any` on state conditions, and `duration` selector [`2022.5.0`, HA 2022.5 release notes], plus `is_number()` [`2021.12.0`]). Per-group retry isolation uses `parallel:` branches rather than outer-scope `variables:` updates across `if`/`then` (which require HA `2025.4+`).
+`2026.12.1` (the release the author runs and tests on; the features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], `- action:` syntax [`2024.8.0`, HA 2024.8 release notes], collapsible input sections with `icon`/`description` and templated `enabled:` on triggers [`2024.6.0`, HA 2024.6 release notes / blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `has_value()` [`2023.4.0`, HA 2023.4 release notes], `entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `parallel`, `if`/`then`/`else`, `stop:`, `match: any` on state conditions, and `duration` selector [`2022.5.0`, HA 2022.5 release notes], plus `is_number()` [`2021.12.0`]). Per-group retry isolation uses `parallel:` branches rather than outer-scope `variables:` updates across `if`/`then` (which require HA `2025.4+`).
 
 ## Inputs
 
@@ -83,5 +83,5 @@ Controls position-based curtain covers and optional tilt-only blind covers on a 
 
 1. Confirm your curtain entity supports `open_cover`/`close_cover` and any optional blind entity supports `set_cover_tilt_position`, and verify a workday `binary_sensor` exists.
 2. Install `blueprints/automation/curtains_and_blinds/v1/curtains_and_blinds.yaml`.
-3. Create an automation from `Curtains & Blinds (1.0.0)` and select `curtains`, optional `blinds`, `workday_sensor`, `weekday_open_time`, and `weekend_open_time`.
+3. Create an automation from `Curtains & Blinds (1.0.1)` and select `curtains`, optional `blinds`, `workday_sensor`, `weekday_open_time`, and `weekend_open_time`.
 4. Optionally configure `blind_open_tilt`, `close_sun_elevation`, `blind_close_tilt`, **Retries (optional)** (`retry_count`, `retry_interval`), and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`, `open_conditions`).

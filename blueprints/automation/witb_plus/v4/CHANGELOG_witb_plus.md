@@ -5,6 +5,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.2] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
+---
+
 ## [4.6.1] — 2026-12-08 — Render native boolean false in optional-input variables (#2)
 
 ### Fixed

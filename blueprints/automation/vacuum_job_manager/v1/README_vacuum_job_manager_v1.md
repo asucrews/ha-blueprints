@@ -4,7 +4,7 @@ This folder contains a Home Assistant automation blueprint that manages vacuum r
 
 ## Files
 
-- `vacuum_job_manager.yaml`: automation blueprint (v1.3).
+- `vacuum_job_manager.yaml`: automation blueprint (v1.3.1).
 - `rooms.yaml` and `assign_areas_vacuum.py`: example generator config and area-assignment helper.
 - `CHANGELOG_vacuum_job_manager.md`: version history.
 - `vacuum_job_manager_package_template.yaml`: helper package template for required entities.

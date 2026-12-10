@@ -26,8 +26,8 @@ stand-alone (for example from a wall dimmer automation).
 Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can override those
 inputs per call using the script's optional `fields:`:
 
-- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.4.0, min HA `2025.4.0`)**:
-  - *Home Assistant minimum*: `homeassistant.min_version` remains `2025.4.0` (`v2.3.1` removed `_had_wait`, eliminating the 2025.4+ nested-variable scoping dependency).
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.4.1, min HA `2026.12.1`)**:
+  - *Home Assistant minimum*: `homeassistant.min_version` is `2026.12.1` (`v2.3.1` removed `_had_wait`, eliminating the 2025.4+ nested-variable scoping dependency).
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `check_lights` (optional blueprint input, list of `light` entities, default `[]`, v2.4.0+): individual bulbs used for every availability, SBM recovery, verify, recheck, and notification check (falling back to the resolved `lights` when empty). Set this to member bulbs when `lights` is a ZHA/HA light group (since a group stays available while any member is reachable) so any single missing bulb triggers recovery and alerts while commands still target the resolved `lights`.
   - `brightness_pct` (optional, integer percent 0–100): skips the `fixed` / `day_night` computation. The hook applies `| int(100)`, so fractions are truncated and a non-numeric value falls back to `100`.
@@ -35,8 +35,8 @@ inputs per call using the script's optional `fields:`:
   - `is_night` (optional, boolean): overrides the night time-window check (used by `day_night` mode when `brightness_pct` is omitted, and in notifications).
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`, v2.3.0+, unconditional in v2.3.1): when set, every light command (bulb `light.turn_on` commands including the first `turn_on`, verify retries, and recheck loop, plus pre-/post-toggle forced switch `turn_on` commands) is guarded unconditionally — if the entity's state is not `'on'`, the light command is skipped and the script stops. An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) finishes both parameter writes and records its reset bookkeeping ahead of the post-reset guards before stopping subsequent light commands. Calls that omit `occupancy_entity` are unchanged.
-- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.4.0, min HA `2025.4.0`)**:
-  - *Home Assistant minimum*: `homeassistant.min_version` remains `2025.4.0` (`_had_wait` was removed, eliminating the 2025.4+ nested-variable scoping dependency).
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.4.1, min HA `2026.12.1`)**:
+  - *Home Assistant minimum*: `homeassistant.min_version` is `2026.12.1` (`_had_wait` was removed, eliminating the 2025.4+ nested-variable scoping dependency).
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `check_lights` (optional blueprint input, list of `light` entities, default `[]`, v2.4.0+): individual bulbs used for every availability, SBM recovery, verify, recheck, and notification check (falling back to the resolved `lights` when empty). Commands still target the resolved `lights`.
   - `transition` (optional, number seconds): replaces configured `transition` input.

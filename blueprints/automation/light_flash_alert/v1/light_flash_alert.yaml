@@ -1,12 +1,12 @@
 blueprint:
   homeassistant:
-    min_version: 2024.10.0
+    min_version: 2026.12.1
   domain: automation
   author: asucrews
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
-  name: Light Flash Alert (1.1.0)
+  name: Light Flash Alert (1.1.1)
   description: |
-    Version: 1.1.0 — see CHANGELOG_light_flash_alert.md for full version history.
+    Version: 1.1.1 — see CHANGELOG_light_flash_alert.md for full version history.
 
     Flashes colour-capable lights that are off when any selected binary sensor
     transitions from 'off' to 'on', choosing the flash colour from an optional

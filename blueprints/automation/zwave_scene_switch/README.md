@@ -4,7 +4,7 @@ Z-Wave JS Central Scene blueprint for Zooz 700/800 Series and Inovelli Red Serie
 
 ## Current version
 
-**v1 (`1.1.0`)** — see [`v1/README_zwave_scene_switch_v1.md`](v1/README_zwave_scene_switch_v1.md)
+**v1 (`1.1.1`)** — see [`v1/README_zwave_scene_switch_v1.md`](v1/README_zwave_scene_switch_v1.md)
 
 ## Summary
 

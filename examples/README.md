@@ -64,7 +64,7 @@ Every example targets the current blueprint except the ones marked legacy; their
 ### Garage, locks and notifications
 
 - `ratgdo/`
-  - Ratgdo 2.5i garage door automation example (`ratgdo_25i.yaml`, v2.2.1).
+  - Ratgdo 2.5i garage door automation example (`ratgdo_25i.yaml`, v2.2.2).
 - `car_tag/`
   - BLE-based garage door automation example (Car Tag v2).
 - `lock_management_new/`
