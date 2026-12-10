@@ -151,7 +151,7 @@ After loading, you should see these new entities for `office`. Occupancy package
 | `input_boolean.office_occupied` | Core occupancy state — set by the WITB+ automation |
 | `input_boolean.office_automation_override` | Hands control back to you: the WITB+ automation does nothing while it is on |
 | `input_boolean.office_force_occupied` | Pins occupancy on and blocks all clearing (e.g., from a vacuum job or bed sensor) |
-| `input_boolean.office_manual_occupied` | Asserts occupancy but still allows exit-based clearing (e.g., from an adjoining room) |
+| `input_boolean.office_manual_occupied` | Asserts occupancy and holds it while on, like `force_occupied`; normal clearing resumes once every manual helper is off (e.g., from an adjoining room) |
 | `input_boolean.office_latched` | On while the seal door is closed and the room is occupied (debug aid) |
 | `input_datetime.office_last_motion` | Timestamp of last motion event |
 | `input_datetime.office_last_door` | Timestamp of last door event |
@@ -182,7 +182,7 @@ Actions package (`packages/witb_actions/office.yaml`):
 | `timer.office_actions_cooldown` | Prevents rapid re-triggering |
 | `timer.office_actions_soft_off`, `timer.office_actions_lights_verify`, `timer.office_actions_lights_on_verify` | Soft-off and lights-verify timers |
 | `timer.office_actions_fan_runon`, `timer.office_actions_fan_on_delay` | Keeps the fan running after vacancy; delays fan on |
-| `binary_sensor.office_actions_*_active`, `binary_sensor.office_actions_in_night_window` | Status sensors for the timers and the night window |
+| `binary_sensor.office_actions_cooldown_active`, `binary_sensor.office_soft_off_active`, `binary_sensor.office_lights_verify_active`, `binary_sensor.office_fan_runon_active`, `binary_sensor.office_fan_on_delay_active`, `binary_sensor.office_in_night_window` | Status sensors for the timers and the night window (entity IDs come from the template `name:`, so only the cooldown one has `actions_`) |
 
 > **Note:** the `input_number` helpers are generated without an initial value, so each starts at its minimum. Set the
 > brightness, fan and failsafe numbers (entity more-info dialog, or **Settings → Devices & Services → Helpers**) before relying on them.
@@ -289,7 +289,13 @@ python3 blueprints/generate_witb_packages_templated.py \
   --out packages/witb_transit
 ```
 
-This writes `packages/witb_transit/hallway.yaml` (package key `hallway_witb`). Bind `occupancy_helper` and `last_motion_helper` of the **WITB Transit Room (2.0.2)** blueprint to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`.
+This writes `packages/witb_transit/hallway.yaml` (package key `hallway_witb`). Load it into `packages/` as in Step 3, then import the blueprint the same way as in Step 1:
+
+```
+https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
+```
+
+Create an automation from **WITB Transit Room (2.0.2)** and bind `motion_sensor` (required: your PIR `binary_sensor`, no default), `occupancy_helper` and `last_motion_helper` to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`. See the [Transit Room setup flow](blueprints/witb_transit_room.md#setup-flow) for the full steps.
 
 ### Bathroom fan from humidity
 

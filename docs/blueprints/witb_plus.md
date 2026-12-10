@@ -23,7 +23,7 @@ Door inputs accept a `binary_sensor` with device class `door` (`on` = open) or a
 5. Optional control booleans gate behavior:
    - `automation_override` ON: automation is hands-off.
    - `force_occupied` ON: pins occupancy ON.
-   - `manual_occupied` ON: asserts ON but still allows normal clear rules.
+   - `manual_occupied` ON: asserts ON and holds occupancy; normal clear rules resume once every manual helper is off.
 
 ## Required Helpers
 
@@ -85,7 +85,7 @@ python3 blueprints/generate_witb_packages_templated.py \
 
 - `automation_override` (default: empty): if ON, automation does nothing.
 - `force_occupied` (default: empty, multiple): if any is ON, keeps occupancy ON and blocks all clearing.
-- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy but allows normal exit-based clearing.
+- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy and blocks the exit timer, PIR timeout, mmWave timeout and failsafe clears; normal clearing resumes once all are off. (The blueprint's own input text still says it allows clearing; the logic does not.)
 
 ### Entry Gating
 

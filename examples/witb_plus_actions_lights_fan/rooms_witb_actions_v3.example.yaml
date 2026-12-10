@@ -22,11 +22,11 @@
 #   timer.<slug>_actions_fan_runon
 #   timer.<slug>_actions_fan_on_delay        — non-blocking fan on-delay driver (new in v3)
 #   binary_sensor.<slug>_actions_cooldown_active
-#   binary_sensor.<slug>_actions_soft_off_active
-#   binary_sensor.<slug>_actions_lights_verify_active
-#   binary_sensor.<slug>_actions_fan_runon_active
-#   binary_sensor.<slug>_actions_fan_on_delay_active
-#   binary_sensor.<slug>_actions_in_night_window
+#   binary_sensor.<slug>_soft_off_active
+#   binary_sensor.<slug>_lights_verify_active
+#   binary_sensor.<slug>_fan_runon_active
+#   binary_sensor.<slug>_fan_on_delay_active
+#   binary_sensor.<slug>_in_night_window
 #
 # Run with:
 #   python generate_witb_packages_templated.py --config rooms_witb_actions_v3.yaml

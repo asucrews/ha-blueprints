@@ -375,11 +375,11 @@ Package files provide helper entities such as:
 | `input_datetime.<slug>_actions_night_start` | Night window start |
 | `input_datetime.<slug>_actions_night_end` | Night window end |
 | `binary_sensor.<slug>_actions_cooldown_active` | Cooldown active indicator |
-| `binary_sensor.<slug>_actions_soft_off_active` | **v3** — soft-off dim warning active |
-| `binary_sensor.<slug>_actions_lights_verify_active` | **v3** — verify/retry active |
-| `binary_sensor.<slug>_actions_fan_runon_active` | Fan run-on active indicator |
-| `binary_sensor.<slug>_actions_fan_on_delay_active` | **v3** — fan on-delay active |
-| `binary_sensor.<slug>_actions_in_night_window` | Night window indicator |
+| `binary_sensor.<slug>_soft_off_active` | **v3** — soft-off dim warning active |
+| `binary_sensor.<slug>_lights_verify_active` | **v3** — verify/retry active |
+| `binary_sensor.<slug>_fan_runon_active` | Fan run-on active indicator |
+| `binary_sensor.<slug>_fan_on_delay_active` | **v3** — fan on-delay active |
+| `binary_sensor.<slug>_in_night_window` | Night window indicator |
 
 Load packages with:
 

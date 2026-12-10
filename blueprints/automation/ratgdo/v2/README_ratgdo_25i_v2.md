@@ -106,7 +106,7 @@ This blueprint does not control lights or manage occupancy. The recommended
 pattern for a WITB+-managed garage room:
 
 1. WITB+ `manual_occupied` accepts `input_boolean` helpers only, so a door-status `binary_sensor` cannot be selected there directly. Mirror the door state into an `input_boolean` (for example with a small automation) and add that helper to `manual_occupied` of the garage's WITB+ instance.
-2. `on` = door open = WITB+ treats the room as occupied (vacancy clearing still follows WITB+'s normal exit rules).
+2. `on` = door open = WITB+ treats the room as occupied (while the helper is on, WITB+ will not clear the room; normal exit rules apply again once it is off).
 3. `off` = door closed = WITB+ clears occupancy as usual.
 
 This keeps door mechanics and room automation fully decoupled.
