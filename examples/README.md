@@ -4,14 +4,14 @@ Copy-ready examples for the active blueprints in this repository.
 
 ## Contents
 
-Examples that are legacy or incomplete against the current blueprint are marked; their folder README says what is stale.
+Every example targets the current blueprint except the ones marked legacy; their folder README says which.
 
 ### WITB family
 
 - `witb_plus/`
-  - Occupancy package and automation examples. Incomplete: the automations use the old `witb_plus/v3` path and omit the required `exit_eval_timer` input of WITB+ v4.
+  - Occupancy rooms config (WITB+ v4 helper package) and automation examples.
 - `witb_plus_actions_lights_fan/`
-  - Actions package and automation examples. The `v3_*` automations and `rooms_witb_actions_v3.example.yaml` target v3 but pass two inputs v3 does not have (`fan_skip_on_if_already_on`, `skip_on_if_any_light_on`); the files without the `v3_` prefix are legacy v2 and use inputs that no longer exist.
+  - Actions (v3) rooms config and automation examples, paired with the WITB+ v4 examples.
 - `witb_transit_room/`
   - Stairs (Transit Room v2) automation and generated packages. `hallway_automation.yaml` is the legacy v1 driver.
 - `witb_plus_bed_sensor/`
@@ -25,7 +25,7 @@ Examples that are legacy or incomplete against the current blueprint are marked;
 - `light_brightness_window/`
   - Standalone and WITB-room examples (Light Brightness Window v1 blueprint).
 - `vacuum_job_manager/`
-  - Vacuum helper package and automation example. Incomplete: the automation omits the required `canceled_counter` input.
+  - Vacuum helper package config and automation example.
 
 ### Lighting, sensors and fans
 
@@ -64,9 +64,9 @@ Examples that are legacy or incomplete against the current blueprint are marked;
 ### Garage, locks and notifications
 
 - `ratgdo/`
-  - Ratgdo 2.5i garage door automation example. Legacy: it points at `ratgdo_2.5i.yaml` (v2.1.2); the current blueprint is `ratgdo_25i.yaml`.
+  - Ratgdo 2.5i garage door automation example (`ratgdo_25i.yaml`, v2.2.1).
 - `car_tag/`
-  - BLE-based garage door automation example. Legacy: written for Car Tag v1; the current blueprint is v2.
+  - BLE-based garage door automation example (Car Tag v2).
 - `lock_management_new/`
   - Side door auto-lock example (Auto Lock Door When Closed v1 blueprint).
 - `state_announcement/`

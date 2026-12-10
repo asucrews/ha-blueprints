@@ -6,7 +6,7 @@
     and wall-button session cancellation with optional notifications.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/ratgdo/v2/ratgdo_2.5i.yaml
+    path: YOUR_NAMESPACE/ratgdo/v2/ratgdo_25i.yaml
     input:
       # --- Required ---
 

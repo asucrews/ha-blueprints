@@ -22,15 +22,13 @@
 # warn on stderr:
 #   WARNING: Office: unsubstituted token(s): __LUX_SENSOR__
 #
-# Run with:
-#   python generate_witb_packages_templated.py --config rooms_lux.yaml
-# Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/lux_sensor_sync/rooms_lux.example.yaml --template blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml --dry-run
+# Run with (from the repo root; `template:` and `out:` resolve from this file's folder):
+#   python3 blueprints/generate_witb_packages_templated.py --config examples/lux_sensor_sync/rooms_lux.example.yaml --dry-run
 
-template: lux_sensor_sync_package_template.yaml
-out: ./packages/lux
+template: ../../blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml
+out: ../../packages/lux
 areas_script: ./assign_areas_lux.py
-key_suffix: _lux_delta
+key_suffix: _lux
 
 rooms:
   - name: "Office"

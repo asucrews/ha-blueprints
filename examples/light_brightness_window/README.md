@@ -4,7 +4,7 @@ Blueprint source:
 - `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml`
 
 Files:
-- `witb_room_automation.yaml` — room paired with WITB+ Actions (`use_night_profile: true`), reading the room's shared `room_slug_actions_*` night/day helpers, `binary_sensor.room_slug_occupied_effective`, and `input_boolean.room_slug_actions_override`.
+- `witb_room_automation.yaml` — room paired with WITB+ Actions (`use_night_profile: true`), reading the room's shared `room_slug_actions_*` night/day helpers, `binary_sensor.room_slug_occupied_effective`, and `input_boolean.room_slug_automation_override`.
 - `standalone_automation.yaml` — standalone room or light group using static times and brightness percentages (no helpers) with one device `on_level_entities` example.
 
 How to use:

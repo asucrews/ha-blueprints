@@ -1,10 +1,11 @@
-- id: witb_plus_v3_office
-  alias: WITB+ v3 - Office Occupancy
+- id: witb_plus_v4_office
+  alias: WITB+ v4 - Office Occupancy
   description: Example occupancy automation for one office room.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_plus/v3/witb_plus.yaml
+    path: YOUR_NAMESPACE/witb_plus/v4/witb_plus.yaml
     input:
+      # Single-door room: the one door is both the seal door and the only transition door.
       seal_door: binary_sensor.office_door_contact
       transition_doors:
         - binary_sensor.office_door_contact
@@ -17,6 +18,7 @@
       occupancy_helper: input_boolean.office_occupied
       last_motion_helper: input_datetime.office_last_motion
       last_door_helper: input_datetime.office_last_door
+      exit_eval_timer: timer.office_exit_eval
       last_exit_door_helper: input_datetime.office_last_exit_door
       latched_helper: input_boolean.office_latched
 

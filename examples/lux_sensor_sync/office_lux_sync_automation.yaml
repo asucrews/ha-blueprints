@@ -3,7 +3,8 @@
   description: >
     Infers whether the office light is on or off by comparing the lux delta
     sensor against configurable thresholds, and updates an input_boolean
-    that other automations (e.g. WITB+ Actions light_gating_entity) can consume.
+    that other automations can read (a binary_sensor is needed for WITB+
+    Actions light_gating_entity, so wrap it in a template binary sensor first).
     Requires sensor.office_lux_delta from the companion package.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
@@ -16,7 +17,8 @@
       delta_sensor: sensor.office_lux_delta
 
       # The input_boolean that tracks the inferred light state.
-      # This is the output consumed by WITB+ Actions as light_gating_entity.
+      # The inferred state; it is not fed to light_gating_entity directly, which
+      # accepts only a binary_sensor.
       # input_boolean.<room_slug>_fan_light_inferred
       light_boolean: input_boolean.office_fan_light_inferred
 

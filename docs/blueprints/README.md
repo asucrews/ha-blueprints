@@ -118,7 +118,7 @@ This folder contains implementation-focused documentation for the active bluepri
 16. [Car Tag](./car_tag.md)
     - Source (current, v2): `blueprints/automation/car_tag/v2/car_tag.yaml`
     - Legacy v1: `blueprints/automation/car_tag/v1/car_tag.yaml`
-    - Example (written for v1): `examples/car_tag/car_tag_automation.yaml`
+    - Example: `examples/car_tag/car_tag_automation.yaml`
 
 17. [Light Brightness Window](./light_brightness_window.md)
     - Source: `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml`
@@ -159,7 +159,7 @@ This folder contains implementation-focused documentation for the active bluepri
 27. [Ratgdo 2.5i](./ratgdo.md)
     - Source (current): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
     - Legacy v2.1.2: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
-    - Example (uses the legacy file): `examples/ratgdo/ratgdo_automation.yaml`
+    - Example: `examples/ratgdo/ratgdo_automation.yaml`
 
 28. [Proximity Garage Opener & Proximity Test](./real_automatic_garage_door_opener.md)
     - Sources: `blueprints/automation/real_automatic_garage_door_opener/v1/proximity_garage_opener.yaml`, `blueprints/automation/real_automatic_garage_door_opener/v1/proximity_test.yaml`

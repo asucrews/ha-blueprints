@@ -20,15 +20,13 @@
 # warn on stderr:
 #   WARNING: Guest Bathroom: unsubstituted token(s): __HUMIDITY_SENSOR__
 #
-# Run with:
-#   python generate_witb_packages_templated.py --config rooms_humidity.yaml
-# Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/humidity_controlled/rooms_humidity.example.yaml --template blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml --dry-run
+# Run with (from the repo root; `template:` and `out:` resolve from this file's folder):
+#   python3 blueprints/generate_witb_packages_templated.py --config examples/humidity_controlled/rooms_humidity.example.yaml --dry-run
 
-template: humidity_controled_fan_package_template.yaml
-out: ./packages/humidity
+template: ../../blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml
+out: ../../packages/humidity
 areas_script: ./assign_areas_humidity.py
-key_suffix: _humidity_delta
+key_suffix: _humidity
 
 rooms:
   - name: "Guest Bathroom"

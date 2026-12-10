@@ -333,5 +333,5 @@ Import `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupi
 ## Next steps
 
 - [`docs/blueprints/README.md`](blueprints/README.md) — full compatibility matrix and links to per-blueprint reference docs
-- [`examples/`](../examples/README.md) — example YAML for packages and automations (the index marks the legacy or incomplete ones)
+- [`examples/`](../examples/README.md) — example YAML for packages and automations (the index marks the legacy ones)
 - [`QUICKSTART.md`](QUICKSTART.md) — condensed reference once you know the flow

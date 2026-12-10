@@ -24,4 +24,4 @@
       transition: 1
       tolerance_pct: 2
       respect_others: true
-      automation_override: input_boolean.room_slug_actions_override
+      automation_override: input_boolean.room_slug_automation_override

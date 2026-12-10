@@ -12,6 +12,7 @@
 #   input_number.<slug>_actions_brightness_day_pct
 #   input_number.<slug>_actions_brightness_night_pct
 #   input_number.<slug>_actions_verify_attempts  — retry counter (new in v3)
+#   input_number.<slug>_actions_on_verify_attempts — on-verify counter (optional, v3.6.0)
 #   input_number.<slug>_actions_fan_pct_day
 #   input_number.<slug>_actions_fan_pct_night
 #   input_number.<slug>_actions_fan_runon_minutes
@@ -19,6 +20,7 @@
 #   timer.<slug>_actions_cooldown
 #   timer.<slug>_actions_soft_off            — 15 s dim-before-off warning (new in v3)
 #   timer.<slug>_actions_lights_verify       — post-off verify / retry driver (new in v3)
+#   timer.<slug>_actions_lights_on_verify    — post-on verify driver (optional, v3.6.0)
 #   timer.<slug>_actions_fan_runon
 #   timer.<slug>_actions_fan_on_delay        — non-blocking fan on-delay driver (new in v3)
 #   binary_sensor.<slug>_actions_cooldown_active
@@ -28,13 +30,11 @@
 #   binary_sensor.<slug>_fan_on_delay_active
 #   binary_sensor.<slug>_in_night_window
 #
-# Run with:
-#   python generate_witb_packages_templated.py --config rooms_witb_actions_v3.yaml
-# Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/witb_plus_actions_lights_fan/rooms_witb_actions_v3.example.yaml --template blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml --dry-run
+# Run with (from the repo root; `template:` and `out:` resolve from this file's folder):
+#   python3 blueprints/generate_witb_packages_templated.py --config examples/witb_plus_actions_lights_fan/rooms_witb_actions_v3.example.yaml --dry-run
 
-template: witb_plus_actions_lights_fan_package_template.yaml
-out: ./packages/witb_actions_v3
+template: ../../blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan_package_template.yaml
+out: ../../packages/witb_actions
 areas_script: ./assign_areas.py
 key_suffix: _witb_actions
 
@@ -53,3 +53,6 @@ rooms:
 
   - name: "Garage"
     area: "Garage"
+
+  - name: "Master Bathroom Toilet"
+    area: "Master Bathroom Toilet"

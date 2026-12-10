@@ -15,6 +15,7 @@
       last_start_datetime: input_datetime.roomba_vacjob_last_start
       last_end_datetime: input_datetime.roomba_vacjob_last_end
       failures_counter: counter.roomba_vacjob_failures
+      canceled_counter: counter.roomba_vacjob_canceled
       watchdog_timer: timer.roomba_vacjob_watchdog
       max_runtime_min: input_number.roomba_vacjob_max_runtime_min
       request_button: input_button.roomba_vacjob_run_now
@@ -28,6 +29,7 @@
         - thu
         - fri
 
+      # Full service name, for example notify.mobile_app_<device>; leave out for no notifications.
       notify_service: notify.mobile_app_your_phone
 
       successful_missions_sensor: sensor.roomba_total_jobs_completed
@@ -39,13 +41,13 @@
       base_canceled_input: input_number.roomba_vacjob_base_canceled
 
       vacuum_lighting_entities:
-        - light.hallway
-        - light.kitchen
+        - light.living_room_ceiling
+        - light.kitchen_ceiling
 
       witb_automation_override_booleans:
         - input_boolean.kitchen_automation_override
-        - input_boolean.hallway_automation_override
+        - input_boolean.living_room_automation_override
 
       occupancy_entities:
         - binary_sensor.kitchen_occupied_effective
-        - binary_sensor.hallway_occupied_effective
+        - binary_sensor.living_room_occupied_effective

@@ -1,59 +1,46 @@
-- id: car_tag_v1_garage
+- id: car_tag_v2_garage
   alias: Car Tag - Garage Door
   description: >
-    BLE-based automatic garage door opener/closer.
-    Opens the door when the car's BLE tag is detected and starts a close timer
-    after the tag is lost. The optional person entity gates the close timer
-    (only when the person is home) and the Wi-Fi backup arriving case; the BLE
-    open itself has no presence check.
+    Opens the garage door when a powered car tag is detected, either by the
+    BLE group turning on or by its ESPHome Node Status coming online. The cover
+    must be closed. There is no close action; use a separate auto-close automation.
   use_blueprint:
     # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/car_tag/v1/car_tag.yaml
+    path: YOUR_NAMESPACE/car_tag/v2/car_tag.yaml
     input:
       # --- Required ---
 
-      # BLE presence sensor(s) from your ESPHome scanner.
-      # Add multiple entities here if you have more than one vehicle tag.
+      # BLE presence group for the car (prefer one aggregate group per car).
       esphome_ble:
         - binary_sensor.garage_ble_tag_car
 
-      # The cover entity for the garage door (provided by your integration).
+      # The cover entity for the garage door. It must be exactly `closed` to open.
       garage_door_cover: cover.garage_door
 
-      # Binary sensor representing door state cleanly: on = open, off = closed.
-      garage_door_status_entity: binary_sensor.garage_door_status
+      # --- Optional ---
 
-      # Timer that controls the auto-close delay.
-      # When BLE is lost long enough, this timer starts and a companion
-      # automation should close the door.
-      garage_door_timer_helper: timer.garage_door_close_delay
-
-      # --- Optional entities ---
-
-      # Optional person entity (leave "" to disable).
-      # Used for Wi-Fi backup arriving check and close-timer gating.
-      person_entity: person.resident
-
-      # ESPHome node connectivity sensor (optional; leave empty [] to disable
-      # the Wi-Fi backup and run on BLE alone).
+      # ESPHome node status sensor. It is a primary open trigger, not only a backup.
       wifi_backup_entity: binary_sensor.garage_ble_scanner_status
 
-      # Notification service to call on door events.
-      # Leave blank ("") to disable notifications.
+      # Lets an unavailable-to-on reconnect open the door only once HA has been
+      # up longer than restart_grace. Leave out to ignore those reconnects.
+      ha_uptime_sensor: sensor.uptime
+      restart_grace: 120
+
+      # Advisory helper (create it yourself): set on when the car is judged
+      # parked at home, off when it left. It never gates the open.
+      car_home: input_boolean.car_home
+      garage_rssi:
+        - sensor.garage_receiver_car_tag_rssi
+      rssi_threshold: -75
+
+      # A tag that was off for less than this many seconds does not reopen the door.
+      min_off_time: 60
+
+      # Notification action, for example notify.mobile_app_<device>.
       notify_target: notify.mobile_app_iphone
 
-      # --- Timing ---
-
-      # How long BLE must be detected before opening (filters signal noise).
-      # 5–15 s recommended.
-      open_debounce: "00:00:10"
-
-      # How long BLE must be absent before starting the close timer.
-      # Longer values (3–5 min) confirm actual departure vs. brief dropout.
-      close_debounce: "00:05:00"
-
-      # Time window: earliest the door will auto-open.
-      # Set both open_after and open_before to 00:00:00 to disable the
-      # time restriction entirely (door opens any time of day).
+      # Earliest and latest time the door may auto-open. Both at midnight
+      # (the default) disables the restriction, so these two lines are optional.
       open_after: "00:00:00"
       open_before: "00:00:00"

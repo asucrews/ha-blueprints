@@ -232,7 +232,7 @@ examples/<blueprint_short_name>/<room_slug>_<qualifier>_automation.yaml
 
 Examples:
 - `examples/witb_plus/office_automation.yaml`
-- `examples/witb_plus_actions_lights_fan/office_actions_automation.yaml`
+- `examples/witb_plus_actions_lights_fan/v3_office_actions_automation.yaml`
 - `examples/vacuum_job_manager/roomba_vacjob_automation.yaml`
 - `examples/witb_transit_room/hallway_automation.yaml`
 

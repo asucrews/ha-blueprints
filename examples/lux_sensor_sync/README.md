@@ -15,8 +15,8 @@ Companion package template:
 ## How To Use
 
 1. **Generate the package** (there is no pre-rendered package file here):
-   - Copy `rooms_lux.example.yaml` and edit it with your rooms and sensor entity IDs
-   - Run from the repo root (the config's `template:` path is relative to the config file and does not resolve from here, so pass `--template`): `python3 blueprints/generate_witb_packages_templated.py --config <your copy> --template blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml --out packages/lux`
+   - Copy `rooms_lux.example.yaml` next to the original (keep it in the same folder, or adjust its `template:` and `out:` paths) and edit it with your rooms and sensor entity IDs
+   - Run from the repo root: `python3 blueprints/generate_witb_packages_templated.py --config examples/lux_sensor_sync/<your copy>` (the example config writes to `packages/lux/` in the repo root; `--out` overrides it)
    - Copy the output to your HA packages folder
    - Create the inferred-light `input_boolean` yourself; the package does not create it
 2. Ensure packages are loaded with `!include_dir_merge_named`.

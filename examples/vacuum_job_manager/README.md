@@ -5,9 +5,9 @@ Blueprint source:
 
 ## Files
 
-- `rooms_vacuum.example.yaml`: generator config for the helper package.
+- `rooms_vacuum.example.yaml`: generator config for the helper package (its `Roomba` entry produces the helper names the automation binds).
 - `assign_areas_vacuum.py`: assigns areas to the generated helpers.
-- `roomba_vacjob_automation.yaml`: example automation. Incomplete for v1.3: it does not bind the required `canceled_counter`, so add it before use.
+- `roomba_vacjob_automation.yaml`: example automation for the `Roomba` unit (binds every required v1.3 input, including `canceled_counter`).
 
 ## How To Use
 
