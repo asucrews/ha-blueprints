@@ -63,6 +63,8 @@ The helper generator is a Python script run from this repo on your computer — 
 python3 --version   # should be 3.12+
 ```
 
+PyYAML (`pip install pyyaml`) is needed only for `--config` files, such as the humidity example.
+
 ---
 
 ## Step 1 — Import the blueprints into Home Assistant
@@ -235,6 +237,7 @@ Now create the actual automations from the imported blueprints. The labels below
 | `lights_verify_attempts_helper` | `input_number.office_actions_verify_attempts` |
 | `night_start_helper`, `night_end_helper` | `input_datetime.office_actions_night_start`, `input_datetime.office_actions_night_end` |
 | `brightness_day_helper`, `brightness_night_helper` | `input_number.office_actions_brightness_day_pct`, `input_number.office_actions_brightness_night_pct` |
+| `fan_percentage_day_helper`, `fan_percentage_night_helper` | `input_number.office_actions_fan_pct_day`, `input_number.office_actions_fan_pct_night` |
 | `fan_entity` | Your fan entity (if applicable) |
 | `auto_tag_fan` | `input_boolean.office_auto_fan_on` |
 | `fan_runon_timer` | `timer.office_actions_fan_runon` |
