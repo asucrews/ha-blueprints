@@ -9,4 +9,4 @@ Files:
 How to use:
 1. Disable the device's built-in local routine on the night light (per the manual, any hub command pauses it for 12 h).
 2. Copy `hallway_automation.yaml` into your Home Assistant automations configuration (or create an automation from `Smart Night Light (1.5.1)` in the UI).
-3. Update `use_blueprint.path` and replace the placeholder entity IDs with your own light, motion sensor, illuminance sensor, and optional helper.
+3. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs with your own light, motion sensor, illuminance sensor, and optional helper.

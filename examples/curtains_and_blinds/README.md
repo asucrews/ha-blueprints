@@ -10,5 +10,5 @@ Files:
 
 How to use:
 1. Copy `living_room_automation.yaml` into your Home Assistant automations configuration (or create an automation from `Curtains & Blinds (1.0.0)` in the UI).
-2. Update `use_blueprint.path` and replace the placeholder entity IDs (`cover.living_room_curtains`, `cover.living_room_blinds`, `binary_sensor.workday`, `alarm_control_panel.home_alarm`) and times with your own.
+2. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs (`cover.living_room_curtains`, `cover.living_room_blinds`, `binary_sensor.workday`, `alarm_control_panel.home_alarm`) and times with your own.
 3. Adjust `blind_open_tilt`, `close_sun_elevation`, `blind_close_tilt`, **Retries (optional)** (`retry_count`, `retry_interval`), and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`, `open_conditions`) as needed.

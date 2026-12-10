@@ -2,8 +2,9 @@ script:
   office_witb_lights_on_hook:
     alias: Office WITB Lights ON Hook
     use_blueprint:
-      # Replace with your installed script blueprint path in Home Assistant.
-      path: YOUR_NAMESPACE/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/witb_lights_on_hook_vzw31sn.yaml
       input:
         vzw31_entity: light.office_dimmer
         vzw31_node_status: sensor.office_dimmer_node_status
@@ -23,8 +24,9 @@ script:
   office_witb_lights_off_hook:
     alias: Office WITB Lights OFF Hook
     use_blueprint:
-      # Replace with your installed script blueprint path in Home Assistant.
-      path: YOUR_NAMESPACE/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/witb_lights_off_hook_vzw31sn.yaml
       input:
         vzw31_entity: light.office_dimmer
         vzw31_node_status: sensor.office_dimmer_node_status

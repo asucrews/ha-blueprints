@@ -1,6 +1,6 @@
 # Car Tag v2
 
-Author: asucrews. [Blueprint](car_tag.yaml), [changelog](CHANGELOG_car_tag.md).
+Author: asucrews. Version 2.1.0, path `blueprints/automation/car_tag/v2/car_tag.yaml`, min HA version not declared. [Blueprint](car_tag.yaml), [changelog](CHANGELOG_car_tag.md).
 
 A powered car beacon opens the garage on either a BLE group rising edge or its
 ESPHome Node Status going online. The cover must be exactly `closed`; unavailable,
@@ -24,7 +24,7 @@ There is no close action or timer: use a separate garage auto-close automation.
 ## Inputs
 
 Required: `esphome_ble` (prefer one aggregate group per car), `garage_door_cover`.
-`wifi_backup_entity` selects Node Status and is optional despite its compatibility
+`wifi_backup_entity` selects the Node Status of the car tag node itself (the powered device in the car, not the garage BLE scanner) and is optional despite its compatibility
 name: it is a primary open trigger, without waiting for BLE.
 
 `open_debounce` defaults to zero for both transports. `loss_delay` defaults to five
@@ -73,8 +73,8 @@ two idempotent open commands can occur. Queue overflow is silent (maximum ten).
 
 ## Migration from v1
 
-Import v2 alongside v1 and change each automation's blueprint path. Keep the BLE
-group, cover, and Node Status inputs. Remove `garage_door_status_entity`,
+Both versions default to `<owner>/car_tag.yaml`, so importing v2 replaces v1 at that path; to keep both, save v2 under a different file name. v2 is not a drop-in: redo each automation's inputs against v2.
+Keep the BLE group, cover, and Node Status inputs. Remove `garage_door_status_entity`,
 `garage_door_timer_helper`, `person_entity`, and `close_debounce`. Remove the old
 open debounce override to get immediate opening. Add the optional HA uptime,
 car-home helper and garage RSSI inputs. Leave time/notify unset to keep defaults.

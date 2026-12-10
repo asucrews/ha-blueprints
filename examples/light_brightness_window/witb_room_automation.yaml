@@ -4,7 +4,8 @@
     Example automation paired with WITB+ Actions using the room's shared
     night/day helpers, effective occupancy sensor, and override boolean.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/light_brightness_window.yaml
     input:
       lights:
@@ -24,4 +25,4 @@
       transition: 1
       tolerance_pct: 2
       respect_others: true
-      automation_override: input_boolean.room_slug_actions_override
+      automation_override: input_boolean.room_slug_automation_override

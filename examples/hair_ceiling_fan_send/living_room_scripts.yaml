@@ -2,7 +2,8 @@ script:
   living_room_ceiling_fan_hair_send:
     alias: Living Room ceiling fan HAIR send
     use_blueprint:
-      # Replace with your installed script blueprint path in Home Assistant.
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
       path: YOUR_NAMESPACE/hair_ceiling_fan_send.yaml
       input:
         fan_name: Living Room ceiling fan

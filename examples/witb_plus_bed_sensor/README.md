@@ -10,7 +10,7 @@ Blueprint source:
 ## How To Use
 
 1. Ensure you already have a WITB+ v4 occupancy automation for the bedroom with a `force_occupied` input_boolean in its helper package.
-2. Copy `master_bedroom_bed_sensor_automation.yaml`, update `use_blueprint.path` and entity IDs.
+2. Copy `master_bedroom_bed_sensor_automation.yaml`, replace the whole `use_blueprint.path` with the installed blueprint path (e.g. `asucrews/<filename>.yaml` after a standard import) and update entity IDs.
 3. Tune `bed_on_delay` and `bathroom_grace` to match your sensor's ESPHome `delayed_off` config.
 
 ## No Separate Package File

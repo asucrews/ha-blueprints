@@ -51,10 +51,10 @@ If your bed pressure sensor already uses `delayed_off` in ESPHome firmware, stac
 
 `restart` — a new trigger restarts the automation, so a rising bed-sensor edge always re-evaluates.
 
-## Pairing with WITB+ Actions v2.2+
+## Pairing with WITB+ Actions v3
 
 - **This blueprint** → drives `force_occupied` (persistence/sleep guard).
-- **Actions blueprint** → use the **Fast** bed sensor variant for `bed_occupied` (instant lights-on suppression).
+- **Actions blueprint** → use the **Fast** bed sensor variant for its `bed_occupied` input (instant lights-on suppression; see `suppress_lights_on_when_in_bed`).
 
 Both blueprints can run simultaneously on the same room. They use different sensor variants (Normal/Slow vs Fast) and serve distinct purposes.
 

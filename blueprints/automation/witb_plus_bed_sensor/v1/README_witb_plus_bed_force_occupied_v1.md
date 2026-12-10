@@ -35,10 +35,10 @@ If your bed sensor already applies a `delayed_off` in ESPHome (e.g. 5 min) and `
 | `bed_on_delay` | `00:00:30` | How long bed must be ON before triggering |
 | `bathroom_grace` | `00:05:00` | How long bed must be OFF before releasing |
 
-## Pairing with WITB+ Actions v2.2+
+## Pairing with WITB+ Actions v3
 
 - This blueprint drives `force_occupied` (occupancy persistence).
-- For the Actions blueprint, use the **Fast** variant of your bed sensor as `bed_occupied` — it handles instant lights-on suppression separately.
+- For the Actions blueprint (v3), use the **Fast** variant of your bed sensor as `bed_occupied` — it handles instant lights-on suppression separately (`suppress_lights_on_when_in_bed`).
 
 ## Setup
 

@@ -6,8 +6,9 @@
     Uses the Normal/Slow bed sensor variant; the Fast variant is used separately
     by the Actions blueprint for instant lights-on suppression.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/witb_plus_bed_force_occupied.yaml
     input:
       # Use Normal or Slow variant — not Fast — to avoid jitter from weight shifts.
       bed_sensor: binary_sensor.master_bedroom_bed_either_normal

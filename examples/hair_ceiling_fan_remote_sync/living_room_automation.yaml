@@ -4,7 +4,8 @@
     Example HAIR handheld remote sync automation updating ceiling fan and light
     helpers on single_press events without sending RF.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/hair_ceiling_fan_remote_sync.yaml
     input:
       fan_power_event: event.living_room_ceiling_fan_remote_fan_power_button

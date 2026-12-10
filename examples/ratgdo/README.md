@@ -1,7 +1,9 @@
 # Ratgdo 2.5i Examples
 
 Blueprint source:
-- `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
+- `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (2.2.1)
+
+The older `ratgdo_2.5i.yaml` (2.1.2) still exists next to it with the same six inputs; use `ratgdo_25i.yaml` for new setups.
 
 ## Files
 
@@ -10,7 +12,7 @@ Blueprint source:
 ## How To Use
 
 1. Copy `ratgdo_automation.yaml` and update:
-   - `use_blueprint.path` with your namespace
+   - `use_blueprint.path`: replace the whole `path` with the installed blueprint path (after a standard GitHub import: `<owner>/<filename>.yaml`, e.g. `asucrews/<filename>.yaml`), not just the namespace
    - `ratgdo_device` — your Ratgdo cover entity
    - `obstruction_entity` — your Ratgdo obstruction binary sensor
    - `garage_door_timer_helper` — create a `timer` helper in HA for auto-close (optional)

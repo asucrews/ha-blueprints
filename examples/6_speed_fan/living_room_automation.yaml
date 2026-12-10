@@ -5,7 +5,8 @@
     to fan state, light brightness helper, speed preset, speed percentage, and
     direction helpers with a 3-second echo filter.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/6_speed_fan.yaml
     input:
       rf_event: esphome.rf_code_received

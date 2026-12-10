@@ -4,7 +4,8 @@
     Example auto-lock automation that locks the door 5 seconds after unlock
     when closed, or delays via a timer while the door is open.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/lock_management_new.yaml
     input:
       door_lock: lock.side_door

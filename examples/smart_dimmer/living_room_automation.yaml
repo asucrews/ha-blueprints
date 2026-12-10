@@ -4,7 +4,8 @@
     Example Inovelli VZW31-SN scene automation mapping single taps, multi-taps,
     and config button presses to light actions.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/smart_dimmer.yaml
     input:
       inovelli_switch: YOUR_VZW31SN_DEVICE_ID

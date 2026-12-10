@@ -5,8 +5,9 @@
     Handles obstruction alerts, auto-close timer, bypass toggle,
     and wall-button session cancellation with optional notifications.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/ratgdo/v2/ratgdo_2.5i.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/ratgdo_25i.yaml
     input:
       # --- Required ---
 

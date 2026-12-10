@@ -10,7 +10,8 @@ Guidelines for adding or modifying blueprints in this repository.
 - Read [`STANDARDS.md`](STANDARDS.md) — blueprint authoring rules, section layout, controls, concurrency, and robustness requirements.
 - Run the validation tool to confirm the repo is clean before making changes:
   ```bash
-  python tools/check_blueprint_docs.py
+  python3 tools/check_blueprint_docs.py
+  python3 tools/check_blueprint_versions.py
   ```
 
 ---
@@ -29,8 +30,6 @@ blueprints/automation/<blueprint_name>/
     <blueprint_slug>.yaml                # blueprint file
     CHANGELOG_<blueprint_slug>.md        # version history
     <descriptive>_package_template.yaml  # if helpers are needed
-    packages/
-      README.md
 ```
 
 For a script blueprint, use `blueprints/script/` instead.
@@ -84,10 +83,11 @@ Create a folder under `examples/<blueprint_short_name>/` with:
 ### 7. Run validation
 
 ```bash
-python tools/check_blueprint_docs.py
+python3 tools/check_blueprint_docs.py
+python3 tools/check_blueprint_versions.py
 ```
 
-All checks must pass before opening a PR.
+Both checks must pass before opening a PR. The version check compares the version in the blueprint with the matrix row, so update the matrix row when you bump a version.
 
 ---
 
@@ -98,7 +98,8 @@ All checks must pass before opening a PR.
 - Edit in place within the existing version directory.
 - Update the CHANGELOG with a new version entry.
 - Update the docs page if behavior or inputs changed.
-- Re-run `tools/check_blueprint_docs.py`.
+- Update the version in the matrix row in `docs/blueprints/README.md`.
+- Re-run `tools/check_blueprint_docs.py` and `tools/check_blueprint_versions.py`.
 
 ### Breaking changes
 
@@ -111,7 +112,7 @@ All checks must pass before opening a PR.
 
 ## Pull Request Checklist
 
-- [ ] `tools/check_blueprint_docs.py` passes with no errors.
+- [ ] `tools/check_blueprint_docs.py` and `tools/check_blueprint_versions.py` pass with no errors.
 - [ ] New/changed blueprint YAML is valid (the `yaml-lint` CI workflow will verify on push).
 - [ ] CHANGELOG updated.
 - [ ] Docs page added or updated.

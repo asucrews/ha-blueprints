@@ -5,6 +5,8 @@ Blueprint source:
 
 Supports: ZEN71, ZEN72, ZEN76, ZEN77 (and 800LR variants)
 
+> **Deprecated:** `zooz-all.yaml` is superseded by `zwave_scene_switch.yaml` (see `examples/zwave_scene_switch/`).
+
 ## Files
 
 - `zooz_automation.yaml`
@@ -12,7 +14,7 @@ Supports: ZEN71, ZEN72, ZEN76, ZEN77 (and 800LR variants)
 ## How To Use
 
 1. Copy `zooz_automation.yaml` and update:
-   - `use_blueprint.path` with your namespace
+   - `use_blueprint.path`: replace the whole `path` with the installed blueprint path (after a standard GitHub import: `<owner>/<filename>.yaml`, e.g. `asucrews/<filename>.yaml`), not just the namespace
    - `zooz-switch` — find your device ID in HA under **Settings > Devices & Services > Z-Wave JS > your device**
    - `on_hook_script` / `off_hook_script` — script instances from the WITB Lights ON/OFF Hook blueprints (see `examples/witb_lights/`). Remove or set to `""` if not using WITB.
    - Fill in `button_a`, `button_b`, and multi-tap actions as needed

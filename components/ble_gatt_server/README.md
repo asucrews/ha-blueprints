@@ -110,6 +110,8 @@ ble_gatt_server:
 | `indicate` | Like notify but acknowledged |
 | `read_enc` | Read requires encryption |
 | `write_enc` | Write requires encryption |
+| `read_authen` | Read requires an authenticated (MITM-protected) pairing |
+| `write_authen` | Write requires an authenticated (MITM-protected) pairing |
 | `broadcast` | Value broadcasts in advertisement |
 
 ---

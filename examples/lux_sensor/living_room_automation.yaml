@@ -4,7 +4,8 @@
     Example lux sensor automation setting an input_number helper to 0 or 100
     based on day/night lux thresholds and optional window cover states.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/lux_sensor.yaml
     input:
       lux_sensor: sensor.living_room_illuminance
@@ -16,4 +17,3 @@
       night_above_lux_level: 50
       night_below_lux_level: 30
       cover_blind: cover.living_room_blinds
-      cover_curtain: ""

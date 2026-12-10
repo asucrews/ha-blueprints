@@ -4,8 +4,10 @@
     Example doorless occupancy for stairs. Drives input_boolean.stairs_occupied;
     binary_sensor.stairs_occupied_effective (from the package) feeds WITB Actions V3.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_transit_room/v2/witb_transit_room.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    # v1 and v2 both install as witb_transit_room.yaml; use the path of the one you imported (this example is v2).
+    path: YOUR_NAMESPACE/witb_transit_room.yaml
     input:
       motion_sensor: binary_sensor.stairs_pir_motion
 

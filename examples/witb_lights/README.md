@@ -1,4 +1,4 @@
-# WITB Lights Hook Scripts v1.7 Examples
+# WITB Lights Hook Scripts Examples (VZW31-SN)
 
 Blueprint sources:
 - `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml`

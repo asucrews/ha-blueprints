@@ -5,8 +5,10 @@
     Example transit room occupancy for a hallway.
     Uses sun-based night mode, no keepalive, no instant-off (dummies selected).
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_transit_room/v1/witb_transit_room.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    # v1 and v2 both install as witb_transit_room.yaml; use the path of the one you imported (this example is v1).
+    path: YOUR_NAMESPACE/witb_transit_room.yaml
     input:
       motion_sensors:
         - binary_sensor.hallway_pir_motion

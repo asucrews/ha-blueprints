@@ -12,10 +12,8 @@
 #
 # No external tokens required — all entity IDs are derived from room_slug.
 #
-# Run with:
-#   python generate_witb_packages_templated.py --config rooms_witb.yaml
-# Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/witb_plus/rooms_witb.example.yaml --template blueprints/automation/witb_plus/v4/witb_plus_package_template.yaml --dry-run
+# Run with (from the repo root; `template:` and `out:` resolve from this file's folder):
+#   python3 blueprints/generate_witb_packages_templated.py --config examples/witb_plus/rooms_witb.example.yaml --dry-run
 #
 # Disable feature blocks per-room with no_X: true, e.g.:
 #   - name: "Storage Closet"
@@ -23,8 +21,8 @@
 #     no_failsafe: true
 #     no_latched: true
 
-template: witb_plus_package_template.yaml
-out: ./packages/witb
+template: ../../blueprints/automation/witb_plus/v4/witb_plus_package_template.yaml
+out: ../../packages/witb
 areas_script: ./assign_areas_witb.py
 key_suffix: _witb
 
@@ -43,3 +41,9 @@ rooms:
 
   - name: "Garage"
     area: "Garage"
+
+  - name: "Master Bathroom Toilet"
+    area: "Master Bathroom Toilet"
+
+  - name: "Master Bedroom"
+    area: "Master Bedroom"

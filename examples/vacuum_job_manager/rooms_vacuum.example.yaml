@@ -1,10 +1,15 @@
 # rooms.yaml — Vacuum Job Manager Helper Packages
 # Template: vacuum_job_manager_package_template.yaml
 #
-# Generates scheduling and job management helpers per vacuum unit:
-#   input_boolean.unit_slug_vacuum_enabled
-#   input_datetime.unit_slug_vacuum_last_run
-#   ... and more depending on template feature blocks
+# Generates the job helpers per vacuum unit (flat template, no feature blocks):
+#   input_boolean.<unit_slug>_vacjob_enabled, _requested, _active, _error
+#   input_button.<unit_slug>_vacjob_run_now
+#   input_select.<unit_slug>_vacjob_phase
+#   input_datetime.<unit_slug>_vacjob_last_start, _last_end
+#   counter.<unit_slug>_vacjob_failures, _canceled
+#   input_number.<unit_slug>_vacjob_max_runtime_min
+#   input_number.<unit_slug>_vacjob_base_successful, _base_failed, _base_canceled
+#   timer.<unit_slug>_vacjob_watchdog
 #
 # No external tokens required — all entity IDs are derived from the unit slug.
 #
@@ -12,17 +17,15 @@
 #       area maps it to the primary area the unit covers.
 #
 # Run with:
-#   python generate_witb_packages_templated.py --config rooms_vacuum.yaml
-# Or from the repo root:
-#   python blueprints/generate_witb_packages_templated.py --config examples/vacuum_job_manager/rooms_vacuum.example.yaml --template blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml --dry-run
+#   python3 blueprints/generate_witb_packages_templated.py --config examples/vacuum_job_manager/rooms_vacuum.example.yaml --dry-run
 
-template: vacuum_job_manager_package_template.yaml
-out: ./packages/vacuum
+template: ../../blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml
+out: ../../packages/vacuum
 areas_script: ./assign_areas_vacuum.py
 key_suffix: _vacuum
 
 rooms:
-  - name: "F1 Roomba"
+  - name: "Roomba"
     area: "Living Room"
 
   - name: "F2 Roomba"

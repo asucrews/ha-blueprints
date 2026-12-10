@@ -32,7 +32,7 @@ Create a `rooms.yaml` next to your template files:
 ```yaml
 template: witb_plus_package_template.yaml
 out: ./packages/rooms
-key_suffix: _witb_plus
+key_suffix: _witb
 
 rooms:
   - name: "Office"
@@ -70,15 +70,17 @@ python generate_witb_packages_templated.py --config rooms.yaml --dry-run
 Example output:
 
 ```
-[DRY RUN] Would write: ./packages/rooms/office.yaml
+[DRY RUN] Would write: packages/rooms/office.yaml
           Features:    helpers, controls, latched, exit_close, failsafe, entry_gating
-          Package key: office_witb_plus
+          Package key: office_witb
+          Area:        (none)
 
-[DRY RUN] Would write: ./packages/rooms/master_bedroom.yaml
-          Features:    helpers, controls, exit_close, failsafe, entry_gating
-          Package key: master_bedroom_witb_plus
+[DRY RUN] Would write: packages/rooms/master_bedroom.yaml
+          Features:    helpers, controls, latched, exit_close, failsafe, entry_gating
+          Package key: master_bedroom_witb
+          Area:        (none)
 
-Dry run complete. 2 file(s) would be written to: ./packages/rooms
+Dry run complete. 2 file(s) would be written to: packages/rooms
 ```
 
 ---
@@ -175,7 +177,7 @@ Each room produces one file named `{slug}.yaml` containing a single HA
 
 ```yaml
 ---
-master_bedroom_witb_plus:
+master_bedroom_witb:
   input_boolean:
     master_bedroom_occupied:
       name: "Master Bedroom occupied"
@@ -232,6 +234,25 @@ template prints a `WARNING:` on `stderr` and is ignored without failing the run
 
 ---
 
+## Per-room tokens
+
+Templates that need values from your system (a humidity sensor, a lux sensor, a fan) use `__UPPER_CASE__`
+placeholders. Set them per room under `tokens:`:
+
+```yaml
+rooms:
+  - name: "Master Bathroom"
+    tokens:
+      __HUMIDITY_SENSOR__: sensor.master_bathroom_humidity
+      __FAN_ENTITY__: fan.master_bathroom_exhaust
+```
+
+A token left unset is not replaced; the generator prints a `WARNING:` naming it. Templates that use tokens:
+`humidity_controled_fan_package_template.yaml` (`__HUMIDITY_SENSOR__`, `__FAN_ENTITY__`) and
+`lux_sensor_sync_package_template.yaml` (`__LUX_SENSOR__`).
+
+---
+
 ## Global feature overrides
 
 Disable a block for every room in a run using `emit_X: false` in the config,
@@ -263,13 +284,17 @@ For opt-in blocks, passing `--<name>` on the CLI overrides a per-room
 
 | Template file | Key suffix convention | Feature blocks |
 |---|---|---|
-| `witb_plus_package_template.yaml` | `_witb_plus` | helpers, controls, latched, exit_close, failsafe, entry_gating, door_entry (opt-in) |
-| `witb_plus_actions_lights_fan_package_template.yaml` | `_witb_actions` | lights, fan, lux, humidity, night |
-| `humidity_controled_fan_package_template.yaml` | `_humidity` | tuning_helpers (opt-in) |
+| `witb_plus_package_template.yaml` | `_witb` | helpers, controls, latched, exit_close, failsafe, entry_gating, door_entry (opt-in) |
+| `witb_plus_actions_lights_fan_package_template.yaml` | `_witb_actions` | lights, fan, night |
+| `humidity_controled_fan_package_template.yaml` | `_humidity_delta` | tuning_helpers (opt-in) |
 | `lux_sensor_sync_package_template.yaml` | `_lux_delta` | tuning_helpers (opt-in) |
 | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | `_witb` | helpers, controls, failsafe |
 | `witb_transit_room/v1/witb_transit_room_package_template.yaml` (legacy) | `_transit` | *(flat — no feature blocks)* |
 | `vacuum_job_manager_package_template.yaml` | `_vacuum` | *(flat — no feature blocks)* |
+| `witb_profile_package_template.yaml` (script hooks) | `_witb_profile` | sbm |
+
+The key suffix is a convention taken from the `rooms.yaml` / example configs in this repo (the generator default is `_witb`).
+Give each template used for the same room a different suffix, since two packages with the same key collide in Home Assistant.
 
 ---
 

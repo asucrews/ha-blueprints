@@ -1,6 +1,6 @@
 # WITB Transit Room Driver v1
 
-Occupancy driver for transit areas (hallways, stairs, open connectors) using PIR-only decay logic. Outputs a WITB-compatible `input_boolean.*_occupied_effective` signal consumed by WITB+ Actions automations.
+Occupancy driver for transit areas (hallways, stairs, open connectors) using PIR-only decay logic. Outputs a WITB-compatible `input_boolean.*_occupied_effective` signal. This is the legacy v1 driver: WITB Actions V3 only accepts a `binary_sensor`, so it cannot watch this output; use [v2](../v2/README_witb_transit_room_v2.md) for new setups.
 
 ## Files
 
@@ -30,7 +30,7 @@ homeassistant:
 
 | Helper | Entity ID pattern | Purpose |
 |---|---|---|
-| `input_boolean` | `<slug>_occupied_effective` | Occupancy output (feed into WITB+ Actions) |
+| `input_boolean` | `<slug>_occupied_effective` | Occupancy output |
 | `input_boolean` | `<slug>_maintenance_override` | Forces occupied ON indefinitely |
 | `input_boolean` | `<slug>_keepalive_dummy` | Dummy — select if not using keepalive |
 | `input_boolean` | `<slug>_instant_off_dummy` | Dummy — select if not using instant off |
@@ -69,7 +69,7 @@ homeassistant:
 2. Reload Home Assistant so the helpers exist.
 3. Create an automation from `WITB Transit Room Driver v1` in the HA UI.
 4. Bind all required entities; select dummy booleans/timer for features you don't use.
-5. Optionally bind `binary_sensor.*_occupied_effective` as input to a WITB+ Actions automation.
+5. The output is an `input_boolean`, not a `binary_sensor`, so it cannot be bound to WITB Actions V3 (use v2 for that).
 
 ## Differences from WITB+ v4
 
