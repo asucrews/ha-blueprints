@@ -18,4 +18,4 @@ timer:
 How to use:
 1. Create the `timer` helper in Home Assistant.
 2. Copy `side_door_automation.yaml` into your Home Assistant automations configuration (or create an automation from `Auto Lock Door When Closed (0.1.0)` in the UI).
-3. Update `use_blueprint.path` and replace the placeholder entity IDs with your own lock, door contact sensor, and timer helper.
+3. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs with your own lock, door contact sensor, and timer helper.

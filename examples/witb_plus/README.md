@@ -18,6 +18,6 @@ There are no package files here (`packages/` is git-ignored); generate them with
    (the config sets the v4 template and writes to `packages/witb/`) and copy the output to your Home Assistant packages folder.
 2. Ensure packages are loaded with `!include_dir_merge_named`.
 3. Copy automation example YAML and update:
-   - `use_blueprint.path`
+   - `use_blueprint.path`: replace the whole `path` with the installed blueprint path (after a standard GitHub import: `<owner>/<filename>.yaml`, e.g. `asucrews/<filename>.yaml`), not just the namespace
    - the door, motion and mmWave sensor entity IDs in `input` (your own devices; the helpers come from the package)
 4. Reload helpers, templates, and automations.

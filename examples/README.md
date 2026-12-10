@@ -81,4 +81,4 @@ Proximity Garage Opener and Proximity Test, and the WITB+ Actions Tag Cleanup an
 
 - Package YAML files are meant for `homeassistant.packages`.
 - Automation YAML files are meant for `automations.yaml` (or UI YAML mode).
-- Replace entity IDs and blueprint `path` values with your own (`YOUR_NAMESPACE/...` is a placeholder).
+- Replace entity IDs and blueprint `path` values with your own. `YOUR_NAMESPACE/<file>.yaml` is a placeholder: replace the WHOLE `path` with the installed blueprint path, not only the namespace. HA's GitHub importer saves a blueprint as `<owner>/<filename>.yaml` (e.g. `asucrews/<filename>.yaml`), with no version folders. Where two versions share a filename (Car Tag v1/v2, WITB Transit Room v1/v2) use the path of the one you imported.

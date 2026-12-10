@@ -2,8 +2,9 @@
   alias: WITB+ Actions v3 - Office Lights and Fan
   description: Example v3 actions automation paired with WITB+ v4 occupancy (office).
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/witb_plus_actions_lights_fan.yaml
     input:
       # --- Core ---
 

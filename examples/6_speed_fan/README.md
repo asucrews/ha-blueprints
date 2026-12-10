@@ -49,4 +49,4 @@ input_select:
 How to use:
 1. Create the helper entities from `blueprints/automation/6_speed_fan/v1/6_speed_fan_package_template.yaml` (replacing `room_slug` / `Room Friendly Name`) or in the Home Assistant UI (`light_state` can be either an `input_boolean` or an `input_number`).
 2. Copy `living_room_automation.yaml` into your Home Assistant automations configuration (or create an automation from `6 Speed Ceiling Fan Remote (1.2.0)` in the UI).
-3. Update `use_blueprint.path`, replace the placeholder helper entity IDs and `ignore_entity`, and replace the placeholder RF codes (`"100000001"`–`"100000010"`) with the codes captured from your remote.
+3. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import), replace the placeholder helper entity IDs and `ignore_entity`, and replace the placeholder RF codes (`"100000001"`–`"100000010"`) with the codes captured from your remote.

@@ -4,7 +4,8 @@
     Example Zooz ZEN37 remote automation mapping Buttons 1–4 to light and
     script actions.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/zooz_zen37_remote.yaml
     input:
       remote: YOUR_ZOOZ_ZEN37_DEVICE_ID

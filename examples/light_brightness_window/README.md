@@ -9,5 +9,5 @@ Files:
 
 How to use:
 1. Copy the matching example into your Home Assistant automations configuration (or create an automation from `Light Brightness Window (1.1.0)` in the UI).
-2. Update `use_blueprint.path` and replace the `light.example_*`, `number.example_*`, and `room_slug` placeholders with your own entity IDs.
+2. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the `light.example_*`, `number.example_*`, and `room_slug` placeholders with your own entity IDs.
 3. For WITB+ paired rooms, confirm `use_night_profile` is enabled in the room's WITB+ Actions automation.

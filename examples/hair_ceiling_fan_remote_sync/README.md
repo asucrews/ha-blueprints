@@ -8,4 +8,4 @@ Files:
 
 How to use:
 1. Copy `living_room_automation.yaml` into a Home Assistant package or `automations.yaml`.
-2. Update `use_blueprint.path` and replace the placeholder entity IDs with your HAIR `event` entities and ceiling fan helpers (omit or leave `light_power_event: []` and `light_brightness_helper: ""` if not syncing a light).
+2. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs with your HAIR `event` entities and ceiling fan helpers (omit or leave `light_power_event: []` and `light_brightness_helper: ""` if not syncing a light).

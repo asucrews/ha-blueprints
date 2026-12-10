@@ -6,8 +6,9 @@
     then runs on after vacancy. No lux gating (bathroom lights always on
     when occupied).
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/witb_plus_actions_lights_fan.yaml
     input:
       # --- Core ---
 

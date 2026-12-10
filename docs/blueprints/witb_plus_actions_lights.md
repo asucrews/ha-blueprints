@@ -52,7 +52,7 @@ New setups should use `witb_plus_actions_lights_fan.yaml` with fan targets and h
 
 1. Keep your existing WITB+ v4 (or Transit Room v2) occupancy sensor (`binary_sensor.<slug>_occupied_effective`) and helper package (`soft_off_timer`, `lights_verify_timer`, `lights_verify_attempts_helper`, `auto_tag_lights`, etc.).
 2. Install `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml` if it is not already installed.
-3. Change `use_blueprint.path` in the automation to `witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`.
+3. Change `use_blueprint.path` in the automation to the installed path of the new blueprint (after a standard GitHub import: `<owner>/witb_plus_actions_lights_fan.yaml`, e.g. `asucrews/witb_plus_actions_lights_fan.yaml`; not a repo folder path).
 4. Leave fan targets and helpers empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and set both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` to `false` (both default to `true`; setting them to `false` only prevents fan-related startup Config Warnings).
 5. If soft-off (`lights_soft_off_enabled`) or off-verification (`lights_off_verify_enabled`) is used, set `cooldown_timer` and set `cooldown_duration` to at least 6 seconds (otherwise startup validation posts a Config Warning).
 6. Keep every other input as it is (same keys and defaults; new optional inputs `manual_off_hold_release` and the on-verify group `lights_on_verification` default to off or the previous behaviour).

@@ -6,8 +6,9 @@
     and has been running for the minimum runtime.
     Requires sensor.master_bathroom_humidity_delta from the companion package.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/humidity_controled_fan/v1/humidity_controled_fan.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/humidity_controled_fan.yaml
     input:
       # --- Required ---
 

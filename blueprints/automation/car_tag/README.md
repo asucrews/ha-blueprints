@@ -10,4 +10,4 @@ BLE car tag garage door automation.
 
 ## Summary
 
-Automates garage door opening from a BLE iBeacon car tag wired to the car's ignition. In v2 either the BLE group or the tag node's Node Status coming on opens the closed door; there is no close timer. In v1 the rising edge (car on) opens the door, the falling edge (car off) starts the auto-close timer, and a WiFi backup trigger catches missed BLE edges when the ESPHome node was temporarily offline.
+Automates garage door opening from a BLE iBeacon car tag wired to the car's ignition. In v2 either the BLE group or the tag node's Node Status coming on opens the closed door; there is no close timer. In v1 the rising edge (car on) opens the door, the falling edge (car off) starts the auto-close timer, and a WiFi backup trigger catches missed BLE edges when the car tag's own ESPHome node (not the garage BLE scanner) was temporarily offline.

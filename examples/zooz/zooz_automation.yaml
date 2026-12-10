@@ -6,8 +6,9 @@
     to WITB hook scripts, which handle light profiles and VZW31-SN LED sync.
     Multi-tap and hold actions are mapped directly to service calls.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/zooz_all_light_switch_modified/v1/zooz-all.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/zooz-all.yaml
     input:
       # Device ID of the Zooz switch. Find it in HA under:
       #   Settings > Devices & Services > Z-Wave JS > your device > Device info

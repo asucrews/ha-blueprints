@@ -33,7 +33,7 @@ Not declared in the YAML.
 |---|---|---|---|
 | `esphome_ble` | `entity` (`binary_sensor`, multiple) | required | BLE tag group binary sensor(s); prefer one aggregate group per car |
 | `garage_door_cover` | `entity` (`cover`) | required | Garage door cover to open |
-| `wifi_backup_entity` | `entity` (`binary_sensor`) | `[]` | Tag node Node Status; also a primary open trigger |
+| `wifi_backup_entity` | `entity` (`binary_sensor`) | `[]` | Node Status of the car tag node itself (in the car, not the garage BLE scanner); also a primary open trigger |
 | `open_debounce` | `duration` | `0` s | Hold time on the opening transitions |
 | `min_off_time` | `number` (`0-3600`, s) | `60` | The tag must have been off or unavailable this long before an appearance opens the door |
 | `loss_delay` | `duration` | `5` s | Hold time on BLE `on` -> `off` before tag-loss handling (Node Status loss is immediate) |
@@ -84,7 +84,7 @@ Not declared in the YAML.
 | `garage_door_status_entity` | `entity` (`binary_sensor`) | required | Binary door state (`on` = open, `off` = closed) |
 | `garage_door_timer_helper` | `entity` (`timer`) | required | Timer helper started on departure/parked BLE loss |
 | `person_entity` | `entity` (`person`) | `""` | Optional person entity for Wi-Fi backup arriving check and close-timer gate |
-| `wifi_backup_entity` | `entity` (`binary_sensor`) | `[]` | Optional ESPHome node connectivity sensor (`to: "on"`); leave empty to disable the Wi-Fi backup |
+| `wifi_backup_entity` | `entity` (`binary_sensor`) | `[]` | Optional connectivity sensor of the car tag node itself (the powered ESPHome device in the car, not the garage BLE scanner; `to: "on"`); leave empty to disable the Wi-Fi backup |
 | `open_debounce` | `duration` | `00:00:05` | Hold time on BLE `off` → `on` before opening |
 | `close_debounce` | `duration` | `00:00:30` | Hold time on BLE `on` → `off` before starting close timer |
 | `open_after` | `time` | `"00:00:00"` | Earliest time auto-open runs (`00:00:00` for both disables window) |

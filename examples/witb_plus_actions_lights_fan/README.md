@@ -18,7 +18,7 @@ There are no package files here (`packages/` is git-ignored); generate them from
 1. Generate the helper package from `rooms_witb_actions_v3.example.yaml` (`python3 blueprints/generate_witb_packages_templated.py --config examples/witb_plus_actions_lights_fan/rooms_witb_actions_v3.example.yaml`; the config sets the v3 template and writes to `packages/witb_actions/`) and copy it to your Home Assistant packages folder.
 2. Ensure packages are loaded with `!include_dir_merge_named`.
 3. Copy the automation YAML and update:
-   - `use_blueprint.path` with your namespace
+   - `use_blueprint.path`: replace the whole `path` with the installed blueprint path (after a standard GitHub import: `<owner>/<filename>.yaml`, e.g. `asucrews/<filename>.yaml`), not just the namespace
    - `occupied_effective` — your WITB+ effective occupancy sensor (`binary_sensor.<slug>_occupied_effective`)
    - entity IDs in `input` to match your room helpers
 4. Paste into your `automations.yaml` or HA YAML editor.

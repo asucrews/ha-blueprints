@@ -247,6 +247,8 @@ Now create the actual automations from the imported blueprints. The labels below
 Leave an input empty to skip that feature; only `occupied_effective` is required. The on-verify helpers
 (`lights_on_verify_timer`, `lights_on_verify_attempts_helper`) are only needed if you turn on `lights_on_verify_enabled`.
 
+**Lights-only room (no fan):** leave the fan inputs empty and also set `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` to `false`. Both default to `true`, and with no `fan_entity` or `fan_switches` the startup check posts a `WITB+ Actions: Config Warning` persistent notification.
+
 3. Set the helper values (brightness, night window, fan speeds) or, without helpers, the matching number and time inputs on the automation.
 4. Save the automation.
 

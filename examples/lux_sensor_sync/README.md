@@ -9,7 +9,7 @@ Companion package template:
 ## Files
 
 - `rooms_lux.example.yaml` — rooms config for the package generator
-- `assign_areas_lux.py` — assigns areas to the generated entities (git-ignored: the generator writes it, so it is not in the repo).
+- `assign_areas_lux.py` — assigns areas to the generated entities (git-ignored, not in the repo: the generator writes it only when the config sets `areas_script` (the example does) and at least one room has an `area:` whose generated package contains entities to assign).
 - `office_lux_sync_automation.yaml` — automation example
 
 ## How To Use
@@ -21,7 +21,7 @@ Companion package template:
    - Create the inferred-light `input_boolean` yourself; the package does not create it
 2. Ensure packages are loaded with `!include_dir_merge_named`.
 3. Copy the automation YAML and update:
-   - `use_blueprint.path` with your namespace
+   - `use_blueprint.path`: replace the whole `path` with the installed blueprint path (after a standard GitHub import: `<owner>/<filename>.yaml`, e.g. `asucrews/<filename>.yaml`), not just the namespace
    - `delta_sensor` — `sensor.<room_slug>_lux_delta` (from the package)
    - `light_boolean` — `input_boolean.<room_slug>_fan_light_inferred` (a helper you create)
 4. Paste into your `automations.yaml` or HA YAML editor.

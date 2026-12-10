@@ -5,7 +5,8 @@
     disarmed or red when armed whenever an entry door opens, leaving already-on
     lights untouched.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/light_flash_alert.yaml
     input:
       trigger_sensors:

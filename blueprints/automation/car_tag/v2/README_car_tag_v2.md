@@ -24,7 +24,7 @@ There is no close action or timer: use a separate garage auto-close automation.
 ## Inputs
 
 Required: `esphome_ble` (prefer one aggregate group per car), `garage_door_cover`.
-`wifi_backup_entity` selects Node Status and is optional despite its compatibility
+`wifi_backup_entity` selects the Node Status of the car tag node itself (the powered device in the car, not the garage BLE scanner) and is optional despite its compatibility
 name: it is a primary open trigger, without waiting for BLE.
 
 `open_debounce` defaults to zero for both transports. `loss_delay` defaults to five

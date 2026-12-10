@@ -4,7 +4,8 @@
     Example standalone automation using static window times and brightness
     percentages (no helpers) with one device turn-on level entity.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/light_brightness_window.yaml
     input:
       lights:

@@ -4,7 +4,8 @@
     Example offline alert using no_valid_value to notify when a power sensor
     is unavailable or unknown for 10 minutes and clear on recovery.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/device_offline_alert.yaml
     input:
       monitored_entity: sensor.example_energy_monitor_power

@@ -4,7 +4,8 @@
     Example Z-Wave Scene Switch automation mapping up/down 1x, 2x, and
     Inovelli config button presses to light actions.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/zwave_scene_switch.yaml
     input:
       devices:

@@ -2,8 +2,9 @@
   alias: WITB+ v4 - Office Occupancy
   description: Example occupancy automation for one office room.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/witb_plus/v4/witb_plus.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/witb_plus.yaml
     input:
       # Single-door room: the one door is both the seal door and the only transition door.
       seal_door: binary_sensor.office_door_contact

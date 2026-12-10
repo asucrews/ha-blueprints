@@ -5,7 +5,8 @@
     exterior lights from 12:00 to 00:00, white at 6500 K outside that window,
     and an optional LIFX moving theme on the string lights.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/holiday_lights.yaml
     input:
       lights:

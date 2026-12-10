@@ -6,7 +6,8 @@
     unknown, or unavailable), closing them when sun elevation crosses below
     -0.833 degrees, and sending up to 3 total attempts (0, 7.5, and 15 minutes).
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/curtains_and_blinds.yaml
     input:
       curtains:

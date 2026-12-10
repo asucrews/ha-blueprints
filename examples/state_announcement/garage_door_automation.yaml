@@ -4,7 +4,8 @@
     Example state announcement automation that speaks when an example garage
     door binary sensor opens or closes.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
     path: YOUR_NAMESPACE/state_announcement.yaml
     input:
       entity: binary_sensor.garage_door_example

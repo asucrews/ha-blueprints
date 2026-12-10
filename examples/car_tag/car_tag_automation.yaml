@@ -5,8 +5,10 @@
     BLE group turning on or by its ESPHome Node Status coming online. The cover
     must be closed. There is no close action; use a separate auto-close automation.
   use_blueprint:
-    # Replace with your installed blueprint path in Home Assistant.
-    path: YOUR_NAMESPACE/car_tag/v2/car_tag.yaml
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    # v1 and v2 both install as car_tag.yaml; use the path of the one you imported (this example is v2).
+    path: YOUR_NAMESPACE/car_tag.yaml
     input:
       # --- Required ---
 
@@ -19,8 +21,11 @@
 
       # --- Optional ---
 
-      # ESPHome node status sensor. It is a primary open trigger, not only a backup.
-      wifi_backup_entity: binary_sensor.garage_ble_scanner_status
+      # Status sensor of the CAR TAG node itself (the powered ESPHome device in the
+      # car), not the garage BLE scanner's. It is a primary open trigger: when it
+      # comes online (the car powers up) the door opens. With the scanner's status
+      # here, a scanner reconnect or reboot would open the door with the car away.
+      wifi_backup_entity: binary_sensor.car_tag_status
 
       # Lets an unavailable-to-on reconnect open the door only once HA has been
       # up longer than restart_grace. Leave out to ignore those reconnects.
