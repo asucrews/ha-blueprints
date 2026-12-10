@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.5.2`).
+Implementation documentation for `smart_night_light.yaml` (`v1.6.0`).
 
 ## Source
 
@@ -41,6 +41,8 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 | `safety_timeout` | `duration` | `00:30:00` | Fallback maximum cycle duration before turning off (minimum effective `10 s`) |
 | `safety_timeout_helper` | `entity` (`input_number`, `min`) | `""` | Optional helper overriding `safety_timeout` (`> 0` and `<= 1440`) |
 | `enable_entity` | `entity` (`input_boolean`) | `""` | Optional enable toggle; must be `on` if configured |
+| `night_gate_enabled` | `boolean` | `false` | Use the night gate (`v1.6.0`) |
+| `night_entity` | `entity` (`sun`) | `sun.sun` | Night gate entity; night means its state is not `above_horizon`; unknown, unavailable or missing counts as night |
 | `extra_conditions` | `condition` | `[]` | Optional extra conditions checked before turn-on |
 | `always_on_enabled` | `boolean` | `false` | Enable the daily always-on window |
 | `always_on_start` | `time` | `21:00:00` | Window start (static fallback; wraps past midnight) |
@@ -60,7 +62,8 @@ Replaces the built-in local motion/darkness routine on a night light with built-
   2. `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) and `color_temp_kelvin` is within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
   3. `illuminance_sensor` numeric value `<= lux_threshold`, or `unknown`/`unavailable` counts as dark. Evaluated only before switching on so self-glow from the lit night light does not interfere.
   4. `enable_entity` is `on` (skipped if unset).
-  5. `extra_conditions` pass (if configured).
+  5. Night gate (`v1.6.0`): if `night_gate_enabled` is on, `night_entity` is not `above_horizon` (unknown, unavailable, missing or empty passes).
+  6. `extra_conditions` pass (if configured).
 - **Actions:**
   1. Compute `target_brightness` (`round(brightness_pct * 2.55)`) and `target_kelvin` (`round(color_temp_kelvin)`), and convert `on_time` and `safety_timeout` durations to seconds.
   2. Call `light.turn_on` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, and record `cycle_start` so `safety_timeout` (clamped to a minimum effective `10 s` to cover the `5 s` startup wait) caps the entire cycle from switch-on.
@@ -107,11 +110,12 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 - Recovery adoption on restart or reload matches the current resolved motion level. A light left on by a cut-off cycle after the brightness or colour helper changed is not adopted and stays on until it is turned off.
 - An always-on helper change during an active run or cooldown is dropped (`mode: single`). The light may then stay on past the window end.
+- The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate never ends a running cycle and does not apply to the always-on window or recovery.
 
 ## Setup Order
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.5.2)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.6.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust fallback `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed, or point any of their optional `*_helper` inputs at `input_number` helpers.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness (or `always_on_brightness_pct_helper`).
