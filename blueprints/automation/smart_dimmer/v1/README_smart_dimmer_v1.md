@@ -4,7 +4,7 @@ Scene-action automation blueprint for the Inovelli Smart Dimmer 2-1 Switch (`VZW
 
 ## Files
 
-- `smart_dimmer.yaml` — automation blueprint (`v1.1.0`).
+- `smart_dimmer.yaml` — automation blueprint (`v1.1.1`).
 - `CHANGELOG_smart_dimmer.md` — version history.
 
 ## What the Blueprint Does
@@ -34,7 +34,7 @@ The `x2`, `x3`, `x4`, and `x5` multi-tap scene actions do **not** fire if the sw
 ## Setup
 
 1. Ensure the Inovelli VZW31-SN is paired via Z-Wave JS (and disable Instant On mode if using `x2`–`x5` multi-taps).
-2. Create an automation from `Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.1.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Inovelli Smart Dimmer FKA 2-1 Switch - VZW31-SN - ZWave-JS (1.1.1)` in the Home Assistant UI (or YAML).
 3. Select `inovelli_switch` and configure any desired button action sequences.
 4. Optionally configure `automation_override`, `blocking_entities`, or `extra_conditions` under **Controls & Gating (optional)**.
 

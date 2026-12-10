@@ -1,6 +1,6 @@
 # WITB+ Actions Tag Cleanup
 
-Implementation documentation for `witb_plus_actions_cleanup.yaml` (`v1.0.1`).
+Implementation documentation for `witb_plus_actions_cleanup.yaml` (`v1.0.2`).
 
 ## Scope
 
@@ -17,7 +17,7 @@ Belt-and-suspenders soak check that clears stuck `auto_tag_lights` and `auto_tag
 
 ## Min HA Version
 
-`2026.3.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -48,6 +48,6 @@ Belt-and-suspenders soak check that clears stuck `auto_tag_lights` and `auto_tag
 ## Setup Order
 
 1. Install `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_cleanup.yaml`.
-2. Create an automation from `WITB+ Actions Tag Cleanup (1.0.1)` per room.
+2. Create an automation from `WITB+ Actions Tag Cleanup (1.0.2)` per room.
 3. Bind `occupied_effective`, `automation_override`, and the lights/fan entities and tags matching that room's WITB+ Actions automation (leaving fan inputs empty in rooms without a fan).
 4. Ensure `lights_cleanup_delay` exceeds `lights_off_verify_delay + (retries * retry_interval)` and `fan_cleanup_delay` exceeds `lights_off_delay + max fan_runon_minutes + buffer`.

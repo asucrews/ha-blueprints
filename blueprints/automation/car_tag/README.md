@@ -4,9 +4,9 @@ BLE car tag garage door automation.
 
 ## Current version
 
-**v2** (current, 2.1.0) — see [`v2/README_car_tag_v2.md`](v2/README_car_tag_v2.md): dual primary open triggers, restart guard and optional parking estimate; no close timer.
+**v2** (current, 2.1.1) — see [`v2/README_car_tag_v2.md`](v2/README_car_tag_v2.md): dual primary open triggers, restart guard and optional parking estimate; no close timer.
 
-**v1** (legacy, 1.7.0) — see [`v1/README_car_tag_v1.md`](v1/README_car_tag_v1.md)
+**v1** (legacy, 1.7.1) — see [`v1/README_car_tag_v1.md`](v1/README_car_tag_v1.md)
 
 ## Summary
 

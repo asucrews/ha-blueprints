@@ -1,10 +1,10 @@
 # README — hvac_smart_vent_by_room_temp
 
 **Blueprint:** `hvac_smart_vent_by_room_temp.yaml`
-**Version:** 1.0.0 (see `CHANGELOG_hvac_smart_vent_by_room_temp.md`)
+**Version:** 1.0.1 (see `CHANGELOG_hvac_smart_vent_by_room_temp.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/hvac_smart_vent_by_room_temp/hvac_smart_vent_by_room_temp.yaml`
-**Min HA version:** not declared
+**Min HA version:** 2026.12.1
 
 > **Folder layout note:** This blueprint intentionally lives directly under `hvac_smart_vent_by_room_temp/` without a `v1/` subfolder. It is kept at its original path so existing `source_url` and Home Assistant blueprint import URLs do not break.
 

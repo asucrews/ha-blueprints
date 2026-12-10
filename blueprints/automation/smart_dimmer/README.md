@@ -4,7 +4,7 @@ Inovelli Smart Dimmer (VZW31-SN) Z-Wave JS scene blueprint.
 
 ## Current version
 
-**v1 (`1.1.0`)** — see [`v1/README_smart_dimmer_v1.md`](v1/README_smart_dimmer_v1.md)
+**v1 (`1.1.1`)** — see [`v1/README_smart_dimmer_v1.md`](v1/README_smart_dimmer_v1.md)
 
 ## Summary
 

@@ -1,6 +1,6 @@
 # 6 Speed Ceiling Fan Remote
 
-Implementation documentation for `6_speed_fan.yaml` (`v1.2.0`).
+Implementation documentation for `6_speed_fan.yaml` (`v1.2.1`).
 
 ## Source
 
@@ -19,7 +19,7 @@ Maps incoming RF remote events (`esphome.rf_code_received` by default) to ceilin
 
 ## Min HA Version
 
-`2025.6.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -72,4 +72,4 @@ Maps incoming RF remote events (`esphome.rf_code_received` by default) to ceilin
 1. Create the helper entities you want to drive (`light_state`, `fan_state`, `preset_mode`, optional `percentage`, `direction`) using [`blueprints/automation/6_speed_fan/v1/6_speed_fan_package_template.yaml`](../../blueprints/automation/6_speed_fan/v1/6_speed_fan_package_template.yaml) (or create Helpers in the UI).
 2. Observe your RF remote events in **Developer Tools → Events** (`esphome.rf_code_received`) to record `protocol` and each button's `code`(s). Use `protocol: 0` if your receiver emits varying protocol numbers for the remote.
 3. Install `blueprints/automation/6_speed_fan/v1/6_speed_fan.yaml`.
-4. Create an automation from `6 Speed Ceiling Fan Remote (1.2.0)` and populate the helpers, button codes, and optional echo filter / controls.
+4. Create an automation from `6 Speed Ceiling Fan Remote (1.2.1)` and populate the helpers, button codes, and optional echo filter / controls.

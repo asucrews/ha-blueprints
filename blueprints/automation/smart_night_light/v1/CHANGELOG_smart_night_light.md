@@ -1,5 +1,9 @@
 # CHANGELOG — Smart Night Light
 
+## v1.5.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.5.1
 
 - **Fix:** Renamed the `trigger_variables` entry `lux_threshold` to `lux_threshold_typed` so it does not collide with `variables.lux_threshold` when Home Assistant merges `trigger_variables` and `variables` into one ordered dict (which previously caused `variables.lux_threshold` to evaluate before `lux_threshold_helper` and `lux_threshold_input`, resolving to `""` and falling back to `3 lx`). Updated the `dark` trigger fallback to `lux_threshold_typed | float(3)` and the motion-cycle lux gate fallback to `lux_threshold | float(lux_threshold_input | float(3))`.

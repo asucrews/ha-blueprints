@@ -1,8 +1,15 @@
 # Changelog — WITB Zooz ZEN71 Switch + Bulb Hook Profiles
 
 Covers both hook scripts:
-- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.1`) — turns smart bulbs **ON**
-- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.1`) — turns smart bulbs **OFF**
+- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.2`) — turns smart bulbs **ON**
+- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.2`) — turns smart bulbs **OFF**
+
+---
+
+## v1.0.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+- Versions: `witb_lights_off_hook_zen71.yaml` 1.0.1 → 1.0.2; `witb_lights_on_hook_zen71.yaml` 1.0.1 → 1.0.2.
 
 ---
 

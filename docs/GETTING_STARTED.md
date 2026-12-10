@@ -33,7 +33,7 @@ They are deliberately separate so you can pair one occupancy source with multipl
 
 ### Home Assistant version
 
-Minimum: **2026.3.0**. Check at **Settings → About**.
+Minimum: **2026.12.1**. Check at **Settings → About**.
 
 ### Packages support
 
@@ -53,7 +53,7 @@ If you don't have a `packages/` directory yet, create one alongside `configurati
 
 Optional but recommended:
 - An mmWave presence sensor for more reliable occupancy hold
-- A binary sensor that is `on` when it is dark, to gate lights (optional `light_gating_entity` input of the Actions blueprint)
+- A binary_sensor or input_boolean that is `on` when it is dark, to gate lights (optional `light_gating_entity` input of the Actions blueprint)
 
 ### Python 3 on your workstation
 
@@ -163,6 +163,7 @@ After loading, you should see these new entities for `office`. Occupancy package
 | `binary_sensor.office_occupied_effective` | On when occupied, force occupied or manual occupied is on; the Actions blueprint watches this |
 | `binary_sensor.office_occupied` | Mirrors `input_boolean.office_occupied` |
 | `binary_sensor.office_clear_blocked` | Problem sensor: on when occupied and something is blocking a clear |
+| `binary_sensor.office_witb_override_active` | On when Automation Override or Force Occupied is on |
 | `binary_sensor.office_failsafe_active` | On while the failsafe timer runs |
 | `sensor.office_clear_blocked_reason` | Why clearing is blocked (`force`, `manual`, `sealed`, `evaluating`, ...) |
 | `sensor.office_last_motion_age` | Minutes since last motion — useful for dashboards |
@@ -196,7 +197,7 @@ Now create the actual automations from the imported blueprints. The labels below
 ### 4a — WITB+ Occupancy automation
 
 1. Go to **Settings → Automations & Scenes → Create Automation**.
-2. Choose **Use Blueprint** → select **WITB+ (4.6.1)**.
+2. Choose **Use Blueprint** → select **WITB+ (4.6.2)**.
 3. Fill in the inputs:
 
 | Input | What to select |
@@ -221,7 +222,7 @@ Now create the actual automations from the imported blueprints. The labels below
 
 ### 4b — WITB+ Actions automation
 
-1. Create another automation → **Use Blueprint** → select **V3 WITB+ Actions - Lights + Fan (3.6.2)**.
+1. Create another automation → **Use Blueprint** → select **V3 WITB+ Actions - Lights + Fan (3.7.0)**.
 2. Fill in the inputs:
 
 | Input | What to select |
@@ -297,11 +298,11 @@ This writes `packages/witb_transit/hallway.yaml` (package key `hallway_witb`). L
 https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
 ```
 
-Create an automation from **WITB Transit Room (2.0.2)** and bind `motion_sensor` (required: your PIR `binary_sensor`, no default), `occupancy_helper` and `last_motion_helper` to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`. See the [Transit Room setup flow](blueprints/witb_transit_room.md#setup-flow) for the full steps.
+Create an automation from **WITB Transit Room (2.0.3)** and bind `motion_sensor` (required: your PIR `binary_sensor`, no default), `occupancy_helper` and `last_motion_helper` to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`. See the [Transit Room setup flow](blueprints/witb_transit_room.md#setup-flow) for the full steps.
 
 ### Bathroom fan from humidity
 
-Humidity-driven fan control, separate from occupancy-based control. The generated package computes a humidity baseline and delta sensor for the room; the **Bathroom Fan From Humidity Delta (1.1.2)** blueprint reads that delta. The template needs your humidity sensor and fan entity as tokens, so put them in a small config file (for example `humidity_rooms.yaml`):
+Humidity-driven fan control, separate from occupancy-based control. The generated package computes a humidity baseline and delta sensor for the room; the **Bathroom Fan From Humidity Delta (1.1.3)** blueprint reads that delta. The template needs your humidity sensor and fan entity as tokens, so put them in a small config file (for example `humidity_rooms.yaml`):
 
 ```yaml
 rooms:
@@ -325,7 +326,7 @@ This writes `packages/humidity/master_bathroom.yaml` (package key `master_bathro
 
 Prevents WITB+ from clearing occupancy while someone is in bed. No separate helpers needed — reuses the WITB+ v4 helpers already generated for the bedroom.
 
-Import `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml` (**WITB+ Bed → Force Occupied (1.0.0)**) and bind:
+Import `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml` (**WITB+ Bed → Force Occupied (1.0.1)**) and bind:
 - `bed_sensor` → your bed presence sensor
 - `occupied_effective` → `binary_sensor.<slug>_occupied_effective`
 - `force_occupied` → `input_boolean.<slug>_force_occupied`

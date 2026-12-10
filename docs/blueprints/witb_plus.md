@@ -3,8 +3,8 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus/v4/witb_plus.yaml`
-- Blueprint name: `WITB+ (4.6.1)`
-- Home Assistant minimum: `2026.3.0`
+- Blueprint name: `WITB+ (4.6.2)`
+- Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 
 This blueprint infers occupancy for one room using door semantics plus motion:
@@ -85,7 +85,7 @@ python3 blueprints/generate_witb_packages_templated.py \
 
 - `automation_override` (default: empty): if ON, automation does nothing.
 - `force_occupied` (default: empty, multiple): if any is ON, keeps occupancy ON and blocks all clearing.
-- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy and blocks the exit timer, PIR timeout, mmWave timeout and failsafe clears; normal clearing resumes once all are off. (The blueprint's own input text still says it allows clearing; the logic does not.)
+- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy and blocks the exit timer, PIR timeout, mmWave timeout and failsafe clears; normal clearing resumes once all are off.
 
 ### Entry Gating
 

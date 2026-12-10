@@ -1,6 +1,6 @@
 # Curtains & Blinds v1
 
-Automation blueprint (`v1.0.0`) for scheduled morning opening (weekday/weekend)
+Automation blueprint (`v1.0.1`) for scheduled morning opening (weekday/weekend)
 and sun-elevation evening closing of position-based curtains and optional
 tilt-only blinds, with per-group retries that stop early once done,
 close-only restart/reload/gating-release recovery, availability guards, and
@@ -9,7 +9,7 @@ companion package template are required.
 
 ## Files
 
-- `curtains_and_blinds.yaml` — automation blueprint (`v1.0.0`).
+- `curtains_and_blinds.yaml` — automation blueprint (`v1.0.1`).
 - `CHANGELOG_curtains_and_blinds.md` — version history.
 
 ## What the Blueprint Does
@@ -54,7 +54,7 @@ companion package template are required.
 ## Setup
 
 1. Ensure you have a workday `binary_sensor` (such as the Home Assistant Workday integration) if you want separate weekday and weekend open times (if you use one schedule all week, point `workday_sensor` to a helper or set both times identically).
-2. Create an automation from `Curtains & Blinds (1.0.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Curtains & Blinds (1.0.1)` in the Home Assistant UI (or YAML).
 3. Select `curtains` (and optional `blinds`), `workday_sensor`, `weekday_open_time`, and `weekend_open_time`.
 4. Optionally adjust `blind_open_tilt`, `close_sun_elevation`, `blind_close_tilt`, **Retries (optional)** (`retry_count`, `retry_interval`), and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`, `open_conditions`).
 
@@ -63,4 +63,4 @@ companion package template are required.
 - **"Respect other automations" (`STANDARDS.md` §3):** Not applied. Scheduled morning opening and evening closing are the blueprint's explicit purpose, and cover states change from manual or external triggers that the schedule intentionally overrides.
 - **Group-level checks and mixed-group re-send (`STANDARDS.md` §6):** `curtains` and `blinds` are each checked at the group level using native `condition: state` (`match: any`) so registry UUIDs work cleanly without template state reads. If any cover in a healthy group is still `"closed"` (open) or `"open"` (close), commands and retries are sent to that whole group, which re-sends to covers in a mixed group that already reached the target state.
 - **Companion package template (`STANDARDS.md` §7):** None needed; this blueprint does not require any helper entities.
-- **Minimum Home Assistant version (`2024.10.0`):** Oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), `- action:` syntax (`2024.8.0`, HA 2024.8 release notes), collapsible input sections and templated `enabled:` on triggers (`2024.6.0`, HA 2024.6 release notes), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `has_value()` (`2023.4.0`, HA 2023.4 release notes), `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `parallel`, `if`/`then`/`else`, `stop:`, `match: any`, and `duration` selector (`2022.5.0`, HA 2022.5 release notes), and `is_number()` (`2021.12.0`). Per-group retry eligibility uses independent `parallel:` branches rather than mutating outer variables across `if`/`then`, because outer-scope variable propagation from nested `variables:` blocks requires HA `2025.4+`.
+- **Minimum Home Assistant version (`2026.12.1`):** The release the author runs and tests on. The features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), `- action:` syntax (`2024.8.0`, HA 2024.8 release notes), collapsible input sections and templated `enabled:` on triggers (`2024.6.0`, HA 2024.6 release notes), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `has_value()` (`2023.4.0`, HA 2023.4 release notes), `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `parallel`, `if`/`then`/`else`, `stop:`, `match: any`, and `duration` selector (`2022.5.0`, HA 2022.5 release notes), and `is_number()` (`2021.12.0`). Per-group retry eligibility uses independent `parallel:` branches rather than mutating outer variables across `if`/`then`, because outer-scope variable propagation from nested `variables:` blocks requires HA `2025.4+`.

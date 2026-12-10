@@ -1,6 +1,6 @@
 # State Announcement
 
-Implementation documentation for `state_announcement.yaml` (`v1.1.0`).
+Implementation documentation for `state_announcement.yaml` (`v1.1.1`).
 
 ## Source
 
@@ -20,7 +20,7 @@ Speaks a text-to-speech announcement via `tts.speak` and/or sends a Companion ap
 
 ## Min HA Version
 
-`2024.10.0` (uses `triggers:`/`actions:` automation syntax and `action:` sequence steps).
+`2026.12.1` (the features used need at least `2024.10.0`: it uses `triggers:`/`actions:` automation syntax and `action:` sequence steps).
 
 ## Inputs
 
@@ -65,6 +65,6 @@ Speaks a text-to-speech announcement via `tts.speak` and/or sends a Companion ap
 ## Setup Order
 
 1. Install `blueprints/automation/state_announcement/v1/state_announcement.yaml`.
-2. Create an automation from `State Announcement (1.1.0)` and bind `entity`, `state_a`/`message_a` (and optionally `state_b`/`message_b`), `tts_entity`, and `media_player`.
+2. Create an automation from `State Announcement (1.1.1)` and bind `entity`, `state_a`/`message_a` (and optionally `state_b`/`message_b`), `tts_entity`, and `media_player`.
 3. Optionally configure `cache`, the phone notification inputs (`notify_label`, `notify_device`, `notify_title`), the channel switches and `extra_conditions` (for example time-of-day quiet hours).
 4. Give each Companion app device a unique name; devices sharing a name slug are skipped.

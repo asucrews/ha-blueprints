@@ -4,7 +4,7 @@ Central Scene automation blueprint for Zooz 700/800 Series (`ZEN71`, `ZEN72`, `Z
 
 ## Files
 
-- `zwave_scene_switch.yaml` — automation blueprint (`v1.1.0`).
+- `zwave_scene_switch.yaml` — automation blueprint (`v1.1.1`).
 - `CHANGELOG_zwave_scene_switch.md` — version history.
 
 ## What the Blueprint Does
@@ -56,7 +56,7 @@ Verified against the Z-Wave JS device configuration database (`zwave-js/zwave-js
 ## Setup
 
 1. Pair the Zooz or Inovelli switch via Z-Wave JS and configure multi-tap / load-output parameters as needed (Zooz: enable Scene Control; `LZW30-SN`/`LZW31-SN` parameter 51 where exposed: disable **Instant On** on `LZW30-SN` or enable **Button Delay** on `LZW31-SN`; `VZW31-SN`: keep **Button Delay Time** parameter 50 non-zero — `0` = **No delay** / **Instant On** disables `2x`–`5x` multi-taps — and if smart bulbs are wired to the dimmer's load output, enable **Smart Bulb Mode** parameter 52; for scene-only use where a fan or fixture is powered separately from the switch's load output, parameter 52 does not affect it, and do not wire a fan or other inductive/motor load to the `VZW31-SN`'s load output per the [VZW31-SN manual](https://help.inovelli.com/en/articles/8194492-red-series-dimmer-switch-manual)).
-2. Create an automation from `Z-Wave Scene Switch (1.1.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Z-Wave Scene Switch (1.1.1)` in the Home Assistant UI (or YAML).
 3. Select one or more switches under **Switches**, then configure **Up paddle**, **Down paddle**, and any **More presses / hold / config (optional)** actions.
 4. Optionally configure `automation_override`, `blocking_entities`, or `extra_conditions` under **Controls & Gating (optional)**.
 

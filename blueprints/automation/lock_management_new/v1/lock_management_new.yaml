@@ -1,11 +1,11 @@
 blueprint:
-  name: Auto Lock Door When Closed (0.1.0)
+  name: Auto Lock Door When Closed (0.1.1)
   description: |
-    Version: 0.1.0 — see CHANGELOG_lock_management_new.md for full version history.
+    Version: 0.1.1 — see CHANGELOG_lock_management_new.md for full version history.
 
     Automatically locks a door 5 seconds after it''s unlocked if the door is closed. If the door is open, it starts a timer and will lock once the timer finishes and the door is closed.
   homeassistant:
-    min_version: 2025.6.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/lock_management_new/v1/lock_management_new.yaml
   author: asucrews

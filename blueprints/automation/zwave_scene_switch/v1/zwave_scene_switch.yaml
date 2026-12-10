@@ -1,9 +1,9 @@
 blueprint:
-  name: Z-Wave Scene Switch (1.1.0)
+  name: Z-Wave Scene Switch (1.1.1)
   homeassistant:
-    min_version: 2024.10.0
+    min_version: 2026.12.1
   description: |
-    Version: 1.1.0 — see CHANGELOG_zwave_scene_switch.md for full version history.
+    Version: 1.1.1 — see CHANGELOG_zwave_scene_switch.md for full version history.
 
     Perform actions on Central Scene events (`zwave_js_value_notification`,
     command class 91) from one or more Zooz (ZEN71/72/76/77, 700 and 800LR)
@@ -33,7 +33,7 @@ blueprint:
       (Unavailable or unknown override/blocker states count as OFF; a missing
        configured control entity fails closed.)
 
-    KNOWN LIMITS (v1.1.0)
+    KNOWN LIMITS (v1.1.1)
       • Runs in `mode: queued` (`max: 10`, `max_exceeded: silent`, counting
         the running run and waiting runs together): accepted presses run in
         order, and further presses are dropped silently while all 10 slots are

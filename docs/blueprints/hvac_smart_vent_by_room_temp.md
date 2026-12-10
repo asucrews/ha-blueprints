@@ -1,6 +1,6 @@
 # HVAC Smart Vent by Room Temperature
 
-Implementation documentation for `hvac_smart_vent_by_room_temp.yaml` (`v1.0.0`).
+Implementation documentation for `hvac_smart_vent_by_room_temp.yaml` (`v1.0.1`).
 
 ## Scope
 
@@ -17,7 +17,7 @@ Controls a room smart vent (`cover.set_cover_tilt_position`: `100` = open, `0` =
 
 ## Min HA Version
 
-not declared
+`2026.12.1`
 
 ## Inputs
 
@@ -46,5 +46,5 @@ not declared
 ## Setup Order
 
 1. Install `blueprints/automation/hvac_smart_vent_by_room_temp/hvac_smart_vent_by_room_temp.yaml`.
-2. Create an automation from `HVAC Smart Vent by Room Temperature (1.0.0)`.
+2. Create an automation from `HVAC Smart Vent by Room Temperature (1.0.1)`.
 3. Bind `climate_entity` (e.g. `climate.example_thermostat`), `room_temperature_sensor` (e.g. `sensor.example_room_temperature`), and `vent_cover` (e.g. `cover.example_room_vent`), and adjust the heating/cooling thresholds if needed.

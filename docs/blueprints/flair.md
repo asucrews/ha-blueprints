@@ -1,6 +1,6 @@
 # Smart Vents - Flair
 
-Implementation documentation for `flair.yaml` (`v1.1.1`).
+Implementation documentation for `flair.yaml` (`v1.1.2`).
 
 ## Scope
 
@@ -19,7 +19,7 @@ Controls Flair smart vents for a single room by translating the upstream WITB+ `
 
 ## Min HA Version
 
-`2026.3.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -46,5 +46,5 @@ Controls Flair smart vents for a single room by translating the upstream WITB+ `
 
 1. Configure WITB+ v4 for the room and verify `binary_sensor.<room_slug>_occupied_effective`.
 2. Install `blueprints/automation/flair/v1/flair.yaml`.
-3. Create an automation from `Smart Vents - Flair (1.1.1)` and bind `occupied_effective`, `flair_activity_status`, and `flair_clear_hold`.
+3. Create an automation from `Smart Vents - Flair (1.1.2)` and bind `occupied_effective`, `flair_activity_status`, and `flair_clear_hold`.
 4. Optionally set `inactive_delay_minutes` and `reconciliation_delay`.

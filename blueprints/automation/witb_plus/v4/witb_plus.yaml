@@ -1,11 +1,11 @@
 blueprint:
   homeassistant:
-    min_version: 2026.3.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus/v4/witb_plus.yaml
-  name: WITB+ (4.6.1)
+  name: WITB+ (4.6.2)
   description: |
-    Version: 4.6.1 — see CHANGELOG_witb_plus.md for full version history.
+    Version: 4.6.2 — see CHANGELOG_witb_plus.md for full version history.
 
     Occupancy inference for a single room using doors, PIR motion, and optional
     mmWave presence. Drives an input_boolean occupancy helper that downstream
@@ -81,7 +81,8 @@ blueprint:
       1. Automation Override ON → automation does nothing (full manual handoff).
       2. Force Occupied ON → pins ON, blocks all clearing including deadlock break.
          Multiple entities supported — any one ON is sufficient.
-      3. Manual Occupied ON → asserts ON, allows normal exit-based clearing.
+      3. Manual Occupied ON → asserts ON and holds it (blocks exit, timeout and
+         failsafe clears); normal clearing resumes once all helpers are OFF.
          Multiple entities supported — any one ON is sufficient.
 
     REQUIRED HELPERS (create one set per room)
@@ -364,7 +365,8 @@ blueprint:
         manual_occupied:
           name: Manual Occupied (optional)
           description: >
-            If ON, asserts occupancy ON but still allows normal exit-based clearing.
+            While any selected helper is ON, occupancy is asserted ON and held: exit, PIR/mmWave
+            timeout and failsafe clears are blocked. Normal clearing resumes once all are OFF.
             Supports multiple helpers — useful for rooms with adjoining spaces (e.g. bedroom
             with an ensuite bathroom, hallway, or closet). Occupancy is asserted if ANY
             of the selected helpers are ON.
@@ -943,7 +945,7 @@ action:
     default: []
 
   # ---------------------------------------------------------------------------
-  # 3) Manual Occupied: assert ON (soft); normal exit-based clearing still applies.
+  # 3) Manual Occupied: assert ON and hold it; clearing is blocked while any helper is ON.
   #    v4.2.2: manual_on now true if ANY of the configured helpers is ON.
   # ---------------------------------------------------------------------------
   - choose:

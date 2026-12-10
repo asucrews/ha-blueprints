@@ -1,5 +1,9 @@
 # Changelog
 
+## 2.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## 2.1.0
 
 - New `min_off_time` (default 60 s): ignore appearances after a short off or

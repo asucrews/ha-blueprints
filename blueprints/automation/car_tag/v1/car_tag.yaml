@@ -1,10 +1,12 @@
 blueprint:
-  name: Car Tag (1.7.0)
+  name: Car Tag (1.7.1)
   description: |
-    Version: 1.7.0 — see CHANGELOG_car_tag.md for full version history.
+    Version: 1.7.1 — see CHANGELOG_car_tag.md for full version history.
 
     BLE car tag based garage door automation with optional WiFi backup trigger.
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/car_tag/v1/car_tag.yaml
+  homeassistant:
+    min_version: 2026.12.1
   domain: automation
   author: asucrews
   input:

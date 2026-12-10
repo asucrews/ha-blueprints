@@ -3,9 +3,9 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_zen71.yaml`
-- Blueprint name: `WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.1`
+- Blueprint name: `WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.2`
 - Domain: `script`
-- Home Assistant minimum: `2025.4.0`
+- Home Assistant minimum: `2026.12.1`
 
 This script blueprint is an ON hook profile for WITB / WITB+ Actions in setups where smart bulbs sit behind a Zooz ZEN71 Z-Wave switch configured in Smart Switch Mode (`Local and Z-Wave control disabled`, keeping the relay locked ON while paddles send scene events). The ZEN71 `switch` entity's `on`/`off` state reports paddle state rather than bulb power, so health checks evaluate `zen71_node_status` (`== 'alive'` when configured) and entity availability instead of switch state.
 

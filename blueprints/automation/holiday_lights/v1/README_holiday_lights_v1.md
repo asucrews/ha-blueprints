@@ -1,6 +1,6 @@
 # Holiday Lights v1
 
-Automation blueprint (`v1.1.0`) for monthly holiday RGB colours during a daily
+Automation blueprint (`v1.1.1`) for monthly holiday RGB colours during a daily
 colour window, white light outside that window, white-override re-application
 during colour hours, optional moving LIFX theme effects, post-command
 verification/retries, and optional override/blocker/condition gating. Only lights
@@ -9,7 +9,7 @@ template are required.
 
 ## Files
 
-- `holiday_lights.yaml` — automation blueprint (`v1.1.0`).
+- `holiday_lights.yaml` — automation blueprint (`v1.1.1`).
 - `CHANGELOG_holiday_lights.md` — version history.
 
 ## What the Blueprint Does
@@ -67,7 +67,7 @@ template are required.
 
 ## Setup
 
-1. Create an automation from `Holiday Lights (1.1.0)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Holiday Lights (1.1.1)` in the Home Assistant UI (or YAML).
 2. Select `lights`, review `month_colors`, and adjust `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin` as needed.
 3. Optionally configure `lifx_light`, `lifx_effect_enabled`, and `month_themes` under **LIFX effects (optional)** (leave `lifx_light` empty if you do not use LIFX).
 4. Optionally configure **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).
@@ -78,4 +78,4 @@ template are required.
 - **Scoped `expand()` exception for `lights` (`SS-P11` / `HL-P14` / `HL-P15`):** Home Assistant has no native condition or target filter that returns the `"on"` subset of a multi-entity input (and a Light Group's state is `"on"` even when some members are `"off"`). Every `light.turn_on` call therefore computes `expand(...)` immediately before acting (after any settle delay or `lifx.effect_stop`), flattening Light Groups to currently-on members only on both whole-group paths and per-light triggers (`trigger.entity_id`), and dropping any expanded entity that still looks like an integration aggregate (`entity_id` list attribute, `is_hue_group: true`, or `lights` list attribute — such as Hue rooms/zones) so it cannot forward `light.turn_on` to off members. List individual lights in `lights`, not integration groups. Because `expand()` returns empty for entity registry UUIDs, registry-UUID values for `lights` are skipped on all whole-group paths (`colour_start`, `white_time`, `ha_start`, `reloaded`, `override_off`, `blocker_off`, and manual UI runs), except on per-light triggers (`turned_on`, `power_restored`, `white_override`), which use Home Assistant's resolved `trigger.entity_id` (and also filter Light Groups / aggregates). Whenever aggregates are dropped or `light.turn_on` is skipped (`uuid_or_no_expand`, `aggregates_dropped`, `none_on`, `no_lights_configured`), an aliased no-op step is recorded in the trace even when the independent `lifx_light` call runs. Standard UI entity-ID lists work on all paths. All other inputs (`lifx_light`, `automation_override`, `blocking_entities`) remain strictly native-only.
 - **Mode (`STANDARDS.md` §4 / `HL-P5`):** Uses `mode: restart` because all `light.turn_on` and `lifx.effect_*` commands are idempotent and a newer trigger should supersede any in-flight settle delay.
 - **Companion package template (`STANDARDS.md` §7):** None needed; this blueprint requires no helper entities.
-- **Minimum Home Assistant version (`2024.10.0`):** Oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), `- action:` syntax (`2024.8.0`, HA 2024.8 release notes), collapsible input sections and templated `enabled:` on triggers (`2024.6.0`, HA 2024.6 release notes), `color_temp` selector `unit: kelvin` (`2023.12.0`, [`home-assistant/core#103799`](https://github.com/home-assistant/core/pull/103799) / [`home-assistant/frontend#18627`](https://github.com/home-assistant/frontend/pull/18627)), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `color_temp_kelvin` in `light.turn_on` (`2022.11.0`, HA 2022.11 release notes), `if`/`then`/`else`, `stop:`, `continue_on_error: true`, and `match: all`/`match: any` on state conditions (`2022.5.0`, HA 2022.5 release notes), `object` selector (`2021.2.0`, HA 2021.2 release notes), and `timedelta()` in templates (`0.116+` / HA templating).
+- **Minimum Home Assistant version (`2026.12.1`):** The release the author runs and tests on. The features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), `- action:` syntax (`2024.8.0`, HA 2024.8 release notes), collapsible input sections and templated `enabled:` on triggers (`2024.6.0`, HA 2024.6 release notes), `color_temp` selector `unit: kelvin` (`2023.12.0`, [`home-assistant/core#103799`](https://github.com/home-assistant/core/pull/103799) / [`home-assistant/frontend#18627`](https://github.com/home-assistant/frontend/pull/18627)), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `color_temp_kelvin` in `light.turn_on` (`2022.11.0`, HA 2022.11 release notes), `if`/`then`/`else`, `stop:`, `continue_on_error: true`, and `match: all`/`match: any` on state conditions (`2022.5.0`, HA 2022.5 release notes), `object` selector (`2021.2.0`, HA 2021.2 release notes), and `timedelta()` in templates (`0.116+` / HA templating).

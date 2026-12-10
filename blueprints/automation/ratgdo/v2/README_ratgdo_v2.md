@@ -1,8 +1,8 @@
 # Ratgdo 2.5i Blueprint
 
-**Version:** 2.1.2
+**Version:** 2.1.3
 **Domain:** automation
-**Minimum HA Version:** 2024.6.0
+**Minimum HA Version:** 2026.12.1
 **Author:** asucrews
 **Source:** [ratgdo_2.5i.yaml](https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml)
 
@@ -14,7 +14,7 @@ Door mechanics automation for a garage door controlled by a Ratgdo 2.5i device. 
 
 This blueprint is **single-responsibility** — it manages the door and nothing else. Light control and room occupancy are handled externally by WITB+ and WITB+ Actions (see "Integration with WITB+" below).
 
-This is the older file (v2.1.2). The current file is `ratgdo_25i.yaml` (v2.2.1, see `README_ratgdo_25i_v2.md`); the two behave the same.
+This is the older file (v2.1.3). The current file is `ratgdo_25i.yaml` (v2.2.2, see `README_ratgdo_25i_v2.md`); the two behave the same, except that this file cancels the timer before restarting it when the timer expires with an obstruction present (`ratgdo_25i.yaml` skips the cancel because the timer is already idle by then).
 
 ---
 

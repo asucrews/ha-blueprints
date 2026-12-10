@@ -1,5 +1,9 @@
 # CHANGELOG — Holiday Lights
 
+## v1.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.1.0
 
 - **Survive failed light calls (`continue_on_error: true`):** Added `continue_on_error: true` to both RGB and white `light.turn_on` actions so a single unresponsive light (for example a Zigbee send failure) no longer aborts the run before `lifx.effect_move` or post-command verification runs.

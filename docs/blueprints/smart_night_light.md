@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.5.1`).
+Implementation documentation for `smart_night_light.yaml` (`v1.5.2`).
 
 ## Source
 
@@ -19,7 +19,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 
 ## Min HA Version
 
-`2024.11.0` (uses `triggers:`/`actions:` automation syntax and `color_temp` selector with `unit: kelvin`).
+`2026.12.1` (the features used need at least `2024.11.0`: it uses `triggers:`/`actions:` automation syntax and `color_temp` selector with `unit: kelvin`).
 
 ## Inputs
 
@@ -112,6 +112,6 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.5.1)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.5.2)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust fallback `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed, or point any of their optional `*_helper` inputs at `input_number` helpers.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness (or `always_on_brightness_pct_helper`).

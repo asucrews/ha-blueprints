@@ -861,7 +861,7 @@ Per-room config override example (rooms.yaml):
     - name: Master Bathroom Toilet
       area: Master Bathroom         # Sub-space shares parent area
     - name: Office
-      no_exit_eval: true            # Disable exit_eval timer (not using WITB v4.2)
+      no_exit_close: true           # Drop last_exit_door (no "door closes behind you" pattern)
     - name: Bathroom
 
 Per-room tokens example (rooms.yaml for lux template):

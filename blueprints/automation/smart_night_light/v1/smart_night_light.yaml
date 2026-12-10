@@ -1,11 +1,11 @@
 blueprint:
   homeassistant:
-    min_version: 2024.11.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.5.1)
+  name: Smart Night Light (1.5.2)
   description: |
-    Version: 1.5.1 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.5.2 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off

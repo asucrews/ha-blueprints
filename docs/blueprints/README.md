@@ -6,45 +6,47 @@ This folder contains implementation-focused documentation for the active bluepri
 
 | Blueprint | Type | Version | Min HA | Docs |
 | --- | --- | --- | --- | --- |
-| `witb_plus.yaml` | automation | `v4.6.1` | `2026.3.0` | `witb_plus.md` |
-| `witb_plus_actions_lights_fan.yaml` | automation | `v3.6.2` | `2026.3.0` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (short page: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
-| `humidity_controled_fan.yaml` | automation | `v1.1.2` | `2026.3.0` | `bathroom_fan_from_humidity_delta.md` |
-| `vacuum_job_manager.yaml` | automation | `v1.3` | `2026.3.0` | `vacuum_job_manager.md` |
-| `witb_transit_room.yaml` | automation | `v2.0.2` | `2026.3.0` | `witb_transit_room.md` |
-| `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.0` | `2026.3.0` | `witb_plus_bed_force_occupied.md` |
-| `smart_night_light.yaml` | automation | `v1.5.1` | `2024.11.0` | `smart_night_light.md` |
-| `light_flash_alert.yaml` | automation | `v1.1.0` | `2024.10.0` | `light_flash_alert.md` |
-| `device_offline_alert.yaml` | automation | `v1.0.1` | `2024.10.0` | `device_offline_alert.md` |
-| `state_announcement.yaml` | automation | `v1.1.0` | `2024.10.0` | `state_announcement.md` |
-| `smart_dimmer.yaml` | automation | `v1.1.0` | `2025.6.0` | `smart_dimmer.md` |
-| `lock_management_new.yaml` | automation | `v0.1.0` | `2025.6.0` | `lock_management_new.md` |
-| `6_speed_fan.yaml` | automation | `v1.2.0` | `2025.6.0` | `6_speed_fan.md` |
-| `lights_at_sunset.yaml` | automation | `v1.2.0` | `2024.10.0` | `lights_at_sunset.md` |
-| `lux_sensor.yaml` | automation | `v1.2.0` | `2026.1.0` | `lux_sensor.md` |
-| `car_tag.yaml` | automation | `v2.1.0` | not declared | `car_tag.md` |
-| `light_brightness_window.yaml` | automation | `v1.1.0` | `2024.11.0` | `light_brightness_window.md` |
-| `zwave_scene_switch.yaml` | automation | `v1.1.0` | `2024.10.0` | `zwave_scene_switch.md` |
-| `curtains_and_blinds.yaml` | automation | `v1.0.0` | `2024.10.0` | `curtains_and_blinds.md` |
-| `holiday_lights.yaml` | automation | `v1.1.0` | `2024.10.0` | `holiday_lights.md` |
-| `zooz_zen37_remote.yaml` | automation | `v1.0.0` | `2024.10.0` | `zooz_zen37_remote.md` |
-| `air_purifier.yaml` | automation | `v1.1.2` | `2026.3.0` | [`air_purifier.md`](./air_purifier.md) |
-| `camera_person_alert.yaml` | automation | `v1.3.1` | `2024.10.0` | [`camera_person_alert.md`](./camera_person_alert.md) |
-| `flair.yaml` | automation | `v1.1.1` | `2026.3.0` | [`flair.md`](./flair.md) |
-| `hvac_smart_vent_by_room_temp.yaml` | automation | `v1.0.0` | not declared | [`hvac_smart_vent_by_room_temp.md`](./hvac_smart_vent_by_room_temp.md) |
-| `lux_sensor_sync.yaml` | automation | `v1.1.0` | `2024.4.0` | [`lux_sensor_sync.md`](./lux_sensor_sync.md) |
-| `ratgdo_2.5i.yaml` | automation | `v2.1.2` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
-| `ratgdo_25i.yaml` | automation | `v2.2.1` | `2024.6.0` | [`ratgdo.md`](./ratgdo.md) |
-| `proximity_garage_opener.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
-| `proximity_test.yaml` | automation | `v1.0.1` | not declared | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
-| `witb_plus_actions_lights.yaml` | automation | `v3.0.4` | `2026.3.0` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
-| `witb_plus_actions_cleanup.yaml` | automation | `v1.0.1` | `2026.3.0` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
-| `zooz-all.yaml` | automation | `v1.0.0` | not declared | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
-| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.0.0` | `2024.10.0` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
-| `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.0` | `2025.4.0` | `witb_lights_on_hook_vzw31_sn.md` |
-| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.0` | `2025.4.0` | `witb_lights_off_hook_vzw31_sn.md` |
-| `witb_lights_on_hook_zen71.yaml` | script | `v1.0.1` | `2025.4.0` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
-| `witb_lights_off_hook_zen71.yaml` | script | `v1.0.1` | `2025.4.0` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
-| `hair_ceiling_fan_send.yaml` | script | `v1.0.0` | `2024.10.0` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
+| `witb_plus.yaml` | automation | `v4.6.2` | `2026.12.1` | `witb_plus.md` |
+| `witb_plus_actions_lights_fan.yaml` | automation | `v3.7.0` | `2026.12.1` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (short page: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
+| `humidity_controled_fan.yaml` | automation | `v1.1.3` | `2026.12.1` | `bathroom_fan_from_humidity_delta.md` |
+| `vacuum_job_manager.yaml` | automation | `v1.3.1` | `2026.12.1` | `vacuum_job_manager.md` |
+| `witb_transit_room.yaml` | automation | `v2.0.3` | `2026.12.1` | `witb_transit_room.md` |
+| [witb_transit_room v1](../../blueprints/automation/witb_transit_room/v1/witb_transit_room.yaml) (legacy) | automation | `v1.0.1` | `2026.12.1` | `witb_transit_room.md` |
+| `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.1` | `2026.12.1` | `witb_plus_bed_force_occupied.md` |
+| `smart_night_light.yaml` | automation | `v1.5.2` | `2026.12.1` | `smart_night_light.md` |
+| `light_flash_alert.yaml` | automation | `v1.1.1` | `2026.12.1` | `light_flash_alert.md` |
+| `device_offline_alert.yaml` | automation | `v1.0.2` | `2026.12.1` | `device_offline_alert.md` |
+| `state_announcement.yaml` | automation | `v1.1.1` | `2026.12.1` | `state_announcement.md` |
+| `smart_dimmer.yaml` | automation | `v1.1.1` | `2026.12.1` | `smart_dimmer.md` |
+| `lock_management_new.yaml` | automation | `v0.1.1` | `2026.12.1` | `lock_management_new.md` |
+| `6_speed_fan.yaml` | automation | `v1.2.1` | `2026.12.1` | `6_speed_fan.md` |
+| `lights_at_sunset.yaml` | automation | `v1.2.1` | `2026.12.1` | `lights_at_sunset.md` |
+| `lux_sensor.yaml` | automation | `v1.2.1` | `2026.12.1` | `lux_sensor.md` |
+| `car_tag.yaml` | automation | `v2.1.1` | `2026.12.1` | `car_tag.md` |
+| [car_tag v1](../../blueprints/automation/car_tag/v1/car_tag.yaml) (legacy) | automation | `v1.7.1` | `2026.12.1` | `car_tag.md` |
+| `light_brightness_window.yaml` | automation | `v1.1.1` | `2026.12.1` | `light_brightness_window.md` |
+| `zwave_scene_switch.yaml` | automation | `v1.1.1` | `2026.12.1` | `zwave_scene_switch.md` |
+| `curtains_and_blinds.yaml` | automation | `v1.0.1` | `2026.12.1` | `curtains_and_blinds.md` |
+| `holiday_lights.yaml` | automation | `v1.1.1` | `2026.12.1` | `holiday_lights.md` |
+| `zooz_zen37_remote.yaml` | automation | `v1.0.1` | `2026.12.1` | `zooz_zen37_remote.md` |
+| `air_purifier.yaml` | automation | `v1.1.3` | `2026.12.1` | [`air_purifier.md`](./air_purifier.md) |
+| `camera_person_alert.yaml` | automation | `v1.3.2` | `2026.12.1` | [`camera_person_alert.md`](./camera_person_alert.md) |
+| `flair.yaml` | automation | `v1.1.2` | `2026.12.1` | [`flair.md`](./flair.md) |
+| `hvac_smart_vent_by_room_temp.yaml` | automation | `v1.0.1` | `2026.12.1` | [`hvac_smart_vent_by_room_temp.md`](./hvac_smart_vent_by_room_temp.md) |
+| `lux_sensor_sync.yaml` | automation | `v1.1.1` | `2026.12.1` | [`lux_sensor_sync.md`](./lux_sensor_sync.md) |
+| `ratgdo_2.5i.yaml` | automation | `v2.1.3` | `2026.12.1` | [`ratgdo.md`](./ratgdo.md) |
+| `ratgdo_25i.yaml` | automation | `v2.2.2` | `2026.12.1` | [`ratgdo.md`](./ratgdo.md) |
+| `proximity_garage_opener.yaml` | automation | `v1.0.2` | `2026.12.1` | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
+| `proximity_test.yaml` | automation | `v1.0.2` | `2026.12.1` | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
+| `witb_plus_actions_lights.yaml` | automation | `v3.0.5` | `2026.12.1` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
+| `witb_plus_actions_cleanup.yaml` | automation | `v1.0.2` | `2026.12.1` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
+| `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
+| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.0.1` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
+| `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.1` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
+| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.1` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
+| `witb_lights_on_hook_zen71.yaml` | script | `v1.0.2` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
+| `witb_lights_off_hook_zen71.yaml` | script | `v1.0.2` | `2026.12.1` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
+| `hair_ceiling_fan_send.yaml` | script | `v1.0.1` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
 
 ## Automation Blueprints
 
@@ -158,7 +160,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 27. [Ratgdo 2.5i](./ratgdo.md)
     - Source (current): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
-    - Legacy v2.1.2: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
+    - Legacy v2.1.3: `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
     - Example: `examples/ratgdo/ratgdo_automation.yaml`
 
 28. [Proximity Garage Opener & Proximity Test](./real_automatic_garage_door_opener.md)

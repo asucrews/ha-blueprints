@@ -1,6 +1,6 @@
 # Car Tag v2
 
-Author: asucrews. Version 2.1.0, path `blueprints/automation/car_tag/v2/car_tag.yaml`, min HA version not declared. [Blueprint](car_tag.yaml), [changelog](CHANGELOG_car_tag.md).
+Author: asucrews. Version 2.1.1, path `blueprints/automation/car_tag/v2/car_tag.yaml`, min HA version 2026.12.1. [Blueprint](car_tag.yaml), [changelog](CHANGELOG_car_tag.md).
 
 A powered car beacon opens the garage on either a BLE group rising edge or its
 ESPHome Node Status going online. The cover must be exactly `closed`; unavailable,

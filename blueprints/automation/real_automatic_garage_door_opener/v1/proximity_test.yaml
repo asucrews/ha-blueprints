@@ -1,7 +1,7 @@
 blueprint:
-  name: "Proximity Test (1.0.1)"
+  name: "Proximity Test (1.0.2)"
   description: >
-    Version: 1.0.1 — see CHANGELOG_proximity_test.md for full version history.
+    Version: 1.0.2 — see CHANGELOG_proximity_test.md for full version history.
 
     Test blueprint for validating proximity trigger reliability.
     Sends a notification on approach and departure only — no garage
@@ -9,6 +9,8 @@ blueprint:
     and sensor domain distance entities (e.g. sensor.*_distance).
     Remove and replace with the full Proximity Garage Opener blueprint
     once proximity is confirmed stable.
+  homeassistant:
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/real_automatic_garage_door_opener/v1/proximity_test.yaml
   input:

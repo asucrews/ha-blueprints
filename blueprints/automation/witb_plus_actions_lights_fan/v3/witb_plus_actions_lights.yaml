@@ -1,11 +1,11 @@
 blueprint:
   homeassistant:
-    min_version: 2026.3.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights.yaml
-  name: V3 WITB+ Actions - Lights [DEPRECATED] (3.0.4)
+  name: V3 WITB+ Actions - Lights [DEPRECATED] (3.0.5)
   description: |
-    Version: 3.0.4 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.0.5 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     DEPRECATED
       This lights-only variant is deprecated and gets no further fixes.
@@ -75,7 +75,7 @@ blueprint:
       • timer — lights_verify_timer   (required when lights_off_verify_enabled is true)
       • input_number — lights_verify_attempts_helper  (required when retries > 0)
 
-    See CHANGELOG.md for full version history and migration notes.
+    See CHANGELOG_witb_plus_actions_lights_fan.md for full version history and migration notes.
 
   input:
     core:

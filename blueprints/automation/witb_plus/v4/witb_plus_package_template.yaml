@@ -110,8 +110,8 @@ room_witb:
     # Required by WITB+ v4.2. Drives the non-blocking door-open exit path.
     # When a door opens while occupied, this timer starts for exit_timeout_seconds.
     # Motion returning cancels it. When it fires, the automation re-evaluates
-    # whether to clear occupancy. Use no_helpers: true to exclude entirely,
-    # or no_exit_eval: true if you need the other helpers but not this timer.
+    # whether to clear occupancy. Use no_helpers: true to exclude entirely;
+    # there is no separate flag to drop only this timer.
     room_slug_exit_eval:
       name: "Room Friendly Name exit eval"
       icon: mdi:door-open
@@ -147,7 +147,7 @@ room_witb:
                or is_state('input_boolean.room_slug_force_occupied', 'on')
                or is_state('input_boolean.room_slug_manual_occupied', 'on') }}
 
-        - name: "Room Friendly WITB Override Active"
+        - name: "Room Friendly Name WITB Override Active"
           unique_id: "room_slug_witb_override_active"
           icon: mdi:hand-back-right-outline
           state: >-

@@ -1,6 +1,6 @@
 # Zooz All Light Switch (Modified)
 
-Implementation documentation for `zooz-all.yaml` (`v1.0.0`).
+Implementation documentation for `zooz-all.yaml` (`v1.0.1`).
 
 > **Deprecated:** Superseded by [`zwave_scene_switch.md`](./zwave_scene_switch.md) (`zwave_scene_switch.yaml`). Kept for backwards compatibility with existing installations.
 
@@ -19,7 +19,7 @@ Maps Z-Wave JS Central Scene button events from Zooz 700/800 Series `ZEN71`, `ZE
 
 ## Min HA Version
 
-not declared
+`2026.12.1`
 
 ## Inputs
 

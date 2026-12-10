@@ -3,8 +3,8 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
-- Blueprint name: `Bathroom Fan From Humidity Delta (1.1.2)`
-- Home Assistant minimum: `2026.3.0`
+- Blueprint name: `Bathroom Fan From Humidity Delta (1.1.3)`
+- Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 
 This blueprint controls a bathroom fan from a humidity-delta signal:

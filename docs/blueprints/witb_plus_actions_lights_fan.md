@@ -3,8 +3,8 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
-- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.6.2)`
-- Home Assistant minimum: `2026.3.0`
+- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.7.0)`
+- Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 - Full behaviour, hook payload contract and helper list: [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)
 - Version history: [`CHANGELOG_witb_plus_actions_lights_fan.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/CHANGELOG_witb_plus_actions_lights_fan.md)
@@ -55,7 +55,7 @@ Only `occupied_effective` is required; everything else has a default.
 ### Lights
 
 - `lights` (default: empty), `auto_tag_lights` (default: empty; needed for a safe OFF).
-- `light_gating_entity` (default: empty): binary sensor that must be ON for lights to turn ON.
+- `light_gating_entity` (default: empty): binary sensor or input_boolean that must be ON for lights to turn ON.
 - `bed_occupied` (default: empty) and `suppress_lights_on_when_in_bed` (default: `true`).
 - `lights_on_script` / `lights_off_script` (default: empty): hook scripts called instead of `light.turn_on` / `light.turn_off`.
 - `transition_on` (default: `1`), `transition_on_night` (default: `3`), `transition_off` (default: `2`).

@@ -1,6 +1,6 @@
 # Light Brightness Window
 
-Implementation documentation for `light_brightness_window.yaml` (`v1.1.0`).
+Implementation documentation for `light_brightness_window.yaml` (`v1.1.1`).
 
 ## Scope
 
@@ -19,7 +19,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Min HA Version
 
-`2024.11.0` (uses `triggers:`/`conditions:`/`actions:` blueprint syntax and modern selector defaults).
+`2026.12.1` (the features used need at least `2024.11.0`: it uses `triggers:`/`conditions:`/`actions:` blueprint syntax and modern selector defaults).
 
 ## Inputs
 
@@ -98,7 +98,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 
 ## Setup Order
 
-1. Install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` in Home Assistant (`min_version: 2024.11.0`).
+1. Install `blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml` in Home Assistant (`min_version: 2026.12.1`).
 2. Create one automation per room or group of dimmable lights.
 3. Select the dimmable `lights` (and optional `on_level_entities`).
 4. Configure static fallback times/brightnesses, or point the four optional helper inputs at shared `input_datetime` / `input_number` helpers.
@@ -132,7 +132,7 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - **Untouched settings:** ZHA `power_on_level` (`StartUpCurrentLevel`, used after a mains power loss) is a separate setting and is never modified.
 - **How to undo:** Removing an entity from `on_level_entities` leaves its last written value in place. To restore "resume previous level" behavior, manually set the entity back to its device sentinel in Home Assistant (`255` on ZHA `on_level`, `0` on Inovelli `default_level_*`).
 
-## Known Limits (v1.1.0)
+## Known Limits (v1.1.1)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to `normal_brightness_pct`.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons and will be corrected on turn-on or room-empty reapply. Use a blocking entity or activate them from an automation.

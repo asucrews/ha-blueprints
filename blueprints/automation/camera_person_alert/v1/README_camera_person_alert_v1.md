@@ -1,11 +1,11 @@
 # README — camera_person_alert v1
 
 **Blueprint:** `camera_person_alert.yaml`
-**Version:** 1.3.1
+**Version:** 1.3.2
 **Domain:** automation
 **Path:** `blueprints/automation/camera_person_alert/v1/camera_person_alert.yaml`
 **Changelog:** `blueprints/automation/camera_person_alert/v1/CHANGELOG_camera_person_alert.md`
-**Min HA version:** 2024.10.0
+**Min HA version:** 2026.12.1
 
 ---
 

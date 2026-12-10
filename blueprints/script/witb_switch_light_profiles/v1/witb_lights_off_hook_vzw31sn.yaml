@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.0'
+  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.1'
   description: |
-    Version: 2.4.0 — see CHANGELOG.md for full version history.
+    Version: 2.4.1 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -24,11 +24,11 @@ blueprint:
     - reason (string): passed through for notification context.
     - occupancy_entity (entity, binary_sensor or input_boolean): when set, every bulb light.turn_off command and forced switch turn_on command is skipped and the script stops if this entity's state is 'on' (an in-progress Smart Bulb Mode parameter toggle still finishes both parameter writes and records its reset bookkeeping first).
 
-    See CHANGELOG.md for full version history.
+    See CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
   domain: script
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml
   homeassistant:
-    min_version: 2025.4.0
+    min_version: 2026.12.1
   input:
     core:
       name: Core

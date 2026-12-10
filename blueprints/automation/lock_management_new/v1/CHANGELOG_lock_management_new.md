@@ -1,5 +1,9 @@
 # CHANGELOG — Auto Lock Door When Closed
 
+## v0.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v0.1.0
 
 0.1.0 promoted from legacy, no behaviour change.

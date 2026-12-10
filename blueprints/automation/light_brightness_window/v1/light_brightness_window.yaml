@@ -1,11 +1,11 @@
 blueprint:
   homeassistant:
-    min_version: 2024.11.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml
-  name: Light Brightness Window (1.1.0)
+  name: Light Brightness Window (1.1.1)
   description: |
-    Version: 1.1.0 — see CHANGELOG_light_brightness_window.md for full version history.
+    Version: 1.1.1 — see CHANGELOG_light_brightness_window.md for full version history.
 
     Sets a target brightness on selected dimmable lights for a daily time
     window (start to end), then restores each light to its pre-window state
@@ -60,7 +60,7 @@ blueprint:
          brightness or restores lights at window brightness once empty for
          empty_for. The off -> on turn-on rule is not deferred.
 
-    KNOWN LIMITS (v1.1.0)
+    KNOWN LIMITS (v1.1.1)
       • Dynamic scene snapshots (scene.create) do not survive a Home Assistant
         restart; after a mid-window restart, window end falls back to normal
         brightness.

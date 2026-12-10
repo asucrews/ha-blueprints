@@ -3,9 +3,9 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.0`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.1`
 - Domain: `script`
-- Home Assistant minimum: `2025.4.0` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` remains `2025.4.0`)
+- Home Assistant minimum: `2026.12.1` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`)
 
 This script blueprint is an OFF hook profile for WITB actions in setups where smart bulbs are behind an Inovelli VZW31-SN dimmer.
 

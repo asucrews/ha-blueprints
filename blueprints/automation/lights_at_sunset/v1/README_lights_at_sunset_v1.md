@@ -1,6 +1,6 @@
 # Lights Based on Sun (Offset Restore) v1
 
-Automation blueprint (`v1.2.0`) for sun-offset exterior lighting with optional
+Automation blueprint (`v1.2.1`) for sun-offset exterior lighting with optional
 fixed daily turn-on time, night-phase manual-off restore, restart/reload
 reconciliation, configurable brightness/kelvin levels, and optional
 override/blocker/condition gating. No helper entities or companion package
@@ -9,7 +9,7 @@ template are required beyond a sun phase `sensor` entity whose state reports
 
 ## Files
 
-- `lights_at_sunset.yaml` — automation blueprint (`v1.2.0`).
+- `lights_at_sunset.yaml` — automation blueprint (`v1.2.1`).
 - `CHANGELOG_lights_at_sunset.md` — version history.
 
 ## What the Blueprint Does
@@ -55,7 +55,7 @@ template are required beyond a sun phase `sensor` entity whose state reports
 ## Setup
 
 1. Ensure you have a sun phase `sensor` entity that reports `"night"` during nighttime hours (no package template or extra helper entities are needed).
-2. Create an automation from `Lights Based on Sun (Offset Restore) (1.2.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Lights Based on Sun (Offset Restore) (1.2.1)` in the Home Assistant UI (or YAML).
 3. Bind `front_lights`, `garage_lights`, optional `string_lights`, and `sun_phase_sensor`.
 4. Optionally adjust `sunset_offset`, `sunrise_offset`, `fixed_on_time`, **Light settings (optional)** (`brightness_pct`, `color_temp_kelvin`), and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).
 
@@ -65,4 +65,4 @@ template are required beyond a sun phase `sensor` entity whose state reports
 - **Scheduled and restore re-send behaviour (`STANDARDS.md` §6):** The scheduled (`sunset_offset`, `now`) and manual-off restore (`front_door_manual_off`, `garage_door_manual_off`) paths intentionally re-send `brightness_pct` and `color_temp_kelvin`, matching `1.1.0`, and `sunrise_offset` issues an unconditional `light.turn_off` to all configured groups.
 - **Group-level recovery and mixed-group re-send (`STANDARDS.md` §6):** Restart, reload, and gating-release recovery checks `sun_phase_sensor` at that moment only (a start or reload during twilight is not caught up later) and evaluates each non-empty group (`front_lights`, `string_lights`, `garage_lights`) with a native `condition: state` (`match: any`, `state: "off"`). If any light in a group is `"off"`, `light.turn_on` is called for that whole group, which re-sends `brightness_pct` and `color_temp_kelvin` to lights in that group that are already `"on"`.
 - **Companion package template (`STANDARDS.md` §7):** None needed; this blueprint does not require any helper entities.
-- **Minimum Home Assistant version (`2024.10.0`):** `max(2024.10.0, 2024.7.0)` — oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`), `duration` selector `allow_negative` (`2024.7.0`, `home-assistant/core#116134`), templated `enabled:` and collapsible sections (`2024.6.0`), plus `match: any`, `stop`, and `not_from` (`2022.5`).
+- **Minimum Home Assistant version (`2026.12.1`):** The release the author runs and tests on. The features used need at least `2024.10.0` (`max(2024.10.0, 2024.7.0)`): plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`), `duration` selector `allow_negative` (`2024.7.0`, `home-assistant/core#116134`), templated `enabled:` and collapsible sections (`2024.6.0`), plus `match: any`, `stop`, and `not_from` (`2022.5`).

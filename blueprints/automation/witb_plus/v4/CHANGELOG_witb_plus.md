@@ -5,6 +5,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.2] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`).
+- `manual_occupied` input and CONTROLS help text now say what the logic does: while any helper is ON,
+  occupancy is asserted and held (exit, timeout and failsafe clears are blocked); normal clearing
+  resumes once all are OFF. Text only, no logic change.
+- Package template: the Override Active sensor is named `Room Friendly Name WITB Override Active`
+  (the `Name` token was missing). The `unique_id` is unchanged, so existing entities keep their IDs.
+- No trigger, condition or action changes.
+
+---
+
 ## [4.6.1] — 2026-12-08 — Render native boolean false in optional-input variables (#2)
 
 ### Fixed

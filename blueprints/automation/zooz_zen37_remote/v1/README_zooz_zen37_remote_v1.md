@@ -1,10 +1,10 @@
 # Zooz ZEN37 Wall Remote v1
 
-Central Scene automation blueprint (`v1.0.0`) for the Zooz ZEN37 800LR 4-button wall remote over Z-Wave JS (`zwave_js_value_notification`, `command_class: 91`). Maps Buttons 1–4 across `1x`–`5x` tap, `held`, and `released` events (28 action inputs) with queued concurrency and optional override, blocking-entity, and extra-condition gating. No helper entities or packages are required.
+Central Scene automation blueprint (`v1.0.1`) for the Zooz ZEN37 800LR 4-button wall remote over Z-Wave JS (`zwave_js_value_notification`, `command_class: 91`). Maps Buttons 1–4 across `1x`–`5x` tap, `held`, and `released` events (28 action inputs) with queued concurrency and optional override, blocking-entity, and extra-condition gating. No helper entities or packages are required.
 
 ## Files
 
-- `zooz_zen37_remote.yaml` — automation blueprint (`v1.0.0`).
+- `zooz_zen37_remote.yaml` — automation blueprint (`v1.0.1`).
 - `CHANGELOG_zooz_zen37_remote.md` — version history.
 
 ## What the Blueprint Does
@@ -39,7 +39,7 @@ Verified against the Z-Wave JS device configuration database (`zwave-js/zwave-js
 ## Setup
 
 1. Pair the Zooz ZEN37 800LR remote via Z-Wave JS.
-2. Create an automation from `Zooz ZEN37 Wall Remote (1.0.0)` in the Home Assistant UI (or YAML) and select the remote under **Remote**.
+2. Create an automation from `Zooz ZEN37 Wall Remote (1.0.1)` in the Home Assistant UI (or YAML) and select the remote under **Remote**.
 3. Configure desired actions under **Button 1 (optional)** through **Button 4 (optional)** (using non-blocking calls such as `script.turn_on` for long-running scripts so the queue stays responsive).
 4. Optionally configure `automation_override`, `blocking_entities`, or `extra_conditions` under **Controls & Gating (optional)**.
 
@@ -49,4 +49,4 @@ Verified against the Z-Wave JS device configuration database (`zwave-js/zwave-js
 - **No-op skip (`STANDARDS.md` §6):** Not applicable. Each run forwards a deliberate physical button press directly to user-defined action sequences.
 - **"Respect other automations" (`STANDARDS.md` §3):** Not applicable. Each run mirrors a physical button press rather than maintaining automated device state.
 - **Companion package template (`STANDARDS.md` §7):** None needed; this blueprint requires no helper entities.
-- **Minimum Home Assistant version (`2024.10.0`):** Oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), collapsible input sections with `icon` and `description` (`2024.6.0`, HA 2024.6 release notes / blueprint schema), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `device` and `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `if`/`then`/`else`, `stop:`, and `match: any` on state conditions (`2022.5.0`, HA 2022.5 release notes), `action` selector (`2021.3.0`), `variables:` (`0.115.0`), and `mode: queued`, `choose:`, and `not` conditions (`0.113.0`).
+- **Minimum Home Assistant version (`2026.12.1`):** The release the author runs and tests on. The features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax (`2024.10.0`, HA 2024.10 release notes), collapsible input sections with `icon` and `description` (`2024.6.0`, HA 2024.6 release notes / blueprint schema), `condition` selector (`2023.8.0`, HA 2023.8 release notes), `device` and `entity` selector `filter:` list syntax (`2023.4.0`, `home-assistant/core#87536`), `if`/`then`/`else`, `stop:`, and `match: any` on state conditions (`2022.5.0`, HA 2022.5 release notes), `action` selector (`2021.3.0`), `variables:` (`0.115.0`), and `mode: queued`, `choose:`, and `not` conditions (`0.113.0`).

@@ -1,6 +1,6 @@
 # HAIR Ceiling Fan Remote Sync
 
-Implementation documentation for `hair_ceiling_fan_remote_sync.yaml` (`v1.0.0`).
+Implementation documentation for `hair_ceiling_fan_remote_sync.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Keeps Home Assistant ceiling fan and optional fan-light helper entities synchron
 
 ## Min HA Version
 
-`2024.10.0` (uses `triggers:` / `conditions:` / `actions:` syntax, trigger `enabled:`, and collapsible input sections).
+`2026.12.1` (the features used need at least `2024.10.0`: it uses `triggers:` / `conditions:` / `actions:` syntax, trigger `enabled:`, and collapsible input sections).
 
 ## Inputs
 
@@ -60,5 +60,5 @@ Keeps Home Assistant ceiling fan and optional fan-light helper entities synchron
 ## Setup Order
 
 1. Install `blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml` into Home Assistant (`blueprints/automation/<namespace>/hair_ceiling_fan_remote_sync.yaml`).
-2. Create an automation from `HAIR Ceiling Fan Remote Sync (1.0.0)` and bind the 8 fan `event` entities and 4 fan helpers.
+2. Create an automation from `HAIR Ceiling Fan Remote Sync (1.0.1)` and bind the 8 fan `event` entities and 4 fan helpers.
 3. Optionally bind `light_power_event` and `light_brightness_helper` if the fan has a synced light.

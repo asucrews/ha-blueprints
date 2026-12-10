@@ -55,7 +55,7 @@ Tag Cleanup consume like a WITB+ room.
 ## Setup
 
 1. Generate the helper package: `python blueprints/generate_witb_packages_templated.py --config blueprints/automation/witb_transit_room/v2/rooms.yaml`, load it as a package and restart.
-2. Create an automation from `WITB Transit Room (2.0.2)` and bind motion, occupancy, last-motion and failsafe.
+2. Create an automation from `WITB Transit Room (2.0.3)` and bind motion, occupancy, last-motion and failsafe.
 3. Point WITB Actions V3 at `binary_sensor.<slug>_occupied_effective`.
 
 ## Legacy

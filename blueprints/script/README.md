@@ -5,7 +5,7 @@ Active script blueprints.
 ## Blueprints
 
 1. [`witb_switch_light_profiles/`](witb_switch_light_profiles/README.md) — WITB Lights Hook Scripts (VZW31-SN and ZEN71 profiles) (v1)
-   - Resilient ON/OFF hook scripts for smart bulbs behind an Inovelli VZW31-SN dimmer (v2.4.0) or a Zooz ZEN71 switch (v1.0.1).
+   - Resilient ON/OFF hook scripts for smart bulbs behind an Inovelli VZW31-SN dimmer (v2.4.1) or a Zooz ZEN71 switch (v1.0.2).
    - Optional Smart Bulb Mode recovery, Z-Wave health check, recheck loops, and notifications.
 
 2. [`hair_ceiling_fan_send/`](hair_ceiling_fan_send/README.md) — HAIR Ceiling Fan Send (v1)

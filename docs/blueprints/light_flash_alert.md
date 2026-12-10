@@ -1,6 +1,6 @@
 # Light Flash Alert
 
-Implementation documentation for `light_flash_alert.yaml` (`v1.1.0`).
+Implementation documentation for `light_flash_alert.yaml` (`v1.1.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
 
 ## Min HA Version
 
-`2024.10.0` (uses `triggers:`/`actions:` automation syntax and `action:` sequence steps).
+`2026.12.1` (the features used need at least `2024.10.0`: it uses `triggers:`/`actions:` automation syntax and `action:` sequence steps).
 
 ## Inputs
 
@@ -67,5 +67,5 @@ Flashes colour-capable lights that are off when any configured binary sensor tra
 ## Setup Order
 
 1. Install `blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml`.
-2. Create an automation from `Light Flash Alert (1.1.0)` and bind `trigger_sensors`, colour-capable `lights`, and optionally `alarm_panel`.
+2. Create an automation from `Light Flash Alert (1.1.1)` and bind `trigger_sensors`, colour-capable `lights`, and optionally `alarm_panel`.
 3. Adjust colours, brightness, flash count, and timings as desired.

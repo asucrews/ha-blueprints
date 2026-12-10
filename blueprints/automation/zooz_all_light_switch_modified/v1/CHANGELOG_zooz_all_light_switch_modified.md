@@ -4,6 +4,12 @@ All notable changes to this blueprint are documented here.
 
 ---
 
+## 1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
+---
+
 ## Unreleased
 
 - **Deprecated:** Superseded by [`zwave_scene_switch`](../../zwave_scene_switch/v1/zwave_scene_switch.yaml) (`v1.0.0`). Kept for existing users with no behaviour or version change.

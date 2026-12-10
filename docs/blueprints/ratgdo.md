@@ -1,8 +1,8 @@
 # Ratgdo 2.5i
 
 Implementation documentation for both `v2` Ratgdo 2.5i blueprints:
-- **`ratgdo_25i.yaml`** (`v2.2.1`) — current version.
-- **`ratgdo_2.5i.yaml`** (`v2.1.2`) — older version, same behaviour.
+- **`ratgdo_25i.yaml`** (`v2.2.2`) — current version.
+- **`ratgdo_2.5i.yaml`** (`v2.1.3`) — older version, same behaviour.
 
 ## Scope
 
@@ -14,18 +14,18 @@ Single-responsibility garage door mechanics automation for Ratgdo 2.5i devices.
 
 ## Source
 
-- Newer blueprint (`v2.2.1`): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
+- Newer blueprint (`v2.2.2`): `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
   - README: `blueprints/automation/ratgdo/v2/README_ratgdo_25i_v2.md`
   - Changelog: `blueprints/automation/ratgdo/v2/CHANGELOG_ratgdo_25i.md`
   - Rules: `blueprints/automation/ratgdo/v2/rules_ratgdo_25i.md`
   - Use cases: `blueprints/automation/ratgdo/v2/use_cases_ratgdo_25i.md`
-- Older blueprint (`v2.1.2`): `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
+- Older blueprint (`v2.1.3`): `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
   - README: `blueprints/automation/ratgdo/v2/README_ratgdo_v2.md`
   - Changelog: `blueprints/automation/ratgdo/v2/CHANGELOG_ratgdo.md`
 
 ## Min HA Version
 
-`2024.6.0` (both files)
+`2026.12.1` (both files)
 
 ## Inputs
 
@@ -53,5 +53,5 @@ Both `ratgdo_25i.yaml` and `ratgdo_2.5i.yaml` expose the same six inputs (the op
 ## Setup Order
 
 1. Create optional helpers in Home Assistant (`timer.example_garage_door_auto_close` and `input_boolean.example_garage_door_bypass`).
-2. Install either `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (`Ratgdo 2.5i (2.2.1)`) or `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml` (`Ratgdo 2.5i (2.1.2)`).
-3. Create an automation from the installed blueprint (`Ratgdo 2.5i (2.2.1)` or `Ratgdo 2.5i (2.1.2)`) and bind `ratgdo_device`, `obstruction_entity`, and any optional timer, bypass, wall button, or notification service.
+2. Install either `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (`Ratgdo 2.5i (2.2.2)`) or `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml` (`Ratgdo 2.5i (2.1.3)`).
+3. Create an automation from the installed blueprint (`Ratgdo 2.5i (2.2.2)` or `Ratgdo 2.5i (2.1.3)`) and bind `ratgdo_device`, `obstruction_entity`, and any optional timer, bypass, wall button, or notification service.

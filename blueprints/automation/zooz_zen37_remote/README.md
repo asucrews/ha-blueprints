@@ -4,7 +4,7 @@ Z-Wave JS Central Scene automation blueprint for the Zooz ZEN37 800LR 4-button w
 
 ## Current version
 
-**v1 (`1.0.0`)** — see [`v1/README_zooz_zen37_remote_v1.md`](v1/README_zooz_zen37_remote_v1.md)
+**v1 (`1.0.1`)** — see [`v1/README_zooz_zen37_remote_v1.md`](v1/README_zooz_zen37_remote_v1.md)
 
 ## Summary
 

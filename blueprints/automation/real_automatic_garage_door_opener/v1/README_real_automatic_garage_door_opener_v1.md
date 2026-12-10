@@ -1,8 +1,8 @@
 # README — real_automatic_garage_door_opener v1
 
-**Blueprints:** `proximity_garage_opener.yaml` (`1.0.1`), `proximity_test.yaml` (`1.0.1`)
+**Blueprints:** `proximity_garage_opener.yaml` (`1.0.2`), `proximity_test.yaml` (`1.0.2`)
 **Domain:** automation
-**Min HA version:** not declared
+**Min HA version:** 2026.12.1
 
 ---
 

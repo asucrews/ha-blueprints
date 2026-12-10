@@ -1,5 +1,9 @@
 # CHANGELOG — Zooz ZEN37 Wall Remote
 
+## v1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.0.0
 
 Initial release.

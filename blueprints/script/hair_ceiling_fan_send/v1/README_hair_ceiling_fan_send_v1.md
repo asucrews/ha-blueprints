@@ -1,10 +1,10 @@
-# HAIR Ceiling Fan Send (v1.0.0)
+# HAIR Ceiling Fan Send (v1.0.1)
 
 Script blueprint (`domain: script`) that sends HAIR RF button presses for a 6-speed ceiling fan (and optional fan light) with main-then-backup transmitter fallback and failure notifications.
 
 ## Files
 
-- [`hair_ceiling_fan_send.yaml`](hair_ceiling_fan_send.yaml) (`v1.0.0`, min HA `2024.10.0`)
+- [`hair_ceiling_fan_send.yaml`](hair_ceiling_fan_send.yaml) (`v1.0.1`, min HA `2026.12.1`)
 - [`CHANGELOG_hair_ceiling_fan_send.md`](CHANGELOG_hair_ceiling_fan_send.md)
 
 ## How It Works

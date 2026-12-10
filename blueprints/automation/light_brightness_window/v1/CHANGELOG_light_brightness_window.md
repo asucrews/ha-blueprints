@@ -1,5 +1,9 @@
 # CHANGELOG — Light Brightness Window
 
+## v1.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+
 ## v1.1.0
 
 - **Reload recovery (#17):** Added an `automation_reloaded` trigger reusing `id: ha_start`, so reloading automations re-runs the same re-check as Home Assistant startup (recovering when a reload resets the `empty_for` timer or cancels a running `fix_delay`).

@@ -1,10 +1,10 @@
 # LUX Sensor Stable v1
 
-Automation blueprint (`v1.2.0`) that drives a `0` / `100` `input_number` light-permission helper from a room illuminance (`lux`) sensor using configurable day and night thresholds, optional blind/curtain cover checks, optional delay and hold timers, and optional override/blocker/condition gating.
+Automation blueprint (`v1.2.1`) that drives a `0` / `100` `input_number` light-permission helper from a room illuminance (`lux`) sensor using configurable day and night thresholds, optional blind/curtain cover checks, optional delay and hold timers, and optional override/blocker/condition gating.
 
 ## Files
 
-- `lux_sensor.yaml` — automation blueprint (`v1.2.0`).
+- `lux_sensor.yaml` — automation blueprint (`v1.2.1`).
 - `lux_sensor_package_template.yaml` — companion `input_number` helper package template (`0`–`100`, step `1`).
 - `CHANGELOG_lux_sensor.md` — version history.
 
@@ -57,7 +57,7 @@ Automation blueprint (`v1.2.0`) that drives a `0` / `100` `input_number` light-p
 ## Setup
 
 1. Create an `input_number` helper (range `0`–`100`, step `1`) from [`lux_sensor_package_template.yaml`](./lux_sensor_package_template.yaml) (or in the UI) to hold the calculated light level output, and point `night_entity` at your night indicator (defaults to the conventional name `binary_sensor.night`, or leave/replace with any entity).
-2. Create an automation from `LUX Sensor Stable (1.2.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `LUX Sensor Stable (1.2.1)` in the Home Assistant UI (or YAML).
 3. Bind `lux_sensor`, `light_input_number`, optional `night_entity` / `cover_blind` / `cover_curtain`, and set day/night lux thresholds.
 4. Optionally configure `lux_sensor_delay` or `hold_seconds` under **Timing (optional)** and `automation_override`, `blocking_entities`, or `extra_conditions` under **Controls & Gating (optional)**.
 

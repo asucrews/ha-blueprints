@@ -29,5 +29,5 @@ Companion package template:
 
 - The package produces `sensor.<slug>_lux_baseline` and `sensor.<slug>_lux_delta`.
 - The automation consumes the delta and keeps `light_boolean` in sync with the physical light state.
-- WITB+ Actions v3 `light_gating_entity` accepts only a `binary_sensor`, so wrap `light_boolean` in a template binary sensor before using it as a gate.
+- WITB+ Actions v3 (Lights + Fan) `light_gating_entity` accepts an `input_boolean`, so `light_boolean` can be used as a gate directly.
 - The `__LUX_SENSOR__` token in the rooms file must be filled in per room.

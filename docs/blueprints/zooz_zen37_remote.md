@@ -1,6 +1,6 @@
 # Zooz ZEN37 Wall Remote
 
-Implementation documentation for `zooz_zen37_remote.yaml` (`v1.0.0`).
+Implementation documentation for `zooz_zen37_remote.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -18,7 +18,7 @@ Maps Z-Wave JS Central Scene events (`zwave_js_value_notification`, `command_cla
 
 ## Min HA Version
 
-`2024.10.0` (oldest release supporting every feature used: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], collapsible input sections with `icon` and `description` [`2024.6.0`, HA 2024.6 release notes / blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `device`/`entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `if`/`then`/`else`, `stop:`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release notes], `action` selector [`2021.3.0`, HA 2021.3 release notes], `variables:` [`0.115.0`, HA 0.115 release notes], and `mode: queued`, `choose:`, and `not` conditions [`0.113.0`, HA 0.113 release notes]).
+`2026.12.1` (the release the author runs and tests on; the features used need at least `2024.10.0`: plural `triggers:`/`conditions:`/`actions:` and `- trigger:` syntax [`2024.10.0`, HA 2024.10 release notes], collapsible input sections with `icon` and `description` [`2024.6.0`, HA 2024.6 release notes / blueprint schema docs], `condition` selector [`2023.8.0`, HA 2023.8 release notes], `device`/`entity` selector `filter:` list syntax [`2023.4.0`, `home-assistant/core#87536`], `if`/`then`/`else`, `stop:`, and `match: any` on state conditions [`2022.5.0`, HA 2022.5 release notes], `action` selector [`2021.3.0`, HA 2021.3 release notes], `variables:` [`0.115.0`, HA 0.115 release notes], and `mode: queued`, `choose:`, and `not` conditions [`0.113.0`, HA 0.113 release notes]).
 
 ## Hardware & Scene Numbering Sources
 
@@ -54,5 +54,5 @@ Verified from Z-Wave JS (`zwave-js/zwave-js`, `packages/config/config/devices/0x
 
 1. Pair the Zooz ZEN37 800LR remote via Z-Wave JS (and on firmware `>= 2.40`, keep parameter 10 **Scene Control Multi-Tap** enabled if using `2x`–`5x` actions).
 2. Install `blueprints/automation/zooz_zen37_remote/v1/zooz_zen37_remote.yaml`.
-3. Create an automation from `Zooz ZEN37 Wall Remote (1.0.0)` and select the remote under `remote`.
+3. Create an automation from `Zooz ZEN37 Wall Remote (1.0.1)` and select the remote under `remote`.
 4. Configure desired button actions and optional **Controls & Gating (optional)**.

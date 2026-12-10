@@ -1,10 +1,10 @@
 # Light Inferred From Lux Delta
 
-Implementation documentation for `lux_sensor_sync.yaml` (`v1.1.0`).
+Implementation documentation for `lux_sensor_sync.yaml` (`v1.1.1`).
 
 ## Scope
 
-Infers whether an uncontrolled light (such as a fan-mounted light, relay-only circuit, or switched outlet on a dumb switch) is on or off from a lux delta sensor (`delta = max(lux - adaptive_baseline, 0)`), and writes the inferred state to an `input_boolean`. WITB+ Actions `light_gating_entity` accepts only a `binary_sensor`, so expose the boolean through a template binary sensor before using it as a gate.
+Infers whether an uncontrolled light (such as a fan-mounted light, relay-only circuit, or switched outlet on a dumb switch) is on or off from a lux delta sensor (`delta = max(lux - adaptive_baseline, 0)`), and writes the inferred state to an `input_boolean`. WITB+ Actions Lights + Fan `light_gating_entity` accepts an `input_boolean`, so the boolean can be used as a gate directly.
 
 - **Does:** Infer ON when `delta_sensor` stays strictly above `on_threshold` for `on_for_seconds`, infer OFF when it stays strictly below `off_threshold` for `off_for_seconds`, optionally suppress infer-ON right after sensor restore from `unknown`/`unavailable`, and reconcile state 30 seconds after Home Assistant startup.
 - **Does not:** Directly control lights, or validate at load time that `on_threshold > off_threshold`.
@@ -20,7 +20,7 @@ Infers whether an uncontrolled light (such as a fan-mounted light, relay-only ci
 
 ## Min HA Version
 
-`2024.4.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -48,5 +48,5 @@ Infers whether an uncontrolled light (such as a fan-mounted light, relay-only ci
 1. Create or supply the inferred-light `input_boolean` for the room (`input_boolean.<room_slug>_fan_light_inferred`; `lux_sensor_sync_package_template.yaml` references this entity via normal `room_slug` substitution and does not create it).
 2. Generate and load the companion sensors package from `lux_sensor_sync_package_template.yaml` (`python3 blueprints/generate_witb_packages_templated.py --config lux_rooms.yaml --key-suffix _lux --template <template path> --out packages/lux`), with the room's `__LUX_SENSOR__` set under `tokens:` in the config (the physical lux sensor `entity_id`; pass `--tuning-helpers` only if you want the opt-in tuning `input_boolean`/`input_number` entities).
 3. Install `blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync.yaml`.
-4. Create an automation from `Light Inferred From Lux Delta (1.1.0)` and bind `delta_sensor` (`sensor.<room_slug>_lux_delta`) and `light_boolean` (the same `input_boolean.<room_slug>_fan_light_inferred` entity).
+4. Create an automation from `Light Inferred From Lux Delta (1.1.1)` and bind `delta_sensor` (`sensor.<room_slug>_lux_delta`) and `light_boolean` (the same `input_boolean.<room_slug>_fan_light_inferred` entity).
 5. Tune `on_threshold` (> `off_threshold` by 10–20 lx) and debounce timings for your room's lighting.

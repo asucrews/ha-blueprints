@@ -1,6 +1,6 @@
 # LUX Sensor Stable
 
-Implementation documentation for `lux_sensor.yaml` (`v1.2.0`).
+Implementation documentation for `lux_sensor.yaml` (`v1.2.1`).
 
 ## Source
 
@@ -19,7 +19,7 @@ Evaluates a room illuminance (`lux`) sensor against separate day and night hyste
 
 ## Min HA Version
 
-`2026.1.0`
+`2026.12.1`
 
 ## Inputs
 
@@ -60,5 +60,5 @@ Evaluates a room illuminance (`lux`) sensor against separate day and night hyste
 
 1. Create an `input_number` helper (for example `input_number.<room_slug>_light_level`, range `0`–`100`, step `1`) using [`blueprints/automation/lux_sensor/v1/lux_sensor_package_template.yaml`](../../blueprints/automation/lux_sensor/v1/lux_sensor_package_template.yaml) (or create a Number helper in the UI).
 2. Install `blueprints/automation/lux_sensor/v1/lux_sensor.yaml`.
-3. Create an automation from `LUX Sensor Stable (1.2.0)` and bind `lux_sensor`, `light_input_number`, `night_entity` (defaults to conventional `binary_sensor.night`), optional covers, and day/night thresholds.
+3. Create an automation from `LUX Sensor Stable (1.2.1)` and bind `lux_sensor`, `light_input_number`, `night_entity` (defaults to conventional `binary_sensor.night`), optional covers, and day/night thresholds.
 4. Optionally configure **Timing (optional)** (`lux_sensor_delay`, `hold_seconds`) and **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

@@ -6,6 +6,13 @@ Covers both hook scripts:
 
 ---
 
+## 2.4.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
+
+- Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
+- Versions: `witb_lights_off_hook_vzw31sn.yaml` 2.4.0 → 2.4.1; `witb_lights_on_hook_vzw31sn.yaml` 2.4.0 → 2.4.1.
+
+---
+
 ## Unreleased
 
 - source_url fixed (metadata only; no behaviour or version change).

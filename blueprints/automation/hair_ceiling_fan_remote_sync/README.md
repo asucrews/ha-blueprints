@@ -4,7 +4,7 @@ HAIR Ceiling Fan Remote Sync automation blueprint.
 
 ## Current version
 
-**v1 (`1.0.0`)** — see [`v1/README_hair_ceiling_fan_remote_sync_v1.md`](v1/README_hair_ceiling_fan_remote_sync_v1.md)
+**v1 (`1.0.1`)** — see [`v1/README_hair_ceiling_fan_remote_sync_v1.md`](v1/README_hair_ceiling_fan_remote_sync_v1.md)
 
 ## Summary
 

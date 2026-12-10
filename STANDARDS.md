@@ -21,7 +21,7 @@ with a reason written in the blueprint's README.
 ```yaml
 blueprint:
   homeassistant:
-    min_version: 2024.11.0
+    min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/<name>/v<N>/<slug>.yaml
   name: Friendly Name (1.2.0)
@@ -38,8 +38,8 @@ blueprint:
       • ...
 ```
 
-- Must: `min_version` set to the oldest Home Assistant release the blueprint actually works on (raise it when you
-  use a newer feature, never guess low).
+- Must: `min_version` is the Home Assistant release the author runs and tests on, currently 2026.12.1. Raise it
+  when the author moves to a newer release, or when you use a feature that needs one.
 - Must: `source_url` points at the file's path on `main`, so Home Assistant's re-import works.
 - Must: the version appears in both `name` (`(x.y.z)`) and the first description line (`Version: x.y.z`), and
   matches the CHANGELOG and the docs compatibility matrix. `tools/check_blueprint_versions.py` compares one version

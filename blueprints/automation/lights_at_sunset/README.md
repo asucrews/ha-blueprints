@@ -4,7 +4,7 @@ Lights Based on Sun (Offset Restore) automation blueprint.
 
 ## Current version
 
-**v1 (`1.2.0`)** — see [`v1/README_lights_at_sunset_v1.md`](v1/README_lights_at_sunset_v1.md)
+**v1 (`1.2.1`)** — see [`v1/README_lights_at_sunset_v1.md`](v1/README_lights_at_sunset_v1.md)
 
 ## Summary
 

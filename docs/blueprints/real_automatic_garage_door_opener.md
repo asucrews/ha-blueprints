@@ -1,8 +1,8 @@
 # Proximity Garage Opener & Proximity Test
 
 Implementation documentation for both blueprints in `real_automatic_garage_door_opener/v1`:
-- **`proximity_garage_opener.yaml`** (`v1.0.1`) — automated garage door opener on proximity approach.
-- **`proximity_test.yaml`** (`v1.0.1`) — notification-only test blueprint for validating proximity triggers.
+- **`proximity_garage_opener.yaml`** (`v1.0.2`) — automated garage door opener on proximity approach.
+- **`proximity_test.yaml`** (`v1.0.2`) — notification-only test blueprint for validating proximity triggers.
 
 ## Scope
 
@@ -20,7 +20,7 @@ Implementation documentation for both blueprints in `real_automatic_garage_door_
 
 ## Min HA Version
 
-not declared (both files)
+`2026.12.1` (both files)
 
 ## Inputs
 
@@ -62,5 +62,5 @@ not declared (both files)
 
 1. Start by installing `proximity_test.yaml` with a larger threshold (e.g. `500` m) to confirm approach/departure triggers fire reliably.
 2. Deploy `proximity_garage_opener_helpers.yaml` to create one `input_boolean` arrival latch per tracked person.
-3. Install `proximity_garage_opener.yaml`, create an automation from `Proximity Garage Opener (1.0.1)`, and bind the proximity entity, tracked person, Car Tag sensor, garage cover/status entities, arrival latch, and notification target.
+3. Install `proximity_garage_opener.yaml`, create an automation from `Proximity Garage Opener (1.0.2)`, and bind the proximity entity, tracked person, Car Tag sensor, garage cover/status entities, arrival latch, and notification target.
 4. Remove or disable the `proximity_test.yaml` automation once validated.

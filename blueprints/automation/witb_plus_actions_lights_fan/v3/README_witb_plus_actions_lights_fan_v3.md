@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.6.2)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.7.0)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -264,7 +264,7 @@ Controls lights and fan for a single room based on occupancy state changes from
   or leaving lights ON for `lights_off` at `lights_off_delay`).
 - **Bed suppress** — if a bed sensor is configured and someone is in bed, occupancy
   re-assertion does not turn lights back on.
-- **Light gating** — wire an external `binary_sensor` computed from lux, sun
+- **Light gating** — wire an external `binary_sensor` or `input_boolean` computed from lux, sun
   elevation, curtains, or season. Blueprint does not evaluate these inline.
 - **Fan ON on occupancy** via `fan_on_delay_timer` (no blocking delay).
 - **Fan run-on timer** after vacancy, with optional gate to hold the fan on while
@@ -309,7 +309,7 @@ Notes:
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
-### `witb_plus_actions_lights.yaml` — lights-only variant (deprecated, v3.0.4)
+### `witb_plus_actions_lights.yaml` — lights-only variant (deprecated, v3.0.5)
 
 > **Deprecated:** This lights-only variant is deprecated and gets no further fixes.
 > Use `witb_plus_actions_lights_fan.yaml` (in this same folder) with fan targets
@@ -333,7 +333,7 @@ Notes:
 > 4. Keep every other input as it is (same keys and defaults). New optional
 >    inputs (`manual_off_hold_release` and the on-verify group
 >    `lights_on_verification`) default to off or the previous behaviour.
-> 5. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.6.2`
+> 5. Review `CHANGELOG_witb_plus_actions_lights_fan.md` from `3.0.8` to `3.7.0`
 >    for behaviour changes, especially `3.5.0`, which keeps existing brightness.
 > 6. After migrating, check for a `"WITB+ Actions: Config Warning"` persistent
 >    notification after the next Home Assistant restart and fix anything it
@@ -432,7 +432,7 @@ with `no_lights`, `no_fan` and `no_night` (see `blueprints/rooms.md`).
    - `fan_runon_minutes_helper` → `input_number.<slug>_actions_fan_runon_minutes`
    - `fan_on_delay_seconds_helper` → `input_number.<slug>_actions_fan_on_delay_seconds`
    - `blocking_entities` → `input_boolean.<slug>_keep_on` (optional)
-   - `light_gating_entity` → your external lux/sun gate sensor (optional)
+   - `light_gating_entity` → your external lux/sun gate (`binary_sensor` or `input_boolean`, optional)
    - `fan_vacancy_gate_entity` → your external humidity gate sensor (optional)
 4. Verify in Developer Tools → Template that the `occupied_effective` sensor
    transitions correctly before testing lights/fan behavior.
@@ -459,7 +459,7 @@ belt-and-suspenders.
 
 **Why external gating?**
 Lux evaluation and humidity hold logic are handled in dedicated automations that
-write their verdict to a binary sensor. This keeps Actions simple and testable —
+write their verdict to a binary_sensor (an input_boolean also works for the light gate). This keeps Actions simple and testable —
 you can force the gate ON/OFF manually in the UI to test lighting behavior
 independently of ambient conditions.
 

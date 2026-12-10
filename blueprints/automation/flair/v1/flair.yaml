@@ -1,9 +1,9 @@
 blueprint:
-  name: Smart Vents - Flair (1.1.1)
+  name: Smart Vents - Flair (1.1.2)
   homeassistant:
-    min_version: 2026.3.0
+    min_version: 2026.12.1
   description: |
-    Version: 1.1.1 — see CHANGELOG_flair.md for full version history.
+    Version: 1.1.2 — see CHANGELOG_flair.md for full version history.
 
     Flair smart vent controller for a single room. Translates the WITB+
     occupied_effective occupancy signal into Flair activity status commands.
