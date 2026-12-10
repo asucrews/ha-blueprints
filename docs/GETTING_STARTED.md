@@ -163,6 +163,7 @@ After loading, you should see these new entities for `office`. Occupancy package
 | `binary_sensor.office_occupied_effective` | On when occupied, force occupied or manual occupied is on; the Actions blueprint watches this |
 | `binary_sensor.office_occupied` | Mirrors `input_boolean.office_occupied` |
 | `binary_sensor.office_clear_blocked` | Problem sensor: on when occupied and something is blocking a clear |
+| `binary_sensor.office_witb_override_active` | On when Automation Override or Force Occupied is on |
 | `binary_sensor.office_failsafe_active` | On while the failsafe timer runs |
 | `sensor.office_clear_blocked_reason` | Why clearing is blocked (`force`, `manual`, `sealed`, `evaluating`, ...) |
 | `sensor.office_last_motion_age` | Minutes since last motion — useful for dashboards |

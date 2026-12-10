@@ -11,6 +11,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `humidity_controled_fan.yaml` | automation | `v1.1.3` | `2026.12.1` | `bathroom_fan_from_humidity_delta.md` |
 | `vacuum_job_manager.yaml` | automation | `v1.3.1` | `2026.12.1` | `vacuum_job_manager.md` |
 | `witb_transit_room.yaml` | automation | `v2.0.3` | `2026.12.1` | `witb_transit_room.md` |
+| [witb_transit_room v1](../../blueprints/automation/witb_transit_room/v1/witb_transit_room.yaml) (legacy) | automation | `v1.0.1` | `2026.12.1` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.1` | `2026.12.1` | `witb_plus_bed_force_occupied.md` |
 | `smart_night_light.yaml` | automation | `v1.5.2` | `2026.12.1` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.1.1` | `2026.12.1` | `light_flash_alert.md` |
@@ -22,6 +23,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `lights_at_sunset.yaml` | automation | `v1.2.1` | `2026.12.1` | `lights_at_sunset.md` |
 | `lux_sensor.yaml` | automation | `v1.2.1` | `2026.12.1` | `lux_sensor.md` |
 | `car_tag.yaml` | automation | `v2.1.1` | `2026.12.1` | `car_tag.md` |
+| [car_tag v1](../../blueprints/automation/car_tag/v1/car_tag.yaml) (legacy) | automation | `v1.7.1` | `2026.12.1` | `car_tag.md` |
 | `light_brightness_window.yaml` | automation | `v1.1.1` | `2026.12.1` | `light_brightness_window.md` |
 | `zwave_scene_switch.yaml` | automation | `v1.1.1` | `2026.12.1` | `zwave_scene_switch.md` |
 | `curtains_and_blinds.yaml` | automation | `v1.0.1` | `2026.12.1` | `curtains_and_blinds.md` |

@@ -1,4 +1,4 @@
-# Vacuum Job Manager (iRobot) v1.3
+# Vacuum Job Manager (iRobot) v1.3.1
 
 ## Scope
 

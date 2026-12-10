@@ -1,6 +1,6 @@
 # Zooz All Light Switch (Modified) — v1
 
-> **Deprecated:** This blueprint is deprecated in favor of [`zwave_scene_switch`](../../zwave_scene_switch/v1/README_zwave_scene_switch_v1.md) (`v1.0.0`), which supports Zooz ZEN71/72/76/77 (700/800LR) and Inovelli Red LZW30-SN/LZW31-SN switches with queued concurrency and `Controls & Gating`. `zooz-all.yaml` is retained for backwards compatibility with no version bump.
+> **Deprecated:** This blueprint is deprecated in favor of [`zwave_scene_switch`](../../zwave_scene_switch/v1/README_zwave_scene_switch_v1.md) (`v1.1.1`), which supports Zooz ZEN71/72/76/77 (700/800LR) and Inovelli Red LZW30-SN/LZW31-SN switches with queued concurrency and `Controls & Gating`. `zooz-all.yaml` is retained for backwards compatibility.
 
 Z-Wave Plus 700/800 Series S2 ZEN71/72/76/77 switch button blueprint.
 

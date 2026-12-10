@@ -83,6 +83,7 @@ Check these entities exist and respond:
 | `input_boolean.office_occupied` | Controlled by WITB+ automation |
 | `binary_sensor.office_occupied_effective` | `on` when occupied, force occupied or manual occupied is on |
 | `input_boolean.office_latched` | `on` while the seal door is closed and the room is occupied |
+| `binary_sensor.office_witb_override_active` | `on` when Automation Override or Force Occupied is on |
 | `sensor.office_last_motion_age` | Minutes since the last motion event |
 | `sensor.office_clear_blocked_reason` | Why clearing is blocked (`none` when nothing blocks it) |
 
