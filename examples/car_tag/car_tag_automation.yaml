@@ -27,8 +27,8 @@
       ha_uptime_sensor: sensor.uptime
       restart_grace: 120
 
-      # Advisory helper (create it yourself): set on when the car is judged
-      # parked at home, off when it left. It never gates the open.
+      # Advisory helper (you only create it; the blueprint writes it): it turns
+      # on and off from garage_rssi when the tag is lost. It never gates the open.
       car_home: input_boolean.car_home
       garage_rssi:
         - sensor.garage_receiver_car_tag_rssi

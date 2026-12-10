@@ -19,8 +19,10 @@
       latched_helper: input_boolean.master_bathroom_toilet_latched
 
       automation_override: input_boolean.master_bathroom_toilet_automation_override
-      force_occupied: input_boolean.master_bathroom_toilet_force_occupied
-      manual_occupied: input_boolean.master_bathroom_toilet_manual_occupied
+      force_occupied:
+        - input_boolean.master_bathroom_toilet_force_occupied
+      manual_occupied:
+        - input_boolean.master_bathroom_toilet_manual_occupied
 
       require_door_for_entry: false
       entry_window_seconds: 15

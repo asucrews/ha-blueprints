@@ -23,8 +23,10 @@
       latched_helper: input_boolean.office_latched
 
       automation_override: input_boolean.office_automation_override
-      force_occupied: input_boolean.office_force_occupied
-      manual_occupied: input_boolean.office_manual_occupied
+      force_occupied:
+        - input_boolean.office_force_occupied
+      manual_occupied:
+        - input_boolean.office_manual_occupied
 
       require_door_for_entry: false
       entry_window_seconds: 15

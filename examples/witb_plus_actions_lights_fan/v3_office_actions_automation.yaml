@@ -30,6 +30,10 @@
       # Set ON when the automation turns lights ON; required for safe OFF.
       auto_tag_lights: input_boolean.office_auto_lights_on
 
+      # Optional: a binary_sensor you make yourself (ON = dark enough for
+      # lights to turn on). Leave it out to always allow lights ON.
+      # light_gating_entity: binary_sensor.office_dark_enough
+
       lights_off_delay:
         minutes: 2
 

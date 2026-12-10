@@ -9,7 +9,7 @@ Companion package template:
 ## Files
 
 - `rooms_lux.example.yaml` — rooms config for the package generator
-- `assign_areas_lux.py` — assigns areas to the generated entities
+- `assign_areas_lux.py` — assigns areas to the generated entities (git-ignored: the generator writes it, so it is not in the repo).
 - `office_lux_sync_automation.yaml` — automation example
 
 ## How To Use

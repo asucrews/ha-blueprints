@@ -9,7 +9,7 @@ Companion package template:
 ## Files
 
 - `rooms_humidity.example.yaml` — rooms config for the package generator
-- `assign_areas_humidity.py` — assigns areas to the generated entities
+- `assign_areas_humidity.py` — assigns areas to the generated entities (git-ignored: the generator writes it, so it is not in the repo).
 - `master_bathroom_humidity_fan_automation.yaml` — automation example
 
 ## How To Use

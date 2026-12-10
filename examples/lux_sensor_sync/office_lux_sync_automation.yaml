@@ -17,8 +17,8 @@
       delta_sensor: sensor.office_lux_delta
 
       # The input_boolean that tracks the inferred light state.
-      # The inferred state; it is not fed to light_gating_entity directly, which
-      # accepts only a binary_sensor.
+      # Note: WITB+ Actions light_gating_entity accepts only a binary_sensor,
+      # so wrap this helper in a template binary sensor before using it there.
       # input_boolean.<room_slug>_fan_light_inferred
       light_boolean: input_boolean.office_fan_light_inferred
 
