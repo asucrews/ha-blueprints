@@ -6,7 +6,7 @@ Blueprint source:
 ## Files
 
 - `rooms_vacuum.example.yaml`: generator config for the helper package (its `Roomba` entry produces the helper names the automation binds).
-- `assign_areas_vacuum.py`: assigns areas to the generated helpers (git-ignored, not in the repo: the generator writes it only when the config sets `areas_script` (the example does) and at least one room has an `area:` whose generated package contains entities to assign).
+- `assign_areas_vacuum.py`: assigns areas to the generated helpers (written by the generator, git-ignored).
 - `roomba_vacjob_automation.yaml`: example automation for the `Roomba` unit (binds every required v1.3 input, including `canceled_counter`).
 
 ## How To Use

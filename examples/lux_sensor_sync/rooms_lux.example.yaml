@@ -27,7 +27,6 @@
 
 template: ../../blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml
 out: ../../packages/lux
-areas_script: ./assign_areas_lux.py
 key_suffix: _lux
 
 rooms:

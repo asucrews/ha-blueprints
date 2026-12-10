@@ -25,7 +25,6 @@
 
 template: ../../blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml
 out: ../../packages/humidity
-areas_script: ./assign_areas_humidity.py
 key_suffix: _humidity
 
 rooms:
