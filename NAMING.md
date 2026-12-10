@@ -69,7 +69,7 @@ blueprints/automation/<blueprint_name>/<version>/<blueprint_slug>.yaml
 Examples:
 - `blueprints/automation/witb_plus/v4/witb_plus.yaml`
 - `blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager.yaml`
-- `blueprints/automation/bathroom_fan_from_humidity/v1/bathroom_fan_from_humidity_delta.yaml`
+- `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
 
 ### Script blueprints
 
@@ -97,7 +97,7 @@ CHANGELOG_<blueprint_slug>.md
 Examples:
 - `CHANGELOG_witb_plus.md`
 - `CHANGELOG_witb_plus_actions_lights_fan.md`
-- `CHANGELOG_bathroom_fan_from_humidity_delta.md`
+- `CHANGELOG_humidity_controled_fan.md`
 - `CHANGELOG_vacuum_job_manager.md`
 - `CHANGELOG_witb_plus_bed_force_occupied.md`
 - `CHANGELOG_witb_lights_hooks_vzw31sn.md`
@@ -128,8 +128,8 @@ README_<blueprint_slug>_v<N>.md
 
 Examples:
 - `blueprints/automation/witb_plus/v4/README_witb_plus_v4.md`
-- `blueprints/automation/witb_plus_actions_lights_fan/v2/README_witb_plus_actions_lights_fan_v2.md`
-- `blueprints/automation/bathroom_fan_from_humidity/v1/README_bathroom_fan_from_humidity_delta_v1.md`
+- `blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md`
+- `blueprints/automation/humidity_controled_fan/v1/README_humidity_controled_fan_v1.md`
 - `blueprints/automation/vacuum_job_manager/v1/README_vacuum_job_manager_v1.md`
 - `blueprints/automation/witb_transit_room/v1/README_witb_transit_room_v1.md`
 - `blueprints/automation/witb_plus_bed_sensor/v1/README_witb_plus_bed_force_occupied_v1.md`
@@ -151,7 +151,7 @@ Documents the behavioral rules governing the blueprint — trigger conditions, g
 
 Examples:
 - `rules_car_tag.md`
-- `rules_vacuum_job_manager.md`
+- `rules_flair.md`
 
 ### Use case files
 
@@ -163,7 +163,7 @@ Documents the supported use cases with expected pass/fail outcomes for each bran
 
 Examples:
 - `use_cases_car_tag.md`
-- `use_cases_vacuum_job_manager.md`
+- `use_cases_flair.md`
 
 Both files are placed in the same versioned directory as the blueprint YAML.
 
@@ -180,9 +180,9 @@ Both files are placed in the same versioned directory as the blueprint YAML.
 
 Examples:
 - `witb_plus_package_template.yaml`
-- `room_witb_actions_package_template.yaml`
-- `room_humidity_baseline_delta_package_template.yaml`
-- `transit_helpers_package_template.yaml`
+- `witb_plus_actions_lights_fan_package_template.yaml`
+- `humidity_controled_fan_package_template.yaml`
+- `witb_transit_room_package_template.yaml`
 
 ---
 
@@ -194,7 +194,7 @@ Examples:
 
 - Output of the generator script.
 - Filename is the room slug only (e.g., `office.yaml`, `hallway.yaml`).
-- Placed in the `packages/` subdirectory of the versioned blueprint folder.
+- Written to the directory given by `--out` (or `out:` in the rooms config). `packages/` folders are git-ignored, so generated files are not committed.
 
 ---
 
@@ -249,9 +249,8 @@ examples/<blueprint_short_name>/packages/<room_slug>_<qualifier>.yaml
 ```
 
 Examples:
-- `examples/witb_plus/packages/office.yaml`
-- `examples/witb_plus_actions_lights_fan/packages/office_witb_actions.yaml`
-- `examples/vacuum_job_manager/packages/roomba_vacjob.yaml`
+- `examples/witb_transit_room/packages/stairs.yaml`
+- `examples/witb_transit_room/packages/stairs_actions.yaml`
 
 ### Example script instances
 
@@ -305,9 +304,8 @@ blueprints/
         rules_<blueprint_slug>.md            # behavioral rules
         use_cases_<blueprint_slug>.md        # supported use cases
         <descriptive>_package_template.yaml
-        packages/
-          README.md
-          <room_slug>.yaml                   # generated output
+        packages/                            # generator output, git-ignored (not in the repo)
+          <room_slug>.yaml
   script/
     <blueprint_family>/
       README.md

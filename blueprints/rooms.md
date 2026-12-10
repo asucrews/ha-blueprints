@@ -86,22 +86,31 @@ for features not present in the template are silently ignored.
 
 | Flag | What it controls |
 |---|---|
-| `no_helpers: true` | Removes core occupancy boolean, last_motion/last_door datetimes, exit_eval timer, and the occupied/occupied_effective/override_active template sensors |
+| `no_helpers: true` | Removes the core helpers and every template sensor: `occupied` input_boolean, last_motion/last_door datetimes, exit_eval timer, and the occupied, occupied_effective, override_active, clear_blocked, failsafe_active, clear_blocked_reason and last_motion_age sensors. Without it the Actions blueprint has no `occupied_effective` to watch |
 | `no_controls: true` | Removes automation_override, force_occupied, manual_occupied input_booleans |
 | `no_latched: true` | Removes the latched debug input_boolean |
 | `no_exit_close: true` | Removes last_exit_door datetime (for rooms without a "door closes behind you" pattern) |
-| `no_failsafe: true` | Removes the failsafe timer and failsafe_timeout input_number |
+| `no_failsafe: true` | Removes the failsafe timer, the failsafe_timeout input_number and the failsafe_active sensor |
 | `no_entry_gating: true` | Removes the entry_window_seconds input_number |
+| `door_entry: true` | Opt-in block (off by default); see the template for the helpers it adds |
 
-### room_witb_actions_package_template.yaml
+The exit_eval timer belongs to the `helpers` block; there is no separate flag to remove it.
+
+### witb_plus_actions_lights_fan_package_template.yaml
 
 | Flag | What it controls |
 |---|---|
-| `no_lights: true` | Removes auto_lights_on, keep_on, brightness day/night helpers, and actions_cooldown timer |
-| `no_fan: true` | Removes auto_fan_on, fan speed/delay/runon helpers, and fan_runon timer |
-| `no_lux: true` | Removes the lux_threshold input_number |
-| `no_humidity: true` | Removes humidity_high/low input_numbers |
-| `no_night: true` | Removes night_start/end input_datetimes |
+| `no_lights: true` | Removes auto_lights_on, keep_on, the brightness day/night and verify-attempt helpers, the cooldown, soft_off, lights_verify and lights_on_verify timers, and their status sensors |
+| `no_fan: true` | Removes auto_fan_on, the fan speed/on-delay/run-on helpers, the fan_runon and fan_on_delay timers, and their status sensors |
+| `no_night: true` | Removes night_start/end input_datetimes and the in_night_window sensor |
+
+### witb_transit_room/v2/witb_transit_room_package_template.yaml
+
+| Flag | What it controls |
+|---|---|
+| `no_helpers: true` | Removes the occupied input_boolean, last_motion datetime and the occupied_effective, override_active, clear_blocked and failsafe_active sensors |
+| `no_controls: true` | Removes automation_override, force_occupied, manual_occupied input_booleans |
+| `no_failsafe: true` | Removes the failsafe timer, the failsafe_timeout input_number and the failsafe_active sensor |
 
 ### humidity_controled_fan_package_template.yaml
 
@@ -141,7 +150,7 @@ CLI --no-X flag  >  per-room no_X: true  >  config emit_X: false  >  default (on
 # rooms.yaml — WITB+ core helpers
 template: witb_plus_package_template.yaml
 out: ./packages/rooms
-key_suffix: _witb_plus
+key_suffix: _witb
 
 # Disable latched globally — no room in this file uses it
 emit_latched: false
@@ -180,7 +189,7 @@ Each template typically gets its own config file in the same directory:
 ha-packages/
   generate_witb_packages_templated.py
   witb_plus_package_template.yaml
-  room_witb_actions_package_template.yaml
+  witb_plus_actions_lights_fan_package_template.yaml
   witb_transit_room_package_template.yaml   (Transit Room v2: blocks helpers, controls, failsafe)
   rooms_witb_plus.yaml
   rooms_witb_actions.yaml
@@ -193,5 +202,5 @@ Run each one independently:
 ```bash
 python generate_witb_packages_templated.py --config rooms_witb_plus.yaml
 python generate_witb_packages_templated.py --config rooms_witb_actions.yaml
-python generate_witb_packages_templated.py --config rooms_transit.yaml   # v2: automation/witb_transit_room/v2/rooms.yaml
+python generate_witb_packages_templated.py --config rooms_transit.yaml   # v2: blueprints/automation/witb_transit_room/v2/rooms.yaml
 ```
