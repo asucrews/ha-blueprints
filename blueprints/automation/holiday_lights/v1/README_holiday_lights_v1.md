@@ -1,14 +1,15 @@
 # Holiday Lights v1
 
-Automation blueprint (`v1.0.1`) for monthly holiday RGB colours during a daily
+Automation blueprint (`v1.1.0`) for monthly holiday RGB colours during a daily
 colour window, white light outside that window, white-override re-application
-during colour hours, optional moving LIFX theme effects, and optional
-override/blocker/condition gating. Only lights that are already `"on"` are
-commanded; no helper entities or companion package template are required.
+during colour hours, optional moving LIFX theme effects, post-command
+verification/retries, and optional override/blocker/condition gating. Only lights
+that are already `"on"` are commanded; no helper entities or companion package
+template are required.
 
 ## Files
 
-- `holiday_lights.yaml` — automation blueprint (`v1.0.1`).
+- `holiday_lights.yaml` — automation blueprint (`v1.1.0`).
 - `CHANGELOG_holiday_lights.md` — version history.
 
 ## What the Blueprint Does
@@ -42,8 +43,9 @@ commanded; no helper entities or companion package template are required.
   Override and blocking entities fail closed on `"on"`, `"unavailable"`, `"unknown"`, or missing state (`[]` defaults pass, and valid entity registry UUIDs resolve natively; a deleted registry UUID fails automation validation at load/reload).
 - **Actions:**
   - Re-evaluates controls, `now()`, colour-day month, `month_colors`, and `month_themes` inside `actions:` after any settle delay, and re-checks controls natively after `lifx.effect_stop` (before white `light.turn_on`) and after RGB `light.turn_on` (before `lifx.effect_move`).
-  - Inside the colour window: sets currently-on lights to the month's `[r, g, b]` at `brightness_pct` (default `100`). Independently of whether any `lights` are `"on"`, if `lifx_light` is configured, `lifx_effect_enabled` is true, `lifx_light` is natively `"on"`, and `month_themes` has a valid non-empty string theme for the colour-day month, calls `lifx.effect_move` (`power_on: false`, `continue_on_error: true`).
-  - Outside the colour window: independently, if `lifx_light` is configured, `lifx_effect_enabled` is true, and `lifx_light` is natively `"on"`, calls `lifx.effect_stop` (`continue_on_error: true`) first, re-checks controls, then sets currently-on lights to `white_kelvin` (default `6500` K) at `brightness_pct`.
+  - Inside the colour window: sets currently-on lights to the month's `[r, g, b]` at `brightness_pct` (default `100`) with `continue_on_error: true`. Independently of whether any `lights` are `"on"`, if `lifx_light` is configured, `lifx_effect_enabled` is true, `lifx_light` is natively `"on"`, and `month_themes` has a valid non-empty string theme for the colour-day month, calls `lifx.effect_move` (`power_on: false`, `continue_on_error: true`).
+  - Outside the colour window: independently, if `lifx_light` is configured, `lifx_effect_enabled` is true, and `lifx_light` is natively `"on"`, calls `lifx.effect_stop` (`continue_on_error: true`) first, re-checks controls, then sets currently-on lights to `white_kelvin` (default `6500` K) at `brightness_pct` with `continue_on_error: true`.
+  - **Verification & retries (`v1.1.0`):** After any commanded run, waits `15 s` before each of up to 3 checks (re-checking `automation_override`, `blocking_entities`, and `extra_conditions` after each wait and between chained retry commands). Verifies only the targets the first pass commanded (`eval_on_lights` still `"on"`, and `lifx_light` only if the first pass sent its LIFX command). Only `"on"` lights with the matching `supported_color_modes` are checked (`hs_color` within `15°` hue / `20` saturation in the colour window, saturation-only below `20`, `color_mode != "color_temp"`, skipping `lifx_light` and any light reporting `effect == "effect_move"` while a theme is expected; outside the window, `color_mode == "color_temp"` within `300 K` of clamped `white_kelvin`). Brightness is not checked. `lifx_light` (when commanded on the first pass and still `"on"`) is checked for `effect == "effect_move"` inside the window with a valid theme and `effect != "effect_move"` outside it (a registry-UUID `lifx_light` is resolved to the single `light.*` entity in `device_entities(device_id(uuid))` with matching `config_entry_id`; unresolvable or ambiguous UUIDs with zero or multiple matches skip effect verification/retries with no warning). Checks 1 and 2 retry only missed targets (never sending RGB to `lifx_light` on an effect-only retry; outside the window, white misses are recomputed with the full white check after any retry `lifx.effect_stop` and before white `light.turn_on`); if anything still misses on check 3, logs a `system_log.write` warning naming the missed lights and/or theme.
   - **Only-on targeting (`HL-P14` / `HL-P15`):** No native `match: all` fast path is used (a Light Group reports `"on"` when a single member is `"on"` and would forward `light.turn_on` to `"off"` members). Instead, `eval_light_resolution` / `eval_on_lights` is recomputed immediately before every `light.turn_on` call (after any settle delay or `lifx.effect_stop`) using `expand(...)` across `lights` (and `trigger.entity_id` on per-light triggers). Any expanded entity that still looks like an integration aggregate (`entity_id` list attribute, `is_hue_group: true`, or `lights` list attribute — such as Hue rooms/zones) is dropped on all paths, leaving only `"on"` individual lights. List individual lights in `lights`, not integration groups. When aggregates are dropped or `light.turn_on` is skipped (`uuid_or_no_expand`, `aggregates_dropped`, `none_on`, `no_lights_configured`), the reason is recorded as an aliased no-op step even when the independent LIFX step runs. Stops with a logged reason only if neither any configured light nor the LIFX effect acted.
 
 ## Key Inputs
@@ -65,7 +67,7 @@ commanded; no helper entities or companion package template are required.
 
 ## Setup
 
-1. Create an automation from `Holiday Lights (1.0.1)` in the Home Assistant UI (or YAML).
+1. Create an automation from `Holiday Lights (1.1.0)` in the Home Assistant UI (or YAML).
 2. Select `lights`, review `month_colors`, and adjust `colour_start_time`, `white_time`, `brightness_pct`, and `white_kelvin` as needed.
 3. Optionally configure `lifx_light`, `lifx_effect_enabled`, and `month_themes` under **LIFX effects (optional)** (leave `lifx_light` empty if you do not use LIFX).
 4. Optionally configure **Controls & Gating (optional)** (`automation_override`, `blocking_entities`, `extra_conditions`).

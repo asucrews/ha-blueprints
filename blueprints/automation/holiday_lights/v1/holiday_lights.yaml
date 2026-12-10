@@ -1,9 +1,9 @@
 blueprint:
-  name: Holiday Lights (1.0.1)
+  name: Holiday Lights (1.1.0)
   homeassistant:
     min_version: 2024.10.0
   description: |
-    Version: 1.0.1 — see CHANGELOG_holiday_lights.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_holiday_lights.md for full version history.
 
     Applies configured monthly RGB colours to exterior or accent lights that
     are already ON during a daily colour window, switches ON lights to white
@@ -51,6 +51,35 @@ blueprint:
         mid-run are never turned back on. When `light.turn_on` is skipped (or
         aggregates are dropped), the reason is recorded as an aliased no-op
         trace step even when an independent `lifx_light` call runs.
+      • Post-command verification and retries: both `light.turn_on` calls use
+        `continue_on_error: true` so a single failing light never aborts
+        remaining lights or the LIFX step. After any commanded run, the
+        automation waits 15 s and checks only the targets the first pass
+        commanded (`eval_on_lights` still `"on"`, and `lifx_light` only if the
+        first pass sent its LIFX command), up to 3 checks, retrying missed
+        targets at checks 1 and 2 after re-checking controls and live states:
+          - Colour window: `hs_color` within 15° hue (wrapping at 360°) and
+            20 saturation of the target RGB converted to HS (saturation-only
+            when target saturation is under 20), `color_mode` not `color_temp`,
+            missing `hs_color` treated as a miss. `lifx_light` (and any light
+            reporting `effect == "effect_move"`) is excluded from the colour
+            check while a moving theme is expected.
+          - Outside colour window: `color_mode == "color_temp"` with
+            `color_temp_kelvin` within 300 K of `white_kelvin` clamped to each
+            light's `min_color_temp_kelvin` / `max_color_temp_kelvin`.
+          - Incapable lights (no `hs`/`xy`/`rgb`/`rgbw`/`rgbww` in colour
+            window; no `color_temp` outside it), `"off"`, `unavailable`, and
+            `unknown` lights are ignored. Brightness is not checked.
+          - LIFX effect: inside the window with an active theme, `lifx_light`
+            (when commanded on the first pass and still `"on"`) must report
+            `effect == "effect_move"`; outside the window (when commanded on the
+            first pass and still `"on"`), it must not report `"effect_move"`.
+          - Retries command only the missed lights (`light.turn_on` with the
+            same target data) and/or missed LIFX effect (`lifx.effect_move`, or
+            `lifx.effect_stop` before recomputing white misses from live states
+            and calling white `light.turn_on`), never sending RGB to `lifx_light`
+            on an effect-only retry. If anything still misses on check 3, logs
+            a `system_log.write` warning naming the missed lights and/or theme.
 
     CONTROLS (priority order)
       1. Automation Override ON, unavailable, or unknown → skips all actions.
@@ -66,7 +95,7 @@ blueprint:
        and stop as a no-op; empty optional inputs pass. A deleted registry UUID
        fails automation validation at load/reload — see KNOWN LIMITS.)
 
-    KNOWN LIMITS (v1.0.0)
+    KNOWN LIMITS (v1.1.0)
       • Registry-UUID values for `lights` (`HL-P14` scoped exception to
         `SS-P11`): whole-group paths (`colour_start`, `white_time`, `ha_start`,
         `reloaded`, `override_off`, `blocker_off`, and manual UI runs) cannot
@@ -111,6 +140,26 @@ blueprint:
       • LIFX `effect_move` and `effect_stop` use `continue_on_error: true`
         because the integration may reject an unsupported theme name or be
         temporarily unreachable after the solid colour is already applied.
+      • Both `light.turn_on` steps also use `continue_on_error: true` so one
+        unreachable light does not prevent `lifx.effect_move` or verification
+        retries from running.
+      • Post-command verification keeps the automation running (`current: 1`)
+        for 15 s when everything applies on the first try, or up to ~45 s of
+        delays plus call time across 2 retries; a new trigger restarts and
+        supersedes the check. Brightness is intentionally excluded from
+        verification so manual dimming does not trigger retries; however, a
+        manual colour (or white-temperature) change during the check window on a
+        light the run commanded may be reverted by a retry.
+      • Unresolvable or ambiguous registry-UUID `lifx_light`: when `lifx_light`
+        is given as a registry UUID (no state under its own value), the
+        blueprint resolves it to the single `light.*` entity in
+        `device_entities(device_id(uuid))` with the same `config_entry_id`. If
+        zero or multiple `light.*` entities match (unresolvable or ambiguous
+        UUID), effect verification and effect retries are skipped (with no
+        warning). While a moving theme is expected, any light whose `effect` is
+        `"effect_move"` is still excluded from the colour check, so a running
+        strip listed in both `lifx_light` (by UUID) and `lights` (by entity ID)
+        gets no RGB retry and no false warning.
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/holiday_lights/v1/holiday_lights.yaml
   author: asucrews
@@ -751,6 +800,47 @@ actions:
     else:
       - stop: No lights or LIFX light configured; no-op.
 
+  # Resolve lifx_light entity ID (when a registry UUID has no state under its
+  # own value, resolve to the unique matching-config-entry light.* entity on
+  # its device; otherwise keep the raw value) and record at top level whether
+  # the first pass commands lifx.effect_stop.
+  - variables:
+      eval_lifx_id: >-
+        {%- set ns_id = namespace(raw='') -%}
+        {%- if has_lifx_light | bool(false) -%}
+          {%- if lifx_light_raw is string -%}
+            {%- set ns_id.raw = lifx_light_raw | trim -%}
+          {%- elif lifx_light_raw is iterable and lifx_light_raw is not mapping -%}
+            {%- set l = lifx_light_raw | select('string') | map('trim') | reject('eq', '') | list -%}
+            {%- set ns_id.raw = l[0] if (l | length) > 0 else '' -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- if (ns_id.raw | length) == 0 -%}
+          {{ '' }}
+        {%- elif (expand([ns_id.raw]) | list | length) > 0 -%}
+          {{ ns_id.raw }}
+        {%- else -%}
+          {%- set dev_id = device_id(ns_id.raw) -%}
+          {%- set ce_id = config_entry_id(ns_id.raw) -%}
+          {%- if dev_id is not none and (dev_id | string | length) > 0 -%}
+            {%- set ns_m = namespace(matches=[]) -%}
+            {%- for eid in device_entities(dev_id) -%}
+              {%- if eid is string and eid.startswith('light.') and config_entry_id(eid) == ce_id -%}
+                {%- set ns_m.matches = ns_m.matches + [eid] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns_m.matches[0] if (ns_m.matches | length) == 1 else ns_id.raw }}
+          {%- else -%}
+            {{ ns_id.raw }}
+          {%- endif -%}
+        {%- endif -%}
+      eval_lifx_stop_sent: >-
+        {{ (not (eval_in_colour_window | bool(false)))
+           and (has_lifx_light | bool(false))
+           and (lifx_effect_enabled | bool(false))
+           and ((eval_lifx_id | length) > 0)
+           and is_state(eval_lifx_id, 'on') }}
+
   # Outside colour window: stop LIFX effect independently first (when
   # configured, enabled, and natively on) BEFORE recomputing on-members so any
   # light turned off during lifx.effect_stop is never turned back on.
@@ -876,6 +966,8 @@ actions:
             value_template: "{{ eval_in_colour_window }}"
         then:
           - action: light.turn_on
+            # Allow LIFX effect and post-command verification/retry to run if a light fails.
+            continue_on_error: true
             target:
               entity_id: "{{ eval_on_lights }}"
             data:
@@ -919,6 +1011,8 @@ actions:
                   or missing during RGB light.turn_on; no-op.
         else:
           - action: light.turn_on
+            # Allow post-command verification/retry to run if a light fails.
+            continue_on_error: true
             target:
               entity_id: "{{ eval_on_lights }}"
             data:
@@ -959,6 +1053,17 @@ actions:
             variables:
               eval_light_skip_reason: none_on
 
+  # Record at top level whether the first pass commands lifx.effect_move
+  # (unresolved/ambiguous registry UUIDs return false from is_state() and skip verification).
+  - variables:
+      eval_lifx_move_sent: >-
+        {{ (eval_in_colour_window | bool(false))
+           and (has_lifx_light | bool(false))
+           and (lifx_effect_enabled | bool(false))
+           and (eval_has_valid_theme | bool(false))
+           and ((eval_lifx_id | length) > 0)
+           and is_state(eval_lifx_id, 'on') }}
+
   # Inside colour window: LIFX effect runs after solid colour and
   # independently of whether any `lights` are on.
   - if:
@@ -983,23 +1088,423 @@ actions:
           power_on: false
 
   - if:
-      - condition: or
-        alias: At least one light or LIFX effect was commanded
-        conditions:
-          - condition: template
-            value_template: "{{ (eval_on_lights | length) > 0 }}"
-          - condition: and
-            conditions:
-              - condition: template
-                value_template: >-
-                  {{ has_lifx_light and lifx_effect_enabled
-                     and ((not eval_in_colour_window) or eval_has_valid_theme) }}
-              - condition: state
-                entity_id: !input lifx_light
-                state: "on"
+      - condition: template
+        alias: At least one commanded light or verifiable LIFX effect is on
+        value_template: >-
+          {{ (eval_on_lights | length) > 0
+             or (((eval_lifx_stop_sent | bool(false))
+                  or (eval_lifx_move_sent | bool(false)))
+                 and ((eval_lifx_id | length) > 0)
+                 and is_state(eval_lifx_id, 'on')) }}
     then: []
     else:
-      - stop: >-
-          No configured lights or eligible LIFX light are currently on (or
-          lights use registry UUIDs or dropped integration groups); skipping
-          {{ 'colour' if eval_in_colour_window else 'white' }} apply.
+      - if:
+          - condition: template
+            alias: LIFX command ran via unresolvable or ambiguous registry UUID
+            value_template: >-
+              {{ (has_lifx_light | bool(false))
+                 and (lifx_effect_enabled | bool(false))
+                 and ((not (eval_in_colour_window | bool(false)))
+                      or (eval_has_valid_theme | bool(false)))
+                 and ((eval_lifx_id | length) > 0)
+                 and not is_state(eval_lifx_id, 'on') }}
+          - condition: state
+            entity_id: !input lifx_light
+            state: "on"
+        then:
+          - stop: >-
+              LIFX command sent to unresolvable or ambiguous registry-UUID
+              entity; skipping post-command verification.
+        else:
+          - stop: >-
+              No configured lights or eligible LIFX light are currently on (or
+              lights use registry UUIDs or dropped integration groups); skipping
+              {{ 'colour' if eval_in_colour_window else 'white' }} apply.
+
+  # Verify commanded lights and LIFX effect after a 15 s settle (LIFX polled
+  # effect and Zigbee timeouts both settle in ~12-13 s): up to 3 checks and
+  # 2 retries, logging a warning if anything still missed on the 3rd check.
+  - repeat:
+      count: 3
+      sequence:
+        - delay:
+            seconds: 15
+
+        - if:
+            - condition: not
+              alias: Automation override is not active or offline before verify
+              conditions:
+                - condition: state
+                  entity_id: !input automation_override
+                  match: any
+                  state:
+                    - "on"
+                    - unknown
+                    - unavailable
+            - condition: not
+              alias: No blocking entity is active or offline before verify
+              conditions:
+                - condition: state
+                  entity_id: !input blocking_entities
+                  match: any
+                  state:
+                    - "on"
+                    - unknown
+                    - unavailable
+          then:
+            - if:
+                - condition: and
+                  alias: Extra conditions before verify
+                  conditions: !input extra_conditions
+              then: []
+              else:
+                - stop: Extra conditions failed during verification; no-op.
+          else:
+            - stop: >-
+                Automation override or blocking entity became active, offline,
+                or missing during verification; no-op.
+
+        - variables:
+            verify_status: >-
+              {%- set in_colour = eval_in_colour_window | bool(false) -%}
+              {%- set lifx_cfg = has_lifx_light | bool(false) -%}
+              {%- set lifx_on_cfg = lifx_effect_enabled | bool(false) -%}
+              {%- set valid_theme = eval_has_valid_theme | bool(false) -%}
+              {%- set lid = eval_lifx_id | default('', true) | string -%}
+              {%- set lifx_states = (expand([lid]) | list) if (lid | length) > 0 else [] -%}
+              {%- set lifx_st = lifx_states[0] if (lifx_states | length) > 0 else none -%}
+              {%- set theme_expected = in_colour and lifx_cfg and lifx_on_cfg and valid_theme -%}
+              {%- set lifx_commanded = (eval_lifx_move_sent | bool(false))
+                  if in_colour else (eval_lifx_stop_sent | bool(false)) -%}
+              {%- set ns = namespace(missed=[], theme_missed=false) -%}
+              {%- if lifx_commanded and lifx_st is not none and lifx_st.state == 'on' -%}
+                {%- set cur_effect = lifx_st.attributes.get('effect') -%}
+                {%- if in_colour -%}
+                  {%- if cur_effect != 'effect_move' -%}
+                    {%- set ns.theme_missed = true -%}
+                  {%- endif -%}
+                {%- elif cur_effect == 'effect_move' -%}
+                  {%- set ns.theme_missed = true -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- set commanded_lights = eval_on_lights
+                  if (eval_on_lights is iterable and eval_on_lights is not string
+                      and eval_on_lights is not mapping)
+                  else [] -%}
+              {%- if (commanded_lights | length) > 0 -%}
+                {%- set ns_tgt = namespace(h=0.0, s=0.0, k=white_kelvin_val | float(6500)) -%}
+                {%- if in_colour -%}
+                  {%- set rgb = eval_target_rgb
+                      if (eval_target_rgb is iterable and eval_target_rgb is not string
+                          and eval_target_rgb is not mapping and (eval_target_rgb | length) == 3)
+                      else [0, 0, 0] -%}
+                  {%- set r = (rgb[0] | float(0)) / 255.0 -%}
+                  {%- set g = (rgb[1] | float(0)) / 255.0 -%}
+                  {%- set b = (rgb[2] | float(0)) / 255.0 -%}
+                  {%- set mx = [r, g, b] | max -%}
+                  {%- set mn = [r, g, b] | min -%}
+                  {%- set df = mx - mn -%}
+                  {%- set ns_tgt.s = 0.0 if mx == 0 else ((df / mx) * 100.0) -%}
+                  {%- if df == 0 -%}
+                    {%- set ns_tgt.h = 0.0 -%}
+                  {%- elif mx == r -%}
+                    {%- set ns_tgt.h = (60.0 * (((g - b) / df) % 6)) % 360.0 -%}
+                  {%- elif mx == g -%}
+                    {%- set ns_tgt.h = (60.0 * (((b - r) / df) + 2.0)) % 360.0 -%}
+                  {%- else -%}
+                    {%- set ns_tgt.h = (60.0 * (((r - g) / df) + 4.0)) % 360.0 -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {%- for eid in commanded_lights -%}
+                  {%- set st_list = expand([eid]) | list -%}
+                  {%- if (st_list | length) > 0 -%}
+                    {%- set st = st_list[0] -%}
+                    {%- if st.state == 'on' -%}
+                      {%- set attrs = st.attributes | default({}, true) -%}
+                      {%- set modes = attrs.get('supported_color_modes') -%}
+                      {%- set valid_modes = modes is iterable and modes is not string
+                          and modes is not mapping -%}
+                      {%- if in_colour -%}
+                        {%- set cur_light_eff = attrs.get('effect') -%}
+                        {%- if not (theme_expected and (st.entity_id == lid or cur_light_eff == 'effect_move')) -%}
+                          {%- set can_color = valid_modes
+                              and ((modes | select('in', ['hs', 'xy', 'rgb', 'rgbw', 'rgbww']) | list | length) > 0) -%}
+                          {%- if can_color -%}
+                            {%- set cm = attrs.get('color_mode') -%}
+                            {%- set hs = attrs.get('hs_color') -%}
+                            {%- set hs_list = (hs | list)
+                                if (hs is iterable and hs is not string and hs is not mapping)
+                                else [] -%}
+                            {%- if cm == 'color_temp'
+                                   or (hs_list | length) != 2
+                                   or not is_number(hs_list[0]) or (hs_list[0] is boolean)
+                                   or not is_number(hs_list[1]) or (hs_list[1] is boolean) -%}
+                              {%- set ns.missed = ns.missed + [st.entity_id] -%}
+                            {%- else -%}
+                              {%- set cur_h = (hs_list[0] | float) % 360.0 -%}
+                              {%- set cur_s = hs_list[1] | float -%}
+                              {%- set diff_raw = ((cur_h - ns_tgt.h) | abs) % 360.0 -%}
+                              {%- set hue_diff = diff_raw if diff_raw <= 180.0 else (360.0 - diff_raw) -%}
+                              {%- set sat_diff = (cur_s - ns_tgt.s) | abs -%}
+                              {%- if sat_diff > 20.0 or (ns_tgt.s >= 20.0 and hue_diff > 15.0) -%}
+                                {%- set ns.missed = ns.missed + [st.entity_id] -%}
+                              {%- endif -%}
+                            {%- endif -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- else -%}
+                        {%- set can_ct = valid_modes and ('color_temp' in modes) -%}
+                        {%- if can_ct -%}
+                          {%- set cm = attrs.get('color_mode') -%}
+                          {%- set cur_k = attrs.get('color_temp_kelvin') -%}
+                          {%- set min_k = attrs.get('min_color_temp_kelvin') -%}
+                          {%- set max_k = attrs.get('max_color_temp_kelvin') -%}
+                          {%- set ns_k = namespace(target_k=ns_tgt.k) -%}
+                          {%- if is_number(min_k) and (min_k is not boolean) -%}
+                            {%- set ns_k.target_k = [ns_k.target_k, min_k | float] | max -%}
+                          {%- endif -%}
+                          {%- if is_number(max_k) and (max_k is not boolean) -%}
+                            {%- set ns_k.target_k = [ns_k.target_k, max_k | float] | min -%}
+                          {%- endif -%}
+                          {%- if cm != 'color_temp'
+                                 or not is_number(cur_k) or (cur_k is boolean)
+                                 or (((cur_k | float) - ns_k.target_k) | abs) > 300.0 -%}
+                            {%- set ns.missed = ns.missed + [st.entity_id] -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {{ {'missed_lights': ns.missed,
+                  'theme_missed': ns.theme_missed,
+                  'lifx_id': lid} }}
+            verify_missed_lights: "{{ verify_status['missed_lights'] }}"
+            verify_theme_missed: "{{ verify_status['theme_missed'] | bool(false) }}"
+
+        - if:
+            - condition: template
+              alias: All commanded lights and LIFX effect verified
+              value_template: >-
+                {{ (verify_missed_lights | length) == 0
+                   and not verify_theme_missed }}
+          then:
+            - stop: >-
+                All commanded lights and LIFX effect verified ({{ 'colour' if
+                eval_in_colour_window else 'white' }}).
+          else:
+            - if:
+                - condition: template
+                  alias: Retry missed targets on checks 1 and 2
+                  value_template: "{{ repeat.index < 3 }}"
+              then:
+                - if:
+                    - condition: template
+                      alias: Inside colour window
+                      value_template: "{{ eval_in_colour_window }}"
+                  then:
+                    - if:
+                        - condition: template
+                          alias: Missed lights need RGB retry
+                          value_template: "{{ (verify_missed_lights | length) > 0 }}"
+                      then:
+                        - action: light.turn_on
+                          # Continue to LIFX retry and next check if a light fails.
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ verify_missed_lights }}"
+                          data:
+                            rgb_color:
+                              - "{{ eval_target_rgb[0] | int }}"
+                              - "{{ eval_target_rgb[1] | int }}"
+                              - "{{ eval_target_rgb[2] | int }}"
+                            brightness_pct: "{{ brightness_pct_val | int(100) }}"
+                        - if:
+                            - condition: template
+                              alias: Re-check controls before LIFX retry
+                              value_template: "{{ verify_theme_missed }}"
+                          then:
+                            - if:
+                                - condition: not
+                                  alias: Automation override is not active or offline after RGB retry
+                                  conditions:
+                                    - condition: state
+                                      entity_id: !input automation_override
+                                      match: any
+                                      state:
+                                        - "on"
+                                        - unknown
+                                        - unavailable
+                                - condition: not
+                                  alias: No blocking entity is active or offline after RGB retry
+                                  conditions:
+                                    - condition: state
+                                      entity_id: !input blocking_entities
+                                      match: any
+                                      state:
+                                        - "on"
+                                        - unknown
+                                        - unavailable
+                              then:
+                                - if:
+                                    - condition: and
+                                      alias: Extra conditions after RGB retry
+                                      conditions: !input extra_conditions
+                                  then: []
+                                  else:
+                                    - stop: Extra conditions failed after RGB retry; no-op.
+                              else:
+                                - stop: >-
+                                    Automation override or blocking entity became active,
+                                    offline, or missing during RGB retry; no-op.
+                    - if:
+                        - condition: template
+                          alias: LIFX effect_move retry needed
+                          value_template: "{{ verify_theme_missed }}"
+                        - condition: state
+                          alias: LIFX light is still on
+                          entity_id: !input lifx_light
+                          state: "on"
+                        - condition: not
+                          alias: LIFX effect is not already running
+                          conditions:
+                            - condition: state
+                              entity_id: !input lifx_light
+                              attribute: effect
+                              state: effect_move
+                      then:
+                        - action: lifx.effect_move
+                          # Continue to next verification check if LIFX fails.
+                          continue_on_error: true
+                          target:
+                            entity_id: !input lifx_light
+                          data:
+                            theme: "{{ eval_target_theme | string }}"
+                            power_on: false
+                  else:
+                    - if:
+                        - condition: template
+                          alias: LIFX effect_stop retry needed
+                          value_template: "{{ verify_theme_missed }}"
+                        - condition: state
+                          alias: LIFX light is still on
+                          entity_id: !input lifx_light
+                          state: "on"
+                      then:
+                        - action: lifx.effect_stop
+                          # Continue to white retry and next check if LIFX fails.
+                          continue_on_error: true
+                          target:
+                            entity_id: !input lifx_light
+                        - if:
+                            - condition: not
+                              alias: Automation override is not active or offline after LIFX effect_stop retry
+                              conditions:
+                                - condition: state
+                                  entity_id: !input automation_override
+                                  match: any
+                                  state:
+                                    - "on"
+                                    - unknown
+                                    - unavailable
+                            - condition: not
+                              alias: No blocking entity is active or offline after LIFX effect_stop retry
+                              conditions:
+                                - condition: state
+                                  entity_id: !input blocking_entities
+                                  match: any
+                                  state:
+                                    - "on"
+                                    - unknown
+                                    - unavailable
+                          then:
+                            - if:
+                                - condition: and
+                                  alias: Extra conditions after LIFX effect_stop retry
+                                  conditions: !input extra_conditions
+                              then: []
+                              else:
+                                - stop: Extra conditions failed after LIFX effect_stop retry; no-op.
+                          else:
+                            - stop: >-
+                                Automation override or blocking entity became active,
+                                offline, or missing during LIFX effect_stop retry; no-op.
+                    - variables:
+                        verify_retry_white_lights: >-
+                          {%- set commanded_lights = eval_on_lights
+                              if (eval_on_lights is iterable and eval_on_lights is not string
+                                  and eval_on_lights is not mapping)
+                              else [] -%}
+                          {%- set tgt_k = white_kelvin_val | float(6500) -%}
+                          {%- set ns = namespace(missed=[]) -%}
+                          {%- for eid in commanded_lights -%}
+                            {%- set st_list = expand([eid]) | list -%}
+                            {%- if (st_list | length) > 0 -%}
+                              {%- set st = st_list[0] -%}
+                              {%- if st.state == 'on' -%}
+                                {%- set attrs = st.attributes | default({}, true) -%}
+                                {%- set modes = attrs.get('supported_color_modes') -%}
+                                {%- set valid_modes = modes is iterable and modes is not string
+                                    and modes is not mapping -%}
+                                {%- if valid_modes and ('color_temp' in modes) -%}
+                                  {%- set cm = attrs.get('color_mode') -%}
+                                  {%- set cur_k = attrs.get('color_temp_kelvin') -%}
+                                  {%- set min_k = attrs.get('min_color_temp_kelvin') -%}
+                                  {%- set max_k = attrs.get('max_color_temp_kelvin') -%}
+                                  {%- set ns_k = namespace(target_k=tgt_k) -%}
+                                  {%- if is_number(min_k) and (min_k is not boolean) -%}
+                                    {%- set ns_k.target_k = [ns_k.target_k, min_k | float] | max -%}
+                                  {%- endif -%}
+                                  {%- if is_number(max_k) and (max_k is not boolean) -%}
+                                    {%- set ns_k.target_k = [ns_k.target_k, max_k | float] | min -%}
+                                  {%- endif -%}
+                                  {%- if cm != 'color_temp'
+                                         or not is_number(cur_k) or (cur_k is boolean)
+                                         or (((cur_k | float) - ns_k.target_k) | abs) > 300.0 -%}
+                                    {%- set ns.missed = ns.missed + [st.entity_id] -%}
+                                  {%- endif -%}
+                                {%- endif -%}
+                              {%- endif -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.missed }}
+                    - if:
+                        - condition: template
+                          alias: Missed lights need white retry
+                          value_template: "{{ (verify_retry_white_lights | length) > 0 }}"
+                      then:
+                        - action: light.turn_on
+                          # Continue to next verification check if a light fails.
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ verify_retry_white_lights }}"
+                          data:
+                            color_temp_kelvin: "{{ white_kelvin_val | int(6500) }}"
+                            brightness_pct: "{{ brightness_pct_val | int(100) }}"
+              else:
+                - action: system_log.write
+                  # Logging failure is non-fatal (assumes the system_log integration is loaded).
+                  continue_on_error: true
+                  data:
+                    level: warning
+                    logger: blueprints.holiday_lights
+                    message: >-
+                      {%- set ns_msg = namespace(parts=[]) -%}
+                      {%- if (verify_missed_lights | length) > 0 -%}
+                        {%- set ns_msg.parts = ns_msg.parts
+                            + ['lights: ' ~ (verify_missed_lights | join(', '))] -%}
+                      {%- endif -%}
+                      {%- if verify_theme_missed -%}
+                        {%- set lifx_name = verify_status['lifx_id']
+                            if verify_status['lifx_id'] else 'lifx_light' -%}
+                        {%- if eval_in_colour_window -%}
+                          {%- set ns_msg.parts = ns_msg.parts
+                              + ["LIFX theme '" ~ eval_target_theme ~ "' on " ~ lifx_name] -%}
+                        {%- else -%}
+                          {%- set ns_msg.parts = ns_msg.parts
+                              + ['LIFX effect_stop on ' ~ lifx_name] -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                      Holiday Lights ({{ 'colour' if eval_in_colour_window else 'white' }})
+                      failed to apply after retries: {{ ns_msg.parts | join('; ') }}.
