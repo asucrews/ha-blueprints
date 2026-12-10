@@ -150,13 +150,16 @@ blueprint:
         verification so manual dimming does not trigger retries; however, a
         manual colour (or white-temperature) change during the check window on a
         light the run commanded may be reverted by a retry.
-      • Registry-UUID `lifx_light`: templates have no function to resolve an
-        entity registry UUID, so if `lifx_light` is configured as a registry
-        UUID, effect verification and effect retries are skipped (with no
+      • Unresolvable or ambiguous registry-UUID `lifx_light`: when `lifx_light`
+        is given as a registry UUID (no state under its own value), the
+        blueprint resolves it to the single `light.*` entity in
+        `device_entities(device_id(uuid))` with the same `config_entry_id`. If
+        zero or multiple `light.*` entities match (unresolvable or ambiguous
+        UUID), effect verification and effect retries are skipped (with no
         warning). While a moving theme is expected, any light whose `effect` is
-        `"effect_move"` is also excluded from the colour check, so a LIFX strip
-        listed in both `lifx_light` (by UUID) and `lights` (by entity ID) gets
-        no RGB retry and no false warning when the theme is running.
+        `"effect_move"` is still excluded from the colour check, so a running
+        strip listed in both `lifx_light` (by UUID) and `lights` (by entity ID)
+        gets no RGB retry and no false warning.
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/holiday_lights/v1/holiday_lights.yaml
   author: asucrews
@@ -797,20 +800,39 @@ actions:
     else:
       - stop: No lights or LIFX light configured; no-op.
 
-  # Resolve lifx_light entity ID string and record at top level whether the
-  # first pass commands lifx.effect_stop (registry UUIDs return false from
-  # is_state() and skip effect verification/retries).
+  # Resolve lifx_light entity ID (when a registry UUID has no state under its
+  # own value, resolve to the unique matching-config-entry light.* entity on
+  # its device; otherwise keep the raw value) and record at top level whether
+  # the first pass commands lifx.effect_stop.
   - variables:
       eval_lifx_id: >-
-        {%- if not (has_lifx_light | bool(false)) -%}
+        {%- set ns_id = namespace(raw='') -%}
+        {%- if has_lifx_light | bool(false) -%}
+          {%- if lifx_light_raw is string -%}
+            {%- set ns_id.raw = lifx_light_raw | trim -%}
+          {%- elif lifx_light_raw is iterable and lifx_light_raw is not mapping -%}
+            {%- set l = lifx_light_raw | select('string') | map('trim') | reject('eq', '') | list -%}
+            {%- set ns_id.raw = l[0] if (l | length) > 0 else '' -%}
+          {%- endif -%}
+        {%- endif -%}
+        {%- if (ns_id.raw | length) == 0 -%}
           {{ '' }}
-        {%- elif lifx_light_raw is string -%}
-          {{ lifx_light_raw | trim }}
-        {%- elif lifx_light_raw is iterable and lifx_light_raw is not mapping -%}
-          {%- set l = lifx_light_raw | select('string') | map('trim') | reject('eq', '') | list -%}
-          {{ l[0] if (l | length) > 0 else '' }}
+        {%- elif (expand([ns_id.raw]) | list | length) > 0 -%}
+          {{ ns_id.raw }}
         {%- else -%}
-          {{ '' }}
+          {%- set dev_id = device_id(ns_id.raw) -%}
+          {%- set ce_id = config_entry_id(ns_id.raw) -%}
+          {%- if dev_id is not none and (dev_id | string | length) > 0 -%}
+            {%- set ns_m = namespace(matches=[]) -%}
+            {%- for eid in device_entities(dev_id) -%}
+              {%- if eid is string and eid.startswith('light.') and config_entry_id(eid) == ce_id -%}
+                {%- set ns_m.matches = ns_m.matches + [eid] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns_m.matches[0] if (ns_m.matches | length) == 1 else ns_id.raw }}
+          {%- else -%}
+            {{ ns_id.raw }}
+          {%- endif -%}
         {%- endif -%}
       eval_lifx_stop_sent: >-
         {{ (not (eval_in_colour_window | bool(false)))
@@ -1032,7 +1054,7 @@ actions:
               eval_light_skip_reason: none_on
 
   # Record at top level whether the first pass commands lifx.effect_move
-  # (registry UUIDs return false from is_state() and skip verification).
+  # (unresolved/ambiguous registry UUIDs return false from is_state() and skip verification).
   - variables:
       eval_lifx_move_sent: >-
         {{ (eval_in_colour_window | bool(false))
@@ -1078,7 +1100,7 @@ actions:
     else:
       - if:
           - condition: template
-            alias: LIFX command ran via unresolvable registry UUID
+            alias: LIFX command ran via unresolvable or ambiguous registry UUID
             value_template: >-
               {{ (has_lifx_light | bool(false))
                  and (lifx_effect_enabled | bool(false))
@@ -1091,8 +1113,8 @@ actions:
             state: "on"
         then:
           - stop: >-
-              LIFX command sent to registry-UUID entity (templates cannot read
-              its state); skipping post-command verification.
+              LIFX command sent to unresolvable or ambiguous registry-UUID
+              entity; skipping post-command verification.
         else:
           - stop: >-
               No configured lights or eligible LIFX light are currently on (or
