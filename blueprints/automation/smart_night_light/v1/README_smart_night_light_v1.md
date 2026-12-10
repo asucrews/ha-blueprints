@@ -4,7 +4,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.5.2`).
+- `smart_night_light.yaml` — automation blueprint (`v1.6.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
@@ -16,6 +16,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
   - `light_entity` supports colour temperature (`'color_temp'` in `supported_color_modes`) with `color_temp_kelvin` within its `min_color_temp_kelvin` to `max_color_temp_kelvin` range; otherwise the automation does nothing.
   - `illuminance_sensor` is at or below `lux_threshold`; `unknown` or `unavailable` illuminance states count as dark. Checked only before switch-on so self-glow while lit never interferes.
   - `enable_entity` is `on` (when configured).
+  - The night gate allows it (`v1.6.0`): when `night_gate_enabled` is on, `night_entity` (default `sun.sun`) must not be `above_horizon`; unknown, unavailable or missing counts as night.
   - `extra_conditions` pass (when configured).
 - **Actions:**
   1. Turns on `light_entity` with `brightness_pct`, `color_temp_kelvin`, and `transition: 1`, anchoring `safety_timeout` (minimum effective `10 s`) at switch-on.
@@ -63,6 +64,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - An external command during an active cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 - Recovery adoption on restart or reload matches the current resolved motion level. A light left on by a cut-off cycle after the brightness or colour helper changed is not adopted and stays on until it is turned off.
 - An always-on helper change during an active run or cooldown is dropped (`mode: single`). The light may then stay on past the window end.
+- The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate also never ends a running cycle and does not apply to the always-on window or recovery.
 
 ## Dashboard Helpers (optional, v1.5.0)
 
@@ -141,6 +143,8 @@ input_number:
 | `safety_timeout` | `duration` | `00:30:00` | Fallback maximum on-time if motion never clears (minimum effective `10 s`) |
 | `safety_timeout_helper` | `input_number` (`min`) | `""` | Optional helper overriding `safety_timeout` (`> 0` and `<= 1440`) |
 | `enable_entity` | `input_boolean` | `""` | Optional enable toggle |
+| `night_gate_enabled` | `boolean` | `false` | Use the night gate: new motion cycles start only when `night_entity` is not `above_horizon` |
+| `night_entity` | `entity` (`sun`) | `sun.sun` | Entity read by the night gate; unknown, unavailable or missing counts as night |
 | `extra_conditions` | `condition` | `[]` | Optional additional conditions |
 | `always_on_enabled` | `boolean` | `false` | Enable the daily always-on window |
 | `always_on_start` | `time` | `21:00:00` | Window start (static fallback; wraps past midnight) |
@@ -153,6 +157,6 @@ input_number:
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.5.2)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.6.0)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.

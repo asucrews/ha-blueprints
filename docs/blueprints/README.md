@@ -13,7 +13,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_transit_room.yaml` | automation | `v2.0.3` | `2026.12.1` | `witb_transit_room.md` |
 | [witb_transit_room v1](../../blueprints/automation/witb_transit_room/v1/witb_transit_room.yaml) (legacy) | automation | `v1.0.1` | `2026.12.1` | `witb_transit_room.md` |
 | `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.1` | `2026.12.1` | `witb_plus_bed_force_occupied.md` |
-| `smart_night_light.yaml` | automation | `v1.5.2` | `2026.12.1` | `smart_night_light.md` |
+| `smart_night_light.yaml` | automation | `v1.6.0` | `2026.12.1` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.1.1` | `2026.12.1` | `light_flash_alert.md` |
 | `device_offline_alert.yaml` | automation | `v1.0.2` | `2026.12.1` | `device_offline_alert.md` |
 | `state_announcement.yaml` | automation | `v1.1.1` | `2026.12.1` | `state_announcement.md` |

@@ -1,5 +1,12 @@
 # CHANGELOG — Smart Night Light
 
+## v1.6.0 — 2026-12-10 — Optional night gate (#57)
+
+- **Added:** Optional night gate in Optional Gating: `night_gate_enabled` ("Use night gate", default off) and `night_entity` (sun entity, default `sun.sun`). When on, a fresh motion cycle (`motion`, or `dark` while motion is `on`) starts only while the night entity is not `above_horizon`. Default behaviour is unchanged.
+- Fails open: an unknown, unavailable, missing or empty night entity counts as night, like unknown illuminance counting as dark.
+- The gate only blocks new turn-ons. A cycle already running finishes normally when night ends; the always-on window and recovery of an already-on light are not gated.
+- **Known limit:** the gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low.
+
 ## v1.5.2 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.

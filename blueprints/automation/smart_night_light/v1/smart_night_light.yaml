@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.5.2)
+  name: Smart Night Light (1.6.0)
   description: |
-    Version: 1.5.2 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.6.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -20,7 +20,8 @@ blueprint:
         target Kelvin within its supported min/max range (otherwise the
         automation does nothing), illuminance is at or below the lux threshold
         (unknown/unavailable counts as dark), the optional enable helper is ON
-        (if configured), and any extra conditions pass.
+        (if configured), the optional night gate allows it (v1.6.0), and any
+        extra conditions pass.
       • Turns the light on to the configured brightness and colour temperature
         with a 1 s transition, then runs a level-based loop until motion has
         been clear ('off') for the configured on-time or the safety timeout
@@ -89,6 +90,16 @@ blueprint:
         or cooldown are dropped (single mode), and recovery of already-on lights
         remains motion/restart/reload only.
 
+    NIGHT GATE (optional, v1.6.0)
+      • Off by default. When "Use night gate" is on, a new motion cycle (motion
+        ON, or the dark-during-motion trigger) starts only while the night
+        entity (default sun.sun) is not above the horizon.
+      • Unknown, unavailable or missing night entity counts as night, so the
+        gate fails open (like unknown illuminance counting as dark).
+      • The gate only blocks new turn-ons. A cycle already running finishes
+        normally when night ends, and the always-on window and recovery of an
+        already-on light are not gated.
+
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
         Per the manual, any hub command pauses the built-in local routine for
@@ -109,6 +120,9 @@ blueprint:
         motion level. A light left on by a cut-off cycle after the brightness
         or colour helper changed is not adopted and stays on until it is turned
         off.
+      • The night gate starts nothing when night begins. If motion and darkness
+        are already on at sunset, the light turns on at the next motion ON; the
+        dark trigger does not fire again while illuminance stays low.
       • An always-on helper change during an active run or cooldown is dropped
         (`mode: single`). The light may then stay on past the window end.
   input:
@@ -310,7 +324,7 @@ blueprint:
     gating:
       name: Optional Gating
       icon: mdi:toggle-switch-outline
-      description: Optional enable switch and extra conditions.
+      description: Optional enable switch, night gate and extra conditions.
       collapsed: true
       input:
         enable_entity:
@@ -322,6 +336,29 @@ blueprint:
           selector:
             entity:
               domain: input_boolean
+              multiple: false
+
+        night_gate_enabled:
+          name: Use night gate
+          description: >
+            When on, a new motion cycle (motion or dark-during-motion) starts
+            only while the night entity is not above the horizon. Does not
+            affect the always-on window, recovery or a cycle already running.
+            Leave off to ignore the time of day.
+          default: false
+          selector:
+            boolean: {}
+
+        night_entity:
+          name: Night entity
+          description: >
+            Sun entity used by the night gate. Night means its state is not
+            above_horizon. Unknown, unavailable or missing counts as night.
+            Only used when "Use night gate" is on.
+          default: sun.sun
+          selector:
+            entity:
+              domain: sun
               multiple: false
 
         extra_conditions:
@@ -446,6 +483,8 @@ variables:
   color_temp_kelvin_input: !input color_temp_kelvin
   color_temp_kelvin_helper: !input color_temp_kelvin_helper
   enable_entity: !input enable_entity
+  night_gate_enabled: !input night_gate_enabled
+  night_entity: !input night_entity
   on_time_input: !input on_time
   on_time_helper: !input on_time_helper
   cooldown_input: !input cooldown
@@ -535,6 +574,12 @@ variables:
     {%- set en = enable_entity | default('', true) -%}
     {{ not (en is string and (en | trim | length > 0))
        or is_state(en | trim, 'on') }}
+  # Fails open: only an above_horizon sun blocks; unknown/unavailable/missing/empty pass.
+  night_ok: >-
+    {%- set ne = night_entity | default('', true) -%}
+    {{ night_gate_enabled != true
+       or not (ne is string and (ne | trim | length > 0))
+       or not is_state(ne | trim, 'above_horizon') }}
   # Ignore lux drops from the light's own glow disappearing right after it turns off.
   light_off_30s: >-
     {%- set l = states[light_entity] -%}
@@ -816,6 +861,9 @@ actions:
                   - condition: template
                     alias: Enabled (if optional enable helper is configured)
                     value_template: "{{ enable_ok }}"
+                  - condition: template
+                    alias: Night (if optional night gate is on)
+                    value_template: "{{ night_ok }}"
                   - condition: and
                     alias: Extra conditions
                     conditions: !input extra_conditions
