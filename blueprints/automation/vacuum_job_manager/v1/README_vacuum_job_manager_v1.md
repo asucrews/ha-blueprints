@@ -4,7 +4,9 @@ This folder contains a Home Assistant automation blueprint that manages vacuum r
 
 ## Files
 
-- `vacuum_job_manager.yaml`: automation blueprint.
+- `vacuum_job_manager.yaml`: automation blueprint (v1.3).
+- `rooms.yaml` and `assign_areas_vacuum.py`: example generator config and area-assignment helper.
+- `CHANGELOG_vacuum_job_manager.md`: version history.
 - `vacuum_job_manager_package_template.yaml`: helper package template for required entities.
 
 ## What It Does
@@ -23,7 +25,7 @@ This folder contains a Home Assistant automation blueprint that manages vacuum r
 
 ## Setup
 
-1. Load helpers from `vacuum_job_manager_package_template.yaml` (or create equivalent helpers manually).
+1. Generate helpers from `vacuum_job_manager_package_template.yaml` with `python3 blueprints/generate_witb_packages_templated.py --rooms "Roomba" --key-suffix _vacuum --template blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml --out packages/vacuum` (or create equivalent helpers manually, including the `canceled` counter).
 2. Create automation from `vacuum_job_manager.yaml` in Home Assistant UI.
 3. Bind:
    - Vacuum entity

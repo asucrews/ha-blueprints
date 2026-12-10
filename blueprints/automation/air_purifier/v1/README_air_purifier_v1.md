@@ -4,7 +4,7 @@
 **Version:** 1.1.2 (see `CHANGELOG_air_purifier.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/air_purifier/v1/air_purifier.yaml`
-**Min HA version:** 2026.1.0
+**Min HA version:** 2026.3.0
 
 ---
 

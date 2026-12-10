@@ -1,15 +1,15 @@
 # Ratgdo 2.5i
 
 Implementation documentation for both `v2` Ratgdo 2.5i blueprints:
-- **`ratgdo_25i.yaml`** (`v2.2.1`) — newer version.
-- **`ratgdo_2.5i.yaml`** (`v2.1.2`) — older version.
+- **`ratgdo_25i.yaml`** (`v2.2.1`) — current version.
+- **`ratgdo_2.5i.yaml`** (`v2.1.2`) — older version, same behaviour.
 
 ## Scope
 
 Single-responsibility garage door mechanics automation for Ratgdo 2.5i devices.
 
 - **Does:** Start an optional auto-close timer when the door opens, cancel the timer on close, auto-close on `timer.finished` when no obstruction is active and bypass is off, restart the timer on obstruction or bypass, cancel auto-close for the current session when the physical wall button is pressed while open, and send optional tagged notifications.
-- **Does not:** Control garage lights or manage room occupancy (pair with WITB+ by wiring a door-status `binary_sensor` into `manual_occupied`).
+- **Does not:** Control garage lights or manage room occupancy (pair with WITB+ through an `input_boolean` that mirrors the door state and is bound to WITB+ `manual_occupied`, which accepts `input_boolean` only).
 - **Documented differences (`v2.2.1` vs `v2.1.2`):** `ratgdo_25i.yaml` (`v2.2.1`) updates `trigger:`/`action:` to plural `triggers:`/`actions:`, renames the `optional_entities` input section to `optional_settings` with section `icon` fields (`mdi:garage`, `mdi:tune`), removes a redundant `timer.cancel` before `timer.start` in the `timer_done` obstruction branch (the timer is already `idle` when `timer.finished` fires), and updates the filename, `source_url`, `name`, and changelog reference (`CHANGELOG_ratgdo_25i.md` vs `CHANGELOG_ratgdo.md`).
 
 ## Source
@@ -46,8 +46,8 @@ Both `ratgdo_25i.yaml` and `ratgdo_2.5i.yaml` expose the same six inputs (the op
 - **Triggers:**
   - `door_opened`: `ratgdo_device` `opening` → `open` — starts `garage_door_timer_helper` (if set) and sends notification (`tag-ratgdo`).
   - `door_closed`: `ratgdo_device` `closing` → `closed` — cancels `garage_door_timer_helper` (if set) and sends notification (`tag-ratgdo`).
-  - `timer_done`: `timer.finished` for `garage_door_timer_helper` — checks `bypass_helper` first (restarts timer + notifies `tag-ratgdo-bypass`), then `obstruction_entity` (restarts timer + notifies `tag-ratgdo-obstruction`), otherwise closes `ratgdo_device`.
-  - `obstruction_found`: `obstruction_entity` `off` → `on` while open — cancels and restarts timer, notifies (`tag-ratgdo-obstruction`).
+  - `timer_done`: `timer.finished` for `garage_door_timer_helper`, only while `ratgdo_device` is `open` or `opening` — checks `bypass_helper` first (restarts timer + notifies `tag-ratgdo-bypass`), then `obstruction_entity` (restarts timer + notifies `tag-ratgdo-obstruction`), otherwise closes `ratgdo_device`.
+  - `obstruction_found`: `obstruction_entity` `off` → `on` while open and `garage_door_timer_helper` is set — cancels and restarts timer, notifies (`tag-ratgdo-obstruction`).
   - `button_pressed`: `button_entity` `off` → `on` while open — cancels timer for this session only, notifies (`tag-ratgdo-button`).
 
 ## Setup Order

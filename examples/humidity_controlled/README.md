@@ -9,14 +9,14 @@ Companion package template:
 ## Files
 
 - `rooms_humidity.example.yaml` — rooms config for the package generator
-- `packages/master_bathroom_humidity_delta.yaml` — rendered package (baseline + delta sensors + tuning helpers)
+- `assign_areas_humidity.py` — assigns areas to the generated entities
 - `master_bathroom_humidity_fan_automation.yaml` — automation example
 
 ## How To Use
 
-1. **Generate the package** (or copy the example package file):
-   - Edit `rooms_humidity.example.yaml` with your rooms and sensor entity IDs
-   - Run: `python generate_witb_packages_templated.py --config rooms_humidity.yaml`
+1. **Generate the package** (there is no pre-rendered package file here):
+   - Copy `rooms_humidity.example.yaml` and edit it with your rooms and sensor entity IDs
+   - Run from the repo root (the config's `template:` path is relative to the config file and does not resolve from here, so pass `--template`): `python3 blueprints/generate_witb_packages_templated.py --config <your copy> --template blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml --out packages/humidity`
    - Copy the output to your HA packages folder
 2. Ensure packages are loaded with `!include_dir_merge_named`.
 3. Copy the automation YAML and update:

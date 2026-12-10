@@ -3,6 +3,8 @@
 Blueprint source:
 - `blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml`
 
+> **Legacy:** this example points at the older `ratgdo_2.5i.yaml` (v2.1.2). The current file is `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml` (v2.2.1) with the same six inputs.
+
 ## Files
 
 - `ratgdo_automation.yaml`

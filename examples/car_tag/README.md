@@ -3,6 +3,8 @@
 Blueprint source:
 - `blueprints/automation/car_tag/v1/car_tag.yaml`
 
+> **Legacy:** this example is written for v1 (1.7.0). The current blueprint is `blueprints/automation/car_tag/v2/car_tag.yaml` (2.1.0), which has different inputs (no `garage_door_status_entity`, `garage_door_timer_helper`, `person_entity` or `close_debounce`); see its README for migration.
+
 ## Files
 
 - `car_tag_automation.yaml`

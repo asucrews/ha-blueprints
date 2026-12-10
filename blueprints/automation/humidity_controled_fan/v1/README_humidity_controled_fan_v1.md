@@ -5,7 +5,7 @@
 **Domain:** automation
 **Path:** `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
 **Author:** asucrews
-**Min HA version:** 2024.4.0
+**Min HA version:** 2026.3.0
 
 ---
 
@@ -135,11 +135,16 @@ then corrects fan state:
 
 ### Generating companion packages
 
+The template needs the room's humidity sensor and fan as tokens (`__HUMIDITY_SENSOR__`, `__FAN_ENTITY__`), set
+under `tokens:` in a rooms config (see `blueprints/README_generate_witb_packages_templated.md`). Use a separate
+`--key-suffix` so the package key does not collide with the room's WITB packages:
+
 ```bash
-python blueprints/generate_witb_packages_templated.py \
-  --rooms "Half Bathroom" \
+python3 blueprints/generate_witb_packages_templated.py \
+  --config humidity_rooms.yaml \
+  --key-suffix _humidity \
   --template blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml \
-  --out blueprints/automation/humidity_controled_fan/v1/packages
+  --out packages/humidity
 ```
 
 By default, the `tuning_helpers` block is omitted and the baseline/delta

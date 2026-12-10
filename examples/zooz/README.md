@@ -5,6 +5,8 @@ Blueprint source:
 
 Supports: ZEN71, ZEN72, ZEN76, ZEN77 (and 800LR variants)
 
+> **Deprecated:** `zooz-all.yaml` is superseded by `zwave_scene_switch.yaml` (see `examples/zwave_scene_switch/`).
+
 ## Files
 
 - `zooz_automation.yaml`

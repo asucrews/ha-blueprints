@@ -3,7 +3,7 @@
 **Blueprint:** `ratgdo_25i.yaml`
 **Version:** 2.2.1 (see `CHANGELOG_ratgdo_25i.md`)
 **Domain:** automation
-**Path:** `blueprints/automation/ratgdo_25i/v2/ratgdo_25i.yaml`
+**Path:** `blueprints/automation/ratgdo/v2/ratgdo_25i.yaml`
 **Author:** asucrews
 **Min HA version:** 2024.6.0
 
@@ -16,9 +16,8 @@ device. Handles auto-close, obstruction safety, bypass, physical button
 session cancel, and notifications.
 
 This blueprint is **single-responsibility** — it manages the door and nothing
-else. Light control and room occupancy are handled externally by a WITB+
-Actions instance, which consumes the garage door's template binary sensor
-(`binary_sensor.garage_main_door_status`) as a `manual_occupied` signal.
+else. Light control and room occupancy are handled externally by WITB+ and
+WITB+ Actions (see "Integration with WITB+" below).
 
 ---
 
@@ -31,7 +30,7 @@ Actions instance, which consumes the garage door's template binary sensor
 | Timer expires, no obstruction, bypass off | Door auto-closes |
 | Timer expires, bypass active | Timer restarts; bypass notification sent |
 | Timer expires, obstruction present | Timer restarts; obstruction notification sent |
-| Obstruction detected while door is open | Timer cancel + restart; obstruction notification sent |
+| Obstruction detected while door is open (timer configured) | Timer cancel + restart; obstruction notification sent |
 | Physical button pressed while door is open | Auto-close cancelled for this session only; notification sent |
 
 ---
@@ -106,11 +105,9 @@ instance. The timer duration is set on the helper itself, not in the blueprint.
 This blueprint does not control lights or manage occupancy. The recommended
 pattern for a WITB+-managed garage room:
 
-1. Add `binary_sensor.garage_main_door_status` to the `manual_occupied` input
-   of the Garage WITB+ Actions instance.
-2. `on` = door open = WITB+ treats the room as occupied (lights on, vacancy
-   timer suppressed).
-3. `off` = door closed = WITB+ starts its normal vacancy timer.
+1. WITB+ `manual_occupied` accepts `input_boolean` helpers only, so a door-status `binary_sensor` cannot be selected there directly. Mirror the door state into an `input_boolean` (for example with a small automation) and add that helper to `manual_occupied` of the garage's WITB+ instance.
+2. `on` = door open = WITB+ treats the room as occupied (vacancy clearing still follows WITB+'s normal exit rules).
+3. `off` = door closed = WITB+ clears occupancy as usual.
 
 This keeps door mechanics and room automation fully decoupled.
 

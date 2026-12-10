@@ -4,7 +4,7 @@
 **Domain:** automation
 **Minimum HA Version:** 2024.6.0
 **Author:** asucrews
-**Source:** [ratgdo_2.5i.yaml](https://raw.githubusercontent.com/asucrews/ha-blueprints/main/automations/ratgdo_2.5i/ratgdo_2.5i.yaml)
+**Source:** [ratgdo_2.5i.yaml](https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/ratgdo/v2/ratgdo_2.5i.yaml)
 
 ---
 
@@ -12,7 +12,9 @@
 
 Door mechanics automation for a garage door controlled by a Ratgdo 2.5i device. Handles auto-close, obstruction safety, bypass, physical button session cancel, and notifications.
 
-This blueprint is **single-responsibility** — it manages the door and nothing else. Light control and room occupancy are handled externally by a WITB+ Actions instance, which consumes the garage door's template binary sensor (`binary_sensor.garage_main_door_status`) as a `manual_occupied` signal.
+This blueprint is **single-responsibility** — it manages the door and nothing else. Light control and room occupancy are handled externally by WITB+ and WITB+ Actions (see "Integration with WITB+" below).
+
+This is the older file (v2.1.2). The current file is `ratgdo_25i.yaml` (v2.2.1, see `README_ratgdo_25i_v2.md`); the two behave the same.
 
 ---
 
@@ -67,9 +69,9 @@ Each event type uses a distinct notification tag, allowing your notification cli
 
 This blueprint does not control lights or manage occupancy directly. The recommended pattern for a WITB+-managed garage room is:
 
-1. Add `binary_sensor.garage_main_door_status` to the `manual_occupied` input of the Garage WITB+ Actions instance
-2. `on` = door open = WITB+ treats the room as occupied (lights on, vacancy timer suppressed)
-3. `off` = door closed = WITB+ starts its normal vacancy timer
+1. WITB+ `manual_occupied` accepts `input_boolean` helpers only, so a door-status `binary_sensor` cannot be selected there directly. Mirror the door state into an `input_boolean` (for example with a small automation) and add that helper to `manual_occupied` of the garage's WITB+ instance.
+2. `on` = door open = WITB+ treats the room as occupied (vacancy clearing still follows WITB+'s normal exit rules).
+3. `off` = door closed = WITB+ clears occupancy as usual.
 
 This keeps door mechanics and room automation fully decoupled.
 

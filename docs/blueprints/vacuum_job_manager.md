@@ -1,9 +1,9 @@
-# Vacuum Job Manager (iRobot) v1
+# Vacuum Job Manager (iRobot) v1.3
 
 ## Scope
 
 - Source blueprint: `blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager.yaml`
-- Blueprint name: `Vacuum Job Manager (iRobot) v1.1 - WITB Override + Lights`
+- Blueprint name: `Vacuum Job Manager - iRobot (1.3)`
 - Domain: `automation`
 - Home Assistant minimum: `2026.3.0`
 
@@ -11,14 +11,22 @@ This blueprint manages vacuum job lifecycle and helper state with iRobot mission
 
 ## Companion File
 
-- Helper package template: `blueprints/automation/vacuum_job_manager/v1/vacuum_job_helpers.yaml`
+- Helper package template: `blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml`
+
+Generate the helpers per vacuum with the shared generator (a direct copy leaves a literal `room_slug` in the entity IDs):
+
+```bash
+python3 blueprints/generate_witb_packages_templated.py --rooms "Roomba" --key-suffix _vacuum --template blueprints/automation/vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml --out packages/vacuum
+```
+
+This writes `packages/vacuum/roomba.yaml` (package key `roomba_vacuum`) with entities named `<slug>_vacjob_*` (for example `input_boolean.roomba_vacjob_enabled`, `counter.roomba_vacjob_canceled`, `timer.roomba_vacjob_watchdog`).
 
 It defines the required helper entities:
 - booleans (`enabled`, `requested`, `active`, `error`)
 - phase `input_select`
 - last start/end `input_datetime`
-- failures `counter`
-- max runtime and baseline `input_number` helpers
+- failures `counter` and canceled `counter`
+- max runtime and the three baseline `input_number` helpers (`base_successful`, `base_failed`, `base_canceled`)
 - run-now `input_button`
 - watchdog `timer`
 
@@ -55,7 +63,8 @@ It defines the required helper entities:
 - `phase_select`
 - `last_start_datetime`
 - `last_end_datetime`
-- `failures_counter`
+- `failures_counter` (failed missions and watchdog force-closes)
+- `canceled_counter` (iRobot-reported canceled missions, added in v1.3)
 - `watchdog_timer`
 - `max_runtime_min`
 - `request_button`
@@ -70,11 +79,11 @@ It defines the required helper entities:
 
 - `use_schedule` (default: `false`)
 - `schedule_time` (default: `10:00:00`)
-- `schedule_days` (default: `mon..fri`)
+- `schedule_days` (default: `mon, tue, wed, thu, fri`)
 
 ### Notifications
 
-- `notify_service` (default: empty)
+- `notify_service` (default: empty; full service name, for example `notify.example_service`, because the value is used as the action as written)
 
 ### v1.1 Integration Controls
 
@@ -93,7 +102,7 @@ It defines the required helper entities:
 
 ## Recommended Setup Order
 
-1. Load/create all helpers from `vacuum_job_helpers.yaml`.
+1. Generate and load the helpers from `vacuum_job_manager_package_template.yaml` (see Companion File), then reload or restart so they exist.
 2. Create automation from blueprint and bind all required entities.
 3. Verify phase transitions and mission-counter completion behavior.
 4. Add optional lights/WITB override/occupancy gating after baseline behavior is stable.

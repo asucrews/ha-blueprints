@@ -21,8 +21,10 @@ cloud cover), absolute lux thresholds are never needed.
 
 Designed for lights that **cannot be controlled directly by Home Assistant**:
 fan-mounted lights, switched outlets on dumb switches, relay-only circuits.
-Writes inferred state to an `input_boolean` consumed by WITB+ Actions as a
-`light_gating_entity`.
+Writes inferred state to an `input_boolean`. WITB+ Actions `light_gating_entity`
+accepts only a `binary_sensor`, so it cannot select this `input_boolean` directly;
+expose it through a template `binary_sensor` first (for example one that mirrors
+`input_boolean.<room_slug>_fan_light_inferred`).
 
 ---
 
@@ -32,8 +34,8 @@ Writes inferred state to an `input_boolean` consumed by WITB+ Actions as a
 
 | Condition | Action |
 |---|---|
-| Delta >= `on_threshold` for `on_for_seconds` | Set `light_boolean` → `on` |
-| Delta <= `off_threshold` for `off_for_seconds` | Set `light_boolean` → `off` |
+| Delta above `on_threshold` (strictly) for `on_for_seconds` | Set `light_boolean` → `on` |
+| Delta below `off_threshold` (strictly) for `off_for_seconds` | Set `light_boolean` → `off` |
 
 ### Sensor restore suppression
 
@@ -59,15 +61,15 @@ then corrects the `light_boolean` against current delta:
 | Input | Domain | Description |
 |---|---|---|
 | `delta_sensor` | `sensor` | Lux above ambient baseline in lx. Produced by companion package template. |
-| `light_boolean` | `input_boolean` | Output boolean tracking inferred light state. Consumed by WITB+ Actions `light_gating_entity`. |
+| `light_boolean` | `input_boolean` | Output boolean tracking inferred light state. Not directly bindable to WITB+ Actions `light_gating_entity` (binary_sensor only); wrap it in a template binary sensor. |
 
 ### Thresholds and timing
 
 | Input | Default | Description |
 |---|---|---|
-| `on_threshold` | `40 lx` | Infer ON when delta reaches this value |
+| `on_threshold` | `40 lx` | Infer ON when delta rises above this value |
 | `on_for_seconds` | `10 s` | Delta must stay above threshold for this long before inferring ON |
-| `off_threshold` | `15 lx` | Infer OFF when delta drops to this value |
+| `off_threshold` | `15 lx` | Infer OFF when delta falls below this value |
 | `off_for_seconds` | `15 s` | Delta must stay below threshold for this long before inferring OFF |
 
 ### Behavior
@@ -133,14 +135,20 @@ then corrects the `light_boolean` against current delta:
 ### Generating companion packages
 
 ```bash
-python blueprints/generate_witb_packages_templated.py \
-  --rooms "Master Bedroom" \
+python3 blueprints/generate_witb_packages_templated.py \
+  --config lux_rooms.yaml \
+  --key-suffix _lux \
   --template blueprints/automation/lux_sensor_sync/v1/lux_sensor_sync_package_template.yaml \
-  --out blueprints/automation/lux_sensor_sync/v1/packages
+  --out packages/lux
 ```
 
+This writes `packages/lux/<slug>.yaml` with `sensor.<slug>_lux_baseline` and
+`sensor.<slug>_lux_delta` (bind the delta to `delta_sensor`). The package does
+not create the inferred-light `input_boolean`; create it yourself.
+
 The generator requires one additional token substitution beyond `room_slug`
-and `Room Friendly Name` — set it in `rooms.yaml` under `tokens:`:
+and `Room Friendly Name`. Set it in the config file (`lux_rooms.yaml`) under the
+room's `tokens:`:
 
 | Token | Example | Description |
 |---|---|---|
@@ -160,11 +168,10 @@ include the `input_boolean` and `input_number` tuning entities (deprecated
 
 ### Deployment note on `template:` syntax
 
-HA packages loaded via `!include_dir_merge_named` do not support the newer
-top-level `template:` list syntax. The trigger-based baseline sensor in this
-template uses `template:` and must be loaded as a regular package file.
-If you encounter issues, move the `template:` block into your main
-`configuration.yaml` or a dedicated include file.
+The trigger-based baseline sensor in this template uses a top-level `template:`
+block, like the other package templates in this repo. If your setup does not
+pick it up from a package, move the `template:` block into `configuration.yaml`
+or a dedicated include file.
 
 ---
 
