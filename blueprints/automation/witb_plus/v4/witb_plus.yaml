@@ -81,7 +81,8 @@ blueprint:
       1. Automation Override ON → automation does nothing (full manual handoff).
       2. Force Occupied ON → pins ON, blocks all clearing including deadlock break.
          Multiple entities supported — any one ON is sufficient.
-      3. Manual Occupied ON → asserts ON, allows normal exit-based clearing.
+      3. Manual Occupied ON → asserts ON and holds it (blocks exit, timeout and
+         failsafe clears); normal clearing resumes once all helpers are OFF.
          Multiple entities supported — any one ON is sufficient.
 
     REQUIRED HELPERS (create one set per room)
@@ -364,7 +365,8 @@ blueprint:
         manual_occupied:
           name: Manual Occupied (optional)
           description: >
-            If ON, asserts occupancy ON but still allows normal exit-based clearing.
+            While any selected helper is ON, occupancy is asserted ON and held: exit, PIR/mmWave
+            timeout and failsafe clears are blocked. Normal clearing resumes once all are OFF.
             Supports multiple helpers — useful for rooms with adjoining spaces (e.g. bedroom
             with an ensuite bathroom, hallway, or closet). Occupancy is asserted if ANY
             of the selected helpers are ON.

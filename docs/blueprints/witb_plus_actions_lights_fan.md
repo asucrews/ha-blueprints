@@ -55,7 +55,7 @@ Only `occupied_effective` is required; everything else has a default.
 ### Lights
 
 - `lights` (default: empty), `auto_tag_lights` (default: empty; needed for a safe OFF).
-- `light_gating_entity` (default: empty): binary sensor that must be ON for lights to turn ON.
+- `light_gating_entity` (default: empty): binary sensor or input_boolean that must be ON for lights to turn ON.
 - `bed_occupied` (default: empty) and `suppress_lights_on_when_in_bed` (default: `true`).
 - `lights_on_script` / `lights_off_script` (default: empty): hook scripts called instead of `light.turn_on` / `light.turn_off`.
 - `transition_on` (default: `1`), `transition_on_night` (default: `3`), `transition_off` (default: `2`).

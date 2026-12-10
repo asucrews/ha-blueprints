@@ -85,7 +85,7 @@ python3 blueprints/generate_witb_packages_templated.py \
 
 - `automation_override` (default: empty): if ON, automation does nothing.
 - `force_occupied` (default: empty, multiple): if any is ON, keeps occupancy ON and blocks all clearing.
-- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy and blocks the exit timer, PIR timeout, mmWave timeout and failsafe clears; normal clearing resumes once all are off. (The blueprint's own input text still says it allows clearing; the logic does not.)
+- `manual_occupied` (default: empty, multiple): if any is ON, asserts occupancy and blocks the exit timer, PIR timeout, mmWave timeout and failsafe clears; normal clearing resumes once all are off.
 
 ### Entry Gating
 

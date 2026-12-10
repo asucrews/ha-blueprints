@@ -4,7 +4,7 @@ Implementation documentation for `lux_sensor_sync.yaml` (`v1.1.1`).
 
 ## Scope
 
-Infers whether an uncontrolled light (such as a fan-mounted light, relay-only circuit, or switched outlet on a dumb switch) is on or off from a lux delta sensor (`delta = max(lux - adaptive_baseline, 0)`), and writes the inferred state to an `input_boolean`. WITB+ Actions `light_gating_entity` accepts only a `binary_sensor`, so expose the boolean through a template binary sensor before using it as a gate.
+Infers whether an uncontrolled light (such as a fan-mounted light, relay-only circuit, or switched outlet on a dumb switch) is on or off from a lux delta sensor (`delta = max(lux - adaptive_baseline, 0)`), and writes the inferred state to an `input_boolean`. WITB+ Actions Lights + Fan `light_gating_entity` accepts an `input_boolean`, so the boolean can be used as a gate directly.
 
 - **Does:** Infer ON when `delta_sensor` stays strictly above `on_threshold` for `on_for_seconds`, infer OFF when it stays strictly below `off_threshold` for `off_for_seconds`, optionally suppress infer-ON right after sensor restore from `unknown`/`unavailable`, and reconcile state 30 seconds after Home Assistant startup.
 - **Does not:** Directly control lights, or validate at load time that `on_threshold > off_threshold`.

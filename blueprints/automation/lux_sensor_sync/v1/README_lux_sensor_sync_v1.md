@@ -21,10 +21,9 @@ cloud cover), absolute lux thresholds are never needed.
 
 Designed for lights that **cannot be controlled directly by Home Assistant**:
 fan-mounted lights, switched outlets on dumb switches, relay-only circuits.
-Writes inferred state to an `input_boolean`. WITB+ Actions `light_gating_entity`
-accepts only a `binary_sensor`, so it cannot select this `input_boolean` directly;
-expose it through a template `binary_sensor` first (for example one that mirrors
-`input_boolean.<room_slug>_fan_light_inferred`).
+Writes inferred state to an `input_boolean`. WITB+ Actions Lights + Fan
+`light_gating_entity` accepts an `input_boolean`, so it can select this one directly
+(for example `input_boolean.<room_slug>_fan_light_inferred`).
 
 ---
 
@@ -61,7 +60,7 @@ then corrects the `light_boolean` against current delta:
 | Input | Domain | Description |
 |---|---|---|
 | `delta_sensor` | `sensor` | Lux above ambient baseline in lx. Produced by companion package template. |
-| `light_boolean` | `input_boolean` | Output boolean tracking inferred light state. Not directly bindable to WITB+ Actions `light_gating_entity` (binary_sensor only); wrap it in a template binary sensor. |
+| `light_boolean` | `input_boolean` | Output boolean tracking inferred light state. Can be bound directly to WITB+ Actions Lights + Fan `light_gating_entity` (accepts `binary_sensor` or `input_boolean`). |
 
 ### Thresholds and timing
 

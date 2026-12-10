@@ -432,7 +432,7 @@ with `no_lights`, `no_fan` and `no_night` (see `blueprints/rooms.md`).
    - `fan_runon_minutes_helper` → `input_number.<slug>_actions_fan_runon_minutes`
    - `fan_on_delay_seconds_helper` → `input_number.<slug>_actions_fan_on_delay_seconds`
    - `blocking_entities` → `input_boolean.<slug>_keep_on` (optional)
-   - `light_gating_entity` → your external lux/sun gate sensor (optional)
+   - `light_gating_entity` → your external lux/sun gate (`binary_sensor` or `input_boolean`, optional)
    - `fan_vacancy_gate_entity` → your external humidity gate sensor (optional)
 4. Verify in Developer Tools → Template that the `occupied_effective` sensor
    transitions correctly before testing lights/fan behavior.
