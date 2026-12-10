@@ -73,8 +73,8 @@ two idempotent open commands can occur. Queue overflow is silent (maximum ten).
 
 ## Migration from v1
 
-Import v2 alongside v1 and change each automation's blueprint path. Keep the BLE
-group, cover, and Node Status inputs. Remove `garage_door_status_entity`,
+Both versions default to `<owner>/car_tag.yaml`, so importing v2 replaces v1 at that path; to keep both, save v2 under a different file name. v2 is not a drop-in: redo each automation's inputs against v2.
+Keep the BLE group, cover, and Node Status inputs. Remove `garage_door_status_entity`,
 `garage_door_timer_helper`, `person_entity`, and `close_debounce`. Remove the old
 open debounce override to get immediate opening. Add the optional HA uptime,
 car-home helper and garage RSSI inputs. Leave time/notify unset to keep defaults.

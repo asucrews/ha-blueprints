@@ -14,7 +14,7 @@ Implementation documentation for `car_tag.yaml`. Two versions exist side by side
   - Changelog: `blueprints/automation/car_tag/v1/CHANGELOG_car_tag.md`
   - Rules: `blueprints/automation/car_tag/v1/rules_car_tag.md`
   - Use cases: `blueprints/automation/car_tag/v1/use_cases_car_tag.md`
-- Example: `examples/car_tag/car_tag_automation.yaml` (written for v1; it does not match v2 inputs)
+- Example: `examples/car_tag/car_tag_automation.yaml` (written for v2)
 
 ## Scope (v2 2.1.0)
 
