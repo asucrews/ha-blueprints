@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.6.0`).
+Implementation documentation for `smart_night_light.yaml` (`v1.7.0`).
 
 ## Source
 
@@ -13,7 +13,7 @@ Implementation documentation for `smart_night_light.yaml` (`v1.6.0`).
 
 Replaces the built-in local motion/darkness routine on a night light with built-in motion and illuminance sensors (e.g. Third Reality 3RSNL02043Z) without requiring any helper entities or packages.
 
-- **Does:** Turn the light on when motion triggers in a dark room (or when the room goes dark while motion is already `on`), keep it on while motion continues, turn it off after motion stays clear for the configured on-time (or when the safety timeout expires), apply a brief post-off cooldown, and preserve manual overrides detected from visible changes in on/off state, brightness, or colour.
+- **Does:** Turn the light on when motion triggers in a dark room (or when the room goes dark while motion is already `on`), keep it on while motion continues, turn it off after motion stays clear for the configured on-time (or when the safety timeout expires), apply a brief post-off cooldown, and preserve detected manual overrides outside the optional flash-correction window described below.
 - **Also (v1.1.0, optional):** Keep the light on at a fixed brightness during a daily always-on window.
 - **Does not:** Manage multi-room chaining, room occupancy helpers, or alert flashes.
 
@@ -28,6 +28,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 | `light_entity` | `entity` (`light`) | required | Night light entity to control |
 | `motion_sensor` | `entity` (`binary_sensor`, `motion`) | required | Motion sensor that triggers and extends the cycle |
 | `illuminance_sensor` | `entity` (`sensor`, `illuminance`) | required | Illuminance sensor checked before turn-on |
+| `coordinate_with_automation` | `entity` (`automation`) | `""` | Optional flash coordination; allows one correction that can overwrite a manual adjustment during the overlap window |
 | `lux_threshold` | `number` (`lx`) | `3` | Fallback maximum illuminance allowed to turn on (`unknown`/`unavailable` counts as dark) |
 | `lux_threshold_helper` | `entity` (`input_number`, `lx`) | `""` | Optional helper overriding `lux_threshold` (`0–1000`) |
 | `brightness_pct` | `number` (`%`) | `30` | Fallback brightness percentage applied on turn-on |
@@ -99,6 +100,20 @@ If the room goes dark while `motion_sensor` is already `on`, template trigger `d
 - Requiring `light_entity` to have been `off` for at least `30 s` prevents a lux drop from the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation) from turning it right back on.
 - The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
 
+## Flash Coordination (v1.7.0, optional)
+
+An empty `coordinate_with_automation` preserves prior behavior. Otherwise, after a motion/recovery or always-on
+start command, an available running coordinator or a valid run timestamp in the preceding 15 seconds qualifies.
+Wait up to 30 seconds for completion, capped by the existing safety deadline and next always-on boundary. On
+successful completion, correct a still-on light outside this run's target tolerance once. Missing/unavailable
+coordinators, off lights, timeouts and expired deadlines skip correction. Window-end cleanup still respects
+ownership if its trigger was dropped while this single-mode run waited.
+
+Manual adjustments made during this brief correction window can be overwritten. No-flash manual changes keep
+the existing behavior. This is best-effort mitigation, not locking: a flash can begin after a check, and late
+commands/reports can still race. There are no retries. Helper-change and handover commands do not start another
+coordination wait.
+
 ## Device Setup Note
 
 Turn off the device's built-in local routine before enabling this automation. Per the manual, any hub command pauses the built-in local routine for 12 hours, so Home Assistant should own the entire cycle rather than mixing device-local triggers with hub commands.
@@ -116,6 +131,6 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.6.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.7.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust fallback `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed, or point any of their optional `*_helper` inputs at `input_number` helpers.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness (or `always_on_brightness_pct_helper`).

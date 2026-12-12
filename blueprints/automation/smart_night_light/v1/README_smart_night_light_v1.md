@@ -4,7 +4,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.6.0`).
+- `smart_night_light.yaml` — automation blueprint (`v1.7.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
@@ -25,7 +25,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
      - Waits via a level-aware template until `motion_sensor` is `off` (or `light_entity` turns `off`), bounded by the remaining `safety_timeout`. Unknown or unavailable motion is never treated as clear, so it holds the light until `safety_timeout` expires.
      - Computes the remaining hold from `motion_sensor`'s `last_changed` (when `off`) and waits up to `min(remaining on_time, remaining safety_timeout)` for `motion_sensor` to leave `off` (`not_to: "off"`) or `light_entity` to turn `off`.
   3. At the end of the cycle, checks whether `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `round(brightness_pct * 2.55)`, and `color_temp_kelvin` within `±60 K` of `color_temp_kelvin`).
-  4. Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise turns `light_entity` off with `transition: 1` and waits `cooldown` before allowing another trigger.
+  4. Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise turns `light_entity` off with `transition: 1` and waits `cooldown` before allowing another trigger. The optional flash-correction window below can overwrite a manual level before this cleanup check.
 
 ## Always-On Window (v1.1.0, optional)
 
@@ -52,6 +52,21 @@ If the room goes dark while `motion_sensor` is already `on` (for example, room l
 - Inside an active always-on window, `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s` turns `light_entity` on at `always_on_brightness_pct` (same as `motion`).
 - Requiring `light_entity` to have been `off` for at least `30 s` ignores lux drops caused by the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation), so it does not turn itself right back on.
 - The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
+
+## Flash Coordination (v1.7.0, optional)
+
+Set `coordinate_with_automation` to an alert/flash automation to mitigate mixed light levels after overlapping
+commands. Leave it empty for the previous behavior. After a motion/recovery or always-on start command, an
+available coordinator qualifies if it is running or its valid `last_triggered` is between 15 seconds before
+that command and the current observation. The run waits up to 30 seconds for the coordinator to finish, capped
+by the safety deadline or next always-on boundary. If the light remains on outside this run's target tolerance,
+it reapplies the target once. Off lights, unavailable coordinators, timeouts and expired deadlines receive no
+correction. Existing ownership checks still decide cleanup, including a window end crossed while waiting.
+
+**Trade-off:** a genuine manual adjustment during that correction window can be overwritten once. Without a
+qualifying flash, manual behavior is unchanged. This is best-effort mitigation, not a lock: a flash starting
+after a check or late device reports can still race. There are no retries, and this does not establish the cause
+of a mixed level. Helper-change and motion-to-always-on handover commands are not new coordination entry points.
 
 ## Device Setup Note
 
@@ -143,6 +158,7 @@ input_number:
 | `safety_timeout` | `duration` | `00:30:00` | Fallback maximum on-time if motion never clears (minimum effective `10 s`) |
 | `safety_timeout_helper` | `input_number` (`min`) | `""` | Optional helper overriding `safety_timeout` (`> 0` and `<= 1440`) |
 | `enable_entity` | `input_boolean` | `""` | Optional enable toggle |
+| `coordinate_with_automation` | `entity` (`automation`) | `""` | Optional bounded flash coordination; can overwrite a manual adjustment during the correction window |
 | `night_gate_enabled` | `boolean` | `false` | Use the night gate: new motion cycles start only when `night_entity` is not `above_horizon` |
 | `night_entity` | `entity` (`sun`) | `sun.sun` | Entity read by the night gate; unknown, unavailable or missing counts as night |
 | `extra_conditions` | `condition` | `[]` | Optional additional conditions |
@@ -157,6 +173,6 @@ input_number:
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.6.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.7.0)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.

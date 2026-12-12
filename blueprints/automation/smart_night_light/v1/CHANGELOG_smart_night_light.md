@@ -1,5 +1,14 @@
 # CHANGELOG — Smart Night Light
 
+## v1.7.0 — 2026-12-12 — Optional flash coordination
+
+- Added `coordinate_with_automation` (default empty). Following motion/recovery and always-on start commands,
+  an available running/recent coordinator permits one target-level correction after it finishes.
+- Wait at most 30 seconds, capped by safety and always-on boundaries. Skip correction after timeout, loss of
+  availability, an off light or an expired deadline; retain ownership-based cleanup at a crossed window end.
+- Explicit trade-off: manual adjustments within a qualifying correction window can be overwritten once.
+  Empty input preserves previous behavior. This is best-effort mitigation; commands and reports can still race.
+
 ## v1.6.0 — 2026-12-10 — Optional night gate (#57)
 
 - **Added:** Optional night gate in Optional Gating: `night_gate_enabled` ("Use night gate", default off) and `night_entity` (sun entity, default `sun.sun`). When on, a fresh motion cycle (`motion`, or `dark` while motion is `on`) starts only while the night entity is not `above_horizon`. Default behaviour is unchanged.
