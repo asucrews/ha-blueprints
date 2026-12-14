@@ -105,7 +105,9 @@ blueprint:
       • After a motion/recovery or always-on start command, an available selected
         automation that is running or started within 15 s before that command
         qualifies for one correction. Wait up to 30 s for it to finish, capped
-        by the motion safety deadline and the next always-on window boundary.
+        by the motion safety deadline and the next always-on window boundary
+        (the always-on path also waits up to 5 s inside that deadline for an
+        asynchronous 'on' report).
       • If the light is still on at a different level, reapply this run's target
         once. A manual adjustment during this short window can be overwritten.
         Off lights, timeouts, unavailable coordinators and expired deadlines
@@ -136,8 +138,15 @@ blueprint:
       • The night gate starts nothing when night begins. If motion and darkness
         are already on at sunset, the light turns on at the next motion ON; the
         dark trigger does not fire again while illuminance stays low.
-      • An always-on helper change during an active run or cooldown is dropped
-        (`mode: single`). The light may then stay on past the window end.
+      • An always-on helper change during an active run, cooldown, or the
+        always-on flash-coordination wait (up to 30 s) is dropped
+        (`mode: single`), and any coordination correction uses the run-start
+        target; a stale level or missed end helper change can leave the light
+        on past the window end.
+      • On a qualifying motion run, the hold loop starts after flash
+        coordination (up to 30 s); if `on_time` is shorter than that wait, the
+        light stays on until coordination finishes or times out (still capped by
+        `safety_timeout` and the next always-on window start).
   input:
     entities:
       name: Devices & Sensors
@@ -792,35 +801,47 @@ actions:
                   - condition: template
                     value_template: "{{ now().timestamp() < (coordination_deadline | float) }}"
                 then:
-                  - wait_template: >-
-                      {{ not has_value(coordinate_with_automation)
-                         or not is_state(light_entity, 'on')
-                         or (state_attr(coordinate_with_automation, 'current') | int(0)) == 0 }}
+                  # Some integrations write 'on' asynchronously; wait up to 5 s inside the deadline before judging light state.
+                  - wait_template: "{{ is_state(light_entity, 'on') or not has_value(coordinate_with_automation) }}"
                     timeout:
-                      seconds: "{{ [(coordination_deadline | float) - now().timestamp(), 0.001] | max }}"
+                      seconds: "{{ [[(coordination_deadline | float) - now().timestamp(), 5] | min, 0.001] | max }}"
                     continue_on_timeout: true
                   - if:
                       - condition: template
                         value_template: >-
-                          {%- set br = state_attr(light_entity, 'brightness') -%}
-                          {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
-                          {{ wait.completed
-                             and now().timestamp() < (coordination_deadline | float)
+                          {{ is_state(light_entity, 'on')
                              and has_value(coordinate_with_automation)
-                             and (state_attr(coordinate_with_automation, 'current') | int(0)) == 0
-                             and is_state(light_entity, 'on')
-                             and not (state_attr(light_entity, 'color_mode') == 'color_temp'
-                                      and is_number(br) and is_number(ct)
-                                      and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                      and ((ct | float) - (target_kelvin | float)) | abs <= 60) }}
+                             and now().timestamp() < (coordination_deadline | float) }}
                     then:
-                      - action: light.turn_on
-                        target:
-                          entity_id: !input light_entity
-                        data:
-                          brightness_pct: "{{ always_on_brightness_pct }}"
-                          color_temp_kelvin: "{{ target_kelvin }}"
-                          transition: 1
+                      - wait_template: >-
+                          {{ not has_value(coordinate_with_automation)
+                             or not is_state(light_entity, 'on')
+                             or (state_attr(coordinate_with_automation, 'current') | int(0)) == 0 }}
+                        timeout:
+                          seconds: "{{ [(coordination_deadline | float) - now().timestamp(), 0.001] | max }}"
+                        continue_on_timeout: true
+                      - if:
+                          - condition: template
+                            value_template: >-
+                              {%- set br = state_attr(light_entity, 'brightness') -%}
+                              {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                              {{ wait.completed
+                                 and now().timestamp() < (coordination_deadline | float)
+                                 and has_value(coordinate_with_automation)
+                                 and (state_attr(coordinate_with_automation, 'current') | int(0)) == 0
+                                 and is_state(light_entity, 'on')
+                                 and not (state_attr(light_entity, 'color_mode') == 'color_temp'
+                                          and is_number(br) and is_number(ct)
+                                          and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                          and ((ct | float) - (target_kelvin | float)) | abs <= 60) }}
+                        then:
+                          - action: light.turn_on
+                            target:
+                              entity_id: !input light_entity
+                            data:
+                              brightness_pct: "{{ always_on_brightness_pct }}"
+                              color_temp_kelvin: "{{ target_kelvin }}"
+                              transition: 1
 
               # The end trigger is dropped by single mode while this branch waits.
               - if:

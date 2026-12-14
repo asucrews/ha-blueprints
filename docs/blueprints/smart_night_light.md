@@ -104,7 +104,8 @@ If the room goes dark while `motion_sensor` is already `on`, template trigger `d
 
 An empty `coordinate_with_automation` preserves prior behavior. Otherwise, after a motion/recovery or always-on
 start command, an available running coordinator or a valid run timestamp in the preceding 15 seconds qualifies.
-Wait up to 30 seconds for completion, capped by the existing safety deadline and next always-on boundary. On
+Wait up to 30 seconds for completion, capped by the existing safety deadline and next always-on boundary (the
+always-on path also waits up to 5 seconds within that deadline for an asynchronous `on` report). On
 successful completion, correct a still-on light outside this run's target tolerance once. Missing/unavailable
 coordinators, off lights, timeouts and expired deadlines skip correction. Window-end cleanup still respects
 ownership if its trigger was dropped while this single-mode run waited.
@@ -124,7 +125,8 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 - An external command during an active motion cycle that restores the exact same brightness and colour temperature (within the matching tolerance) is treated as still automation-owned. A `turn_on` that changes nothing while the light is already on (for example a group "all on" script) also counts as automation-owned, so the light still turns off at the end of the cycle.
 - Recovery adoption on restart or reload matches the current resolved motion level. A light left on by a cut-off cycle after the brightness or colour helper changed is not adopted and stays on until it is turned off.
-- An always-on helper change during an active run or cooldown is dropped (`mode: single`). The light may then stay on past the window end.
+- An always-on helper change during an active run, cooldown, or the always-on flash-coordination wait (up to 30 s) is dropped (`mode: single`), and any coordination correction uses the run-start target; a stale level or missed end helper change can leave the light on past the window end.
+- On a qualifying motion run, the hold loop starts after flash coordination (up to 30 s); if `on_time` is shorter than that wait, the light stays on until coordination finishes or times out (still capped by `safety_timeout` and the next always-on window start).
 - The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate never ends a running cycle and does not apply to the always-on window or recovery.
 
 ## Setup Order

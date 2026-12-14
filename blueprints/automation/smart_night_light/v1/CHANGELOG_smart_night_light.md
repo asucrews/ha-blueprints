@@ -4,9 +4,13 @@
 
 - Added `coordinate_with_automation` (default empty). Following motion/recovery and always-on start commands,
   an available running/recent coordinator permits one target-level correction after it finishes.
-- Wait at most 30 seconds, capped by safety and always-on boundaries. Skip correction after timeout, loss of
-  availability, an off light or an expired deadline; retain ownership-based cleanup at a crossed window end.
-- Explicit trade-off: manual adjustments within a qualifying correction window can be overwritten once.
+- Wait at most 30 seconds, capped by safety and always-on boundaries (the always-on path also waits up to 5 seconds
+  inside that deadline for an asynchronous `on` report). Skip correction after timeout, loss of availability,
+  an off light or an expired deadline; retain ownership-based cleanup at a crossed window end.
+- Explicit trade-off and known limits: manual adjustments within a qualifying correction window can be overwritten once;
+  always-on helper changes during the coordination wait are dropped (`mode: single`), so a stale correction or missed end
+  helper change can leave the light on past window end; and an `on_time` shorter than the coordination wait delays
+  turn-off until coordination finishes or times out (within `safety_timeout` and always-on boundaries).
   Empty input preserves previous behavior. This is best-effort mitigation; commands and reports can still race.
 
 ## v1.6.0 — 2026-12-10 — Optional night gate (#57)

@@ -47,7 +47,8 @@ def expand(text, inputs):
 
 async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", flash="running",
                    age=10, initial="off", mixed=True, change=None, finish=True,
-                   safety=60, concurrent=False, dark=False):
+                   safety=60, concurrent=False, dark=False, delay_on=0, on_time=1,
+                   finish_delay=0.05):
     # Actual HA scheduling is used, including timeout callbacks. Clock offsets place
     # short tests near window boundaries without shortening the production constants.
     real_now = datetime.now(timezone.utc)
@@ -76,6 +77,7 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
         loader.async_setup(hass)
         await trigger_helper.async_setup(hass)
         calls = []
+        delayed_tasks = []
 
         @core.callback
         def service(call):
@@ -87,7 +89,13 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
                               "color_temp_kelvin": int(call.data["color_temp_kelvin"])}
                 if mixed and len(calls) == 1:
                     attributes["brightness"] = 254
-                hass.states.async_set(LIGHT, "on", attributes)
+                if delay_on and len(calls) == 1:
+                    async def delayed_on(attrs=attributes):
+                        await asyncio.sleep(delay_on)
+                        hass.states.async_set(LIGHT, "on", attrs)
+                    delayed_tasks.append(asyncio.create_task(delayed_on()))
+                else:
+                    hass.states.async_set(LIGHT, "on", attributes)
 
         for name in ("turn_on", "turn_off"):
             hass.services.async_register("light", name, service)
@@ -102,7 +110,7 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
                                    "last_triggered": stamp})
         inputs = {"light_entity": LIGHT, "motion_sensor": MOTION, "illuminance_sensor": LUX,
                   "brightness_pct": 20, "color_temp_kelvin": 2200,
-                  "on_time": {"seconds": 1}, "cooldown": {"seconds": 0},
+                  "on_time": {"seconds": on_time}, "cooldown": {"seconds": 0},
                   "safety_timeout": {"seconds": safety}}
         if coordinated:
             inputs["coordinate_with_automation"] = COORDINATOR
@@ -122,7 +130,8 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
                         script_mode=valid["mode"], max_exceeded=valid["max_exceeded"])
 
         async def mutate():
-            await asyncio.sleep(0.05)
+            first_step = delay_on + 0.05 if (delay_on and delay_on < 5 and change in ("off", "manual")) else 0.05
+            await asyncio.sleep(first_step)
             if change == "off":
                 hass.states.async_set(LIGHT, "off", TARGET)
             elif change == "manual":
@@ -137,7 +146,8 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
             if concurrent:
                 await script.async_run(variables, core.Context())
             if finish and flash == "running":
-                await asyncio.sleep(0.05)
+                extra_wait = delay_on + 0.05 if (delay_on and delay_on < 5 and change not in ("off", "manual")) else 0
+                await asyncio.sleep(max(finish_delay, extra_wait))
                 hass.states.async_set(COORDINATOR, "on", {"current": 0, "last_triggered": utcnow()})
 
         mutation = asyncio.create_task(mutate())
@@ -150,13 +160,20 @@ async def scenario(text, *, coordinated=True, trigger="motion", kind="motion", f
                     assert elapsed < 1.5, ("window boundary was delayed", elapsed)
                 elif safety == 10:
                     assert 9.5 < elapsed < 11, ("safety deadline was delayed", elapsed)
+                elif kind == "always_on" and delay_on >= 5:
+                    assert 4.5 < elapsed < 6.5, ("startup wait timeout", elapsed)
                 else:
                     assert 29.5 < elapsed < 31.5, ("coordination timeout", elapsed)
             await mutation
-            return calls, hass.states.get(LIGHT).state
+            return calls, hass.states.get(LIGHT).state, elapsed
         finally:
             if not mutation.done():
                 mutation.cancel()
+            for task in delayed_tasks:
+                if not task.done():
+                    task.cancel()
+            if delayed_tasks:
+                await asyncio.gather(*delayed_tasks, return_exceptions=True)
             await script.async_stop()
             await hass.async_stop()
 
@@ -188,7 +205,7 @@ async def main():
         kw.update(coordinated=False, mixed=False)
         old = await scenario(baseline, **kw)
         new = await scenario(candidate, **kw)
-        assert old == new, (name, old, new)
+        assert old[:2] == new[:2], (name, old, new)
         count += 1
         print("PASS empty-input equivalence", name, services(new), flush=True)
 
@@ -202,11 +219,28 @@ async def main():
         await check(name, ["turn_on"], **kw)
     await check("manual without flash", ["turn_on"], flash="missing", mixed=False, change="manual")
     await check("off during wait", ["turn_on"], change="off")
-    await check("availability lost", ["turn_on"], change="unavailable", finish=False)
-    await check("entity removed", ["turn_on"], change="remove", finish=False)
+    result = await check("availability lost", ["turn_on"], change="unavailable", finish=False)
+    assert result[2] < 2.5, ("availability lost waited too long", result[2])
+    result = await check("entity removed", ["turn_on"], change="remove", finish=False)
+    assert result[2] < 2.5, ("entity removed waited too long", result[2])
     await check("already at target", ["turn_on", "turn_off"], mixed=False)
     result = await check("always-on target", ["turn_on", "turn_on"], kind="always_on")
     assert result[0][-1][1]["brightness_pct"] == 30
+    result = await check("always-on delayed on correction", ["turn_on", "turn_on"], kind="always_on", delay_on=0.1)
+    assert result[0][-1][1]["brightness_pct"] == 30 and result[1] == "on" and result[2] < 2.0, result
+    result = await check("always-on delayed on off-during-wait", ["turn_on"], kind="always_on", delay_on=0.1, change="off")
+    assert result[1] == "off" and result[2] < 2.0, result
+    result = await check("always-on startup wait timeout", ["turn_on"], kind="always_on", delay_on=10.0, finish=False)
+    assert result[1] == "off" and 4.5 < result[2] < 6.5, result
+    result = await check("always-on availability lost during startup", ["turn_on"], kind="always_on", delay_on=10.0, change="unavailable", finish=False)
+    assert result[2] < 1.0, ("always-on availability lost waited too long", result[2])
+    result = await check("always-on entity removed during startup", ["turn_on"], kind="always_on", delay_on=10.0, change="remove", finish=False)
+    assert result[2] < 1.0, ("always-on entity removed waited too long", result[2])
+    await check("always-on delayed on window end preserves mixed", ["turn_on"], kind="ao_end", delay_on=0.1, finish=False)
+    await check("always-on delayed on window end cleanup", ["turn_on", "turn_off"], kind="ao_end", delay_on=0.1, mixed=False, finish=False)
+    await check("always-on window end caps startup wait", ["turn_on"], kind="ao_end", delay_on=2.0, mixed=False, finish=False)
+    result = await check("short on_time turns off after coordination", ["turn_on", "turn_on", "turn_off"], on_time=0.2, finish_delay=0.5)
+    assert 0.45 <= result[2] < 2.0, ("short on_time timing unexpected", result[2])
     await check("accepted manual overwrite", ["turn_on", "turn_on", "turn_off"], change="manual")
     await check("single mode drops second trigger", ["turn_on", "turn_on", "turn_off"], concurrent=True)
     await check("window start deadline", ["turn_on", "turn_on"], kind="handover", mixed=False, finish=False)
