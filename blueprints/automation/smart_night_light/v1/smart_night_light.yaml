@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.8.0)
+  name: Smart Night Light (1.9.0)
   description: |
-    Version: 1.8.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.9.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -60,7 +60,8 @@ blueprint:
       • A motion cycle running when the window starts hands over to the
         always-on brightness instead of turning off.
       • At the window end the light turns off only if it is still at the
-        always-on brightness/colour (manual changes are left alone).
+        always-on brightness/colour (manual changes are left alone, unless
+        "Turn off any level at window end" is on).
       • After a Home Assistant restart or an automation save/reload inside the
         window, the light is turned back on once it is available (v1.2.0).
       • The enable helper also gates the always-on window; lux and extra
@@ -116,6 +117,15 @@ blueprint:
         a check, and command/report ordering can still race. Flash-coordination
         evaluation makes no retry (only the underlying light commands retry).
 
+    WINDOW END (v1.9.0)
+      • Off by default. When "Turn off any level at window end" is on, the
+        always-on window end turns the light off even if its brightness or
+        colour was changed manually during the window (including a window end
+        crossed while a run was waiting).
+      • Home Assistant restarts and automation reloads outside the window keep
+        the owned-only rule so a light turned on manually during the day is
+        not switched off.
+
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
         Per the manual, any hub command pauses the built-in local routine for
@@ -148,6 +158,9 @@ blueprint:
         coordination (up to 30 s); if `on_time` is shorter than that wait, the
         light stays on until coordination finishes or times out (still capped by
         `safety_timeout` and the next always-on window start).
+      • With "Turn off any level at window end" on, if Home Assistant is down
+        across the window end, a manual level stays on until the next window
+        end (restarts and reloads outside the window keep the owned-only rule).
   input:
     entities:
       name: Devices & Sensors
@@ -491,6 +504,18 @@ blueprint:
               domain: input_number
               multiple: false
 
+        always_on_end_turns_off_any:
+          name: Turn off any level at window end
+          description: >
+            When ON, the light turns off at the always-on window end even if its
+            brightness or colour was changed manually during the window. Leave
+            OFF to turn off only when the light is still at the always-on level.
+            Home Assistant restarts and automation reloads outside the window
+            always keep the owned-only rule.
+          default: false
+          selector:
+            boolean: {}
+
 # single ensures an active cycle (which already tracks motion and cooldown) never overlaps or restarts; dropped triggers are intentional.
 mode: single
 max_exceeded: silent
@@ -530,6 +555,7 @@ variables:
   safety_timeout_helper: !input safety_timeout_helper
   always_on_brightness_pct_input: !input always_on_brightness_pct
   always_on_brightness_pct_helper: !input always_on_brightness_pct_helper
+  always_on_end_turns_off_any: !input always_on_end_turns_off_any
   lux_threshold: >-
     {%- set h = lux_threshold_helper | default('', true) -%}
     {%- set raw = states(h | trim) if (h is string and (h | trim | length > 0)) else '' -%}
@@ -831,10 +857,11 @@ actions:
                 {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                 {{ not (always_on_enabled == true and st != en and inw)
                    and is_state(light_entity, 'on')
-                   and state_attr(light_entity, 'color_mode') == 'color_temp'
-                   and is_number(br) and is_number(ct)
-                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                   and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                   and (always_on_end_turns_off_any == true
+                        or (state_attr(light_entity, 'color_mode') == 'color_temp'
+                            and is_number(br) and is_number(ct)
+                            and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                            and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
           - if:
               - condition: template
                 value_template: "{{ ao_ended_cleanup }}"
@@ -856,11 +883,12 @@ actions:
                         {%- set br = state_attr(light_entity, 'brightness') -%}
                         {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                         {{ is_state(light_entity, 'off')
-                           or not (is_state(light_entity, 'on')
-                                   and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                   and is_number(br) and is_number(ct)
-                                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                   and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                           or (always_on_end_turns_off_any != true
+                               and not (is_state(light_entity, 'on')
+                                        and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                        and is_number(br) and is_number(ct)
+                                        and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                        and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                            or repeat.index >= 4 }}
 
           - if:
@@ -938,10 +966,11 @@ actions:
                       {{ not ao_ended_cleanup
                          and now().timestamp() >= (ao_window.end_ts | float)
                          and is_state(light_entity, 'on')
-                         and state_attr(light_entity, 'color_mode') == 'color_temp'
-                         and is_number(br) and is_number(ct)
-                         and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                         and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                         and (always_on_end_turns_off_any == true
+                              or (state_attr(light_entity, 'color_mode') == 'color_temp'
+                                  and is_number(br) and is_number(ct)
+                                  and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                  and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
                 then:
                   - repeat:
                       sequence:
@@ -960,11 +989,12 @@ actions:
                             {%- set br = state_attr(light_entity, 'brightness') -%}
                             {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                             {{ is_state(light_entity, 'off')
-                               or not (is_state(light_entity, 'on')
-                                       and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                       and is_number(br) and is_number(ct)
-                                       and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                       and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                               or (always_on_end_turns_off_any != true
+                                   and not (is_state(light_entity, 'on')
+                                            and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                            and is_number(br) and is_number(ct)
+                                            and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                            and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                                or repeat.index >= 4 }}
 
       # ---- Always-on window helper changed ----
@@ -1076,10 +1106,11 @@ actions:
                   {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                   {{ not (always_on_enabled == true and st != en and inw)
                      and is_state(light_entity, 'on')
-                     and state_attr(light_entity, 'color_mode') == 'color_temp'
-                     and is_number(br) and is_number(ct)
-                     and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                     and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                     and (always_on_end_turns_off_any == true
+                          or (state_attr(light_entity, 'color_mode') == 'color_temp'
+                              and is_number(br) and is_number(ct)
+                              and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                              and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
             then:
               - repeat:
                   sequence:
@@ -1098,11 +1129,12 @@ actions:
                         {%- set br = state_attr(light_entity, 'brightness') -%}
                         {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                         {{ is_state(light_entity, 'off')
-                           or not (is_state(light_entity, 'on')
-                                   and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                   and is_number(br) and is_number(ct)
-                                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                   and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                           or (always_on_end_turns_off_any != true
+                               and not (is_state(light_entity, 'on')
+                                        and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                        and is_number(br) and is_number(ct)
+                                        and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                        and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                            or repeat.index >= 4 }}
 
       # ---- Always-on window end ----
@@ -1113,9 +1145,15 @@ actions:
             value_template: >-
               {{ trigger.id == 'window_end'
                  or (trigger.id in ['ha_start', 'reloaded'] and not in_window) }}
-          # Leave it alone if someone changed brightness/colour during the window.
+          # Leave it alone if someone changed brightness/colour during the window
+          # (unless always_on_end_turns_off_any is enabled for the window_end trigger).
           - condition: template
-            value_template: "{{ owned_always_on }}"
+            value_template: >-
+              {{ owned_always_on
+                 or (trigger.id == 'window_end'
+                     and always_on_end_turns_off_any == true
+                     and always_on_enabled == true
+                     and is_state(light_entity, 'on')) }}
         sequence:
           - repeat:
               sequence:
@@ -1134,12 +1172,13 @@ actions:
                     {%- set br = state_attr(light_entity, 'brightness') -%}
                     {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                     {{ is_state(light_entity, 'off')
-                       or not (always_on_enabled == true
-                               and is_state(light_entity, 'on')
-                               and state_attr(light_entity, 'color_mode') == 'color_temp'
-                               and is_number(br) and is_number(ct)
-                               and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                               and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                       or (not (trigger.id == 'window_end' and always_on_end_turns_off_any == true)
+                           and not (always_on_enabled == true
+                                    and is_state(light_entity, 'on')
+                                    and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                    and is_number(br) and is_number(ct)
+                                    and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                    and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                        or repeat.index >= 4 }}
 
       # ---- Motion cycle (outside the window) ----
@@ -1445,10 +1484,11 @@ actions:
                           {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                           {{ not (always_on_enabled == true and st != en and inw)
                              and is_state(light_entity, 'on')
-                             and state_attr(light_entity, 'color_mode') == 'color_temp'
-                             and is_number(br) and is_number(ct)
-                             and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                             and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                             and (always_on_end_turns_off_any == true
+                                  or (state_attr(light_entity, 'color_mode') == 'color_temp'
+                                      and is_number(br) and is_number(ct)
+                                      and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                      and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
                     then:
                       - repeat:
                           sequence:
@@ -1467,11 +1507,12 @@ actions:
                                 {%- set br = state_attr(light_entity, 'brightness') -%}
                                 {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                                 {{ is_state(light_entity, 'off')
-                                   or not (is_state(light_entity, 'on')
-                                           and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                           and is_number(br) and is_number(ct)
-                                           and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                           and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                                   or (always_on_end_turns_off_any != true
+                                       and not (is_state(light_entity, 'on')
+                                                and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                                and is_number(br) and is_number(ct)
+                                                and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                                and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                                    or repeat.index >= 4 }}
               - stop: Always-on window started; handed over.
 
@@ -1570,10 +1611,11 @@ actions:
                       {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                       {{ not (always_on_enabled == true and st != en and inw)
                          and is_state(light_entity, 'on')
-                         and state_attr(light_entity, 'color_mode') == 'color_temp'
-                         and is_number(br) and is_number(ct)
-                         and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                         and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                         and (always_on_end_turns_off_any == true
+                              or (state_attr(light_entity, 'color_mode') == 'color_temp'
+                                  and is_number(br) and is_number(ct)
+                                  and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                  and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
                 then:
                   - repeat:
                       sequence:
@@ -1592,9 +1634,10 @@ actions:
                             {%- set br = state_attr(light_entity, 'brightness') -%}
                             {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
                             {{ is_state(light_entity, 'off')
-                               or not (is_state(light_entity, 'on')
-                                       and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                       and is_number(br) and is_number(ct)
-                                       and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                       and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                               or (always_on_end_turns_off_any != true
+                                   and not (is_state(light_entity, 'on')
+                                            and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                            and is_number(br) and is_number(ct)
+                                            and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                            and ((ct | float) - (target_kelvin | float)) | abs <= 60))
                                or repeat.index >= 4 }}
