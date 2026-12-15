@@ -26,7 +26,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
      - Computes the remaining hold from `motion_sensor`'s `last_changed` (when `off`) and waits up to `min(remaining on_time, remaining safety_timeout)` for `motion_sensor` to leave `off` (`not_to: "off"`) or `light_entity` to turn `off`.
   3. At the end of the cycle, checks whether `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `round(brightness_pct * 2.55)`, and `color_temp_kelvin` within `±60 K` of `color_temp_kelvin`).
   4. Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise turns `light_entity` off with `transition: 1` and waits `cooldown` before allowing another trigger. The optional flash-correction window below can overwrite a manual level before this cleanup check.
-- **Command guard & retry (`v1.8.0`):** Every `light.turn_on` and `light.turn_off` call sets `continue_on_error: true` so a transient non-response does not stop the run. Each command waits up to `2 s` for `light_entity` to report the expected `on` or `off` state and resends up to 3 times (4 sends total), exiting immediately once the state matches.
+- **Command guard & retry (`v1.8.0`):** Every `light.turn_on` and `light.turn_off` call sets `continue_on_error: true` so a transient non-response does not stop the run. Each command waits up to `2 s` for `light_entity` to report the expected `on` or `off` state and resends up to 3 times (4 sends total), exiting immediately once the state matches. `light.turn_off` retries also stop if live ownership is lost (manual control wins), and always-on `light.turn_on` retries stop if the window ends (turning off an always-on-owned light if `window_end` was dropped while waiting).
 
 ## Always-On Window (v1.1.0, optional)
 
@@ -67,7 +67,7 @@ correction. Existing ownership checks still decide cleanup, including a window e
 
 **Trade-off:** a genuine manual adjustment during that correction window can be overwritten once. Without a
 qualifying flash, manual behavior is unchanged. This is best-effort mitigation, not a lock: a flash starting
-after a check or late device reports can still race. There are no retries, and this does not establish the cause
+after a check or late device reports can still race. Flash-coordination evaluation does not retry (separate from the `v1.8.0` light-command retry), and this does not establish the cause
 of a mixed level. Helper-change and motion-to-always-on handover commands are not new coordination entry points.
 
 ## Device Setup Note
