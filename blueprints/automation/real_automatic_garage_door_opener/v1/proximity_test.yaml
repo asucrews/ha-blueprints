@@ -1,12 +1,13 @@
 blueprint:
-  name: "Proximity Test (1.0.2)"
+  name: "Proximity Test (1.0.3)"
   description: >
-    Version: 1.0.2 — see CHANGELOG_proximity_test.md for full version history.
+    Version: 1.0.3 — see CHANGELOG_proximity_test.md for full version history.
 
     Test blueprint for validating proximity trigger reliability.
     Sends a notification on approach and departure only — no garage
-    door, no Car Tag gate. Supports both proximity domain entities
-    and sensor domain distance entities (e.g. sensor.*_distance).
+    door, no Car Tag gate. Requires a sensor domain distance entity
+    (e.g. sensor.*_distance); legacy proximity-domain entities no longer
+    exist in Home Assistant.
     Remove and replace with the full Proximity Garage Opener blueprint
     once proximity is confirmed stable.
   homeassistant:
@@ -25,9 +26,9 @@ blueprint:
         proximity_entity:
           name: Proximity Distance Entity
           description: >
-            The proximity distance entity for the tracked person. Accepts
-            both proximity domain entities and sensor domain distance
-            entities (e.g. sensor.<person>_distance).
+            The distance sensor entity for the tracked person (e.g.
+            sensor.<person>_distance). A distance sensor is required;
+            old proximity-domain entities no longer exist in Home Assistant.
           selector:
             entity:
               domain:
@@ -109,14 +110,9 @@ variables:
   distance_threshold: !input distance_threshold
   notify_device: !input notify_device
   notify_service: !input notify_service
-  # Resolves distance from either sensor state or proximity attribute
+  # Reads distance from the sensor state (-1 when unknown/unavailable)
   current_distance: >
-    {% set attr = state_attr(proximity_entity, 'distance') %}
-    {% if attr is not none %}
-      {{ attr | float(-1) }}
-    {% else %}
-      {{ states(proximity_entity) | float(-1) }}
-    {% endif %}
+    {{ states(proximity_entity) | float(-1) }}
 
 trigger_variables:
   proximity_entity: !input proximity_entity
@@ -126,15 +122,13 @@ trigger:
   - id: approaching
     platform: template
     value_template: >
-      {% set a = state_attr(proximity_entity, 'distance') -%}
-      {% set d = (a if a is not none else states(proximity_entity)) | float(-1) -%}
+      {% set d = states(proximity_entity) | float(-1) -%}
       {{ 0 <= d <= (distance_threshold | float(0)) }}
 
   - id: departing
     platform: template
     value_template: >
-      {% set a = state_attr(proximity_entity, 'distance') -%}
-      {% set d = (a if a is not none else states(proximity_entity)) | float(-1) -%}
+      {% set d = states(proximity_entity) | float(-1) -%}
       {{ d > (distance_threshold | float(0)) }}
 
 condition:

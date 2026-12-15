@@ -5,6 +5,13 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.0.3] — 2026-12-14 — Drop obsolete proximity-entity distance fallback (#75)
+
+- Removed the `state_attr(proximity_entity, 'distance')` fallback from `current_distance` and both template triggers (`approaching`, `departing`), reading `states(proximity_entity) | float(-1)` directly. Behaviour for sensor-domain distance entities is unchanged (`-1` still represents `unknown`/`unavailable`).
+- Updated blueprint and `proximity_entity` input descriptions to note that a distance sensor is required because legacy `proximity`-domain entities no longer exist in Home Assistant.
+
+---
+
 ## [1.0.2] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
