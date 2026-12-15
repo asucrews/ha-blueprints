@@ -4,13 +4,13 @@ blueprint:
   domain: automation
   author: asucrews
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
-  name: Light Flash Alert (1.1.1)
+  name: Light Flash Alert (1.2.0)
   description: |
-    Version: 1.1.1 — see CHANGELOG_light_flash_alert.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_light_flash_alert.md for full version history.
 
-    Flashes colour-capable lights that are off when any selected binary sensor
-    transitions from 'off' to 'on', choosing the flash colour from an optional
-    alarm control panel and leaving lights that are already on untouched.
+    Flashes colour-capable lights that are off (and optionally lights that are
+    already on) when any selected binary sensor transitions from 'off' to 'on',
+    choosing the flash colour from an optional alarm control panel.
 
     HOW IT WORKS
       • Triggers when any configured binary sensor transitions from 'off' to
@@ -18,44 +18,71 @@ blueprint:
       • Runs in single mode with silent overflow so sensors opening together
         produce one clean flash sequence.
       • Filters the target lights to those currently available (not
-        'unavailable' or 'unknown') and in state 'off' at the start
-        (candidates); stops if none are off. Lights already on when the alert
-        starts (such as active motion cycles or manual lights) are never
-        touched.
+        'unavailable' or 'unknown') and splits them into off-candidates
+        ('off' at start) and, when flash_lights_already_on is enabled, on_set
+        ('on' at start). Stops if no eligible lights remain.
       • Picks the armed colour if an optional alarm control panel is configured
         and its state starts with 'armed_' or is 'triggered', 'arming', or
         'pending'; otherwise (when disarmed, 'unavailable', 'unknown', or no
         panel is configured) uses the disarmed colour.
-      • Repeats flash_count times: computes flash_set (candidates currently
-        'off') and turns them on with rgb_color, flash_brightness_pct, and
-        transition 0 (if non-empty); waits flash_on_time; computes clear_set
-        (candidates currently 'on' whose color_mode is not 'color_temp') and
-        turns them off with transition 0 (if non-empty); and waits flash_gap
-        before the next flash (skipped after the last flash). All light calls
+      • When on_set is non-empty, snapshots each on_set light once before the
+        first pulse via scene.create (snapshot_entities) using a scene ID
+        derived from this automation's entity ID.
+      • Repeats flash_count times: turns on flash_set (off-candidates currently
+        'off' plus remaining on_set lights currently 'on') with rgb_color,
+        flash_brightness_pct, and transition 0; waits flash_on_time; turns off
+        clear_set (off-candidates currently 'on' whose color_mode is not
+        'color_temp') with transition 0 while restoring remaining on_set lights
+        via scene.turn_on (transition 0); and waits flash_gap before the next
+        flash (skipped after the last flash). All light and scene calls
         tolerate errors (continue_on_error) so cleanup proceeds after handled
-        light errors; config errors can still stop the run.
+        errors; config errors can still stop the run.
       • Waits 1 s after the loop, then recomputes clear_set once more and turns
-        off any remaining alert-lit lights (catching lights whose 'on' state
-        was reported late). Because flash_set only turns on 'off' lights and
-        clear_set skips 'color_temp' lights, a motion cycle that starts during
-        a gap drops out automatically once Home Assistant shows the light on
-        in 'color_temp'.
+        off any remaining alert-lit off-candidates (catching lights whose 'on'
+        state was reported late). Because flash_set only turns on 'off'
+        off-candidates and clear_set skips 'color_temp' lights, a motion cycle
+        that starts during a gap drops out automatically once Home Assistant
+        shows the light on in 'color_temp'. on_set lights are excluded from
+        this cleanup.
       • After the final check, repeats confirm_off_retries times (default 2;
         0 disables): waits confirm_off_delay (default 2 s) and sends
-        light.turn_off (transition 0, continue_on_error) to candidates
+        light.turn_off (transition 0, continue_on_error) to off-candidates
         currently 'off', or 'on' in a non-'color_temp' mode, to recover any
-        dropped off command without touching lights now on in 'color_temp'.
+        dropped off command without touching lights now on in 'color_temp' or
+        any on_set light.
+
+    FLASHING ALREADY-ON LIGHTS (v1.2.0)
+      • Off by default (flash_lights_already_on: false behaves identically to
+        1.1.1, leaving already-on lights untouched).
+      • When enabled, available configured lights that are 'on' at alert start
+        (on_set) are snapshotted once before the first pulse, flashed in the
+        alert colour alongside off-candidates, and restored via scene.turn_on
+        (transition 0) at each gap and at the end instead of being turned off.
+      • Before each pulse and each restore, any light in on_set whose state is
+        now 'off' (turned off externally) is dropped from on_set so it is not
+        pulsed or turned back on.
+      • An alert still runs when no off-candidates exist as long as on_set is
+        non-empty.
 
     COMPATIBILITY & REQUIREMENTS
       • Colour mode: rgb_color requires colour-capable lights (for example RGB,
         RGBW, or XY). Colour-temperature-only or dimmable-only lights cannot
         display alert colours.
-      • Pairs with Smart Night Light (1.0.0): no special pairing settings are
-        needed because already-on lights are never flashed, and a motion cycle
+      • Pairs with Smart Night Light: with flash_lights_already_on off
+        (default), already-on lights are never flashed and a motion cycle
         starting during a gap is protected once Home Assistant shows the light
-        on in 'color_temp'.
+        on in 'color_temp'. With flash_lights_already_on on, already-on motion
+        lights pulse and restore via scene.turn_on without receiving an 'off'
+        command.
 
     KNOWN LIMITS
+      • When flash_lights_already_on is enabled, one dynamic scene.* snapshot
+        entity per flashed on-light is created at run time (derived from this
+        automation's entity ID and the light's object ID) and persists until
+        overwritten or Home Assistant restarts.
+      • Any manual brightness or colour change made to an already-on light
+        during the flash sequence is overwritten by the snapshot restore (unless
+        the light was turned off, in which case it is dropped and stays off).
       • A candidate light that someone switches into a colour mode (xy, hs, or
         rgb) during the alert (including the confirm-off window) is turned off
         by the clear or confirm-off step.
@@ -100,13 +127,26 @@ blueprint:
         lights:
           name: Lights
           description: >
-            Colour-capable lights to flash. Only lights that are 'off' when the
-            alert starts are flashed; unavailable, unknown, or already-on lights
-            are left untouched.
+            Colour-capable lights to flash. By default only lights that are
+            'off' when the alert starts are flashed; enable "Flash lights
+            already on" to also flash and restore lights that are already 'on'.
+            Unavailable or unknown lights are always skipped.
           selector:
             entity:
               domain: light
               multiple: true
+
+        flash_lights_already_on:
+          name: Flash lights already on (optional)
+          description: >
+            When ON, available configured lights that are already 'on' when the
+            alert starts are snapshotted before the first pulse, flashed in the
+            alert colour, and restored to their previous state between pulses
+            and at the end instead of being turned off. Leave OFF (default) to
+            leave already-on lights untouched.
+          default: false
+          selector:
+            boolean: {}
 
         alarm_panel:
           name: Alarm control panel (optional)
@@ -236,6 +276,7 @@ variables:
   armed_color: !input armed_color
   flash_count: !input flash_count
   confirm_off_retries: !input confirm_off_retries
+  flash_lights_already_on: !input flash_lights_already_on
 
 triggers:
   - trigger: state
@@ -251,13 +292,17 @@ actions:
         {{ items | select('string') | map('trim') | reject('eq', '') | unique | select('has_value') | list }}
 
   - variables:
+      flash_already_on: "{{ flash_lights_already_on | default(false) | bool(false) }}"
       candidates: "{{ available_lights | select('is_state', 'off') | list }}"
+      on_set: >-
+        {{ (available_lights | select('is_state', 'on') | reject('in', candidates) | list)
+           if flash_already_on else [] }}
 
   - if:
       - condition: template
-        value_template: "{{ (candidates | length) == 0 }}"
+        value_template: "{{ (candidates | length) == 0 and (on_set | length) == 0 }}"
     then:
-      - stop: No available off lights to flash.
+      - stop: No available lights to flash.
 
   - variables:
       is_armed: >-
@@ -272,12 +317,39 @@ actions:
   - variables:
       flash_color: >-
         {{ ((armed_color if (is_armed | bool(false)) else disarmed_color) | list) | map('int') | list }}
+      auto_id_slug: >-
+        {%- set raw = this.entity_id.split('.', 1)[-1]
+              if (this is defined and this.entity_id is defined and this.entity_id is string and (this.entity_id | trim | length > 0))
+              else 'default' -%}
+        {%- set slug = raw | slugify -%}
+        {{ slug if (slug | length > 0) else 'default' }}
+
+  # Snapshot already-on lights once before the first pulse so restore uses pre-alert attributes, not the alert colour.
+  - if:
+      - condition: template
+        value_template: "{{ (on_set | length) > 0 }}"
+    then:
+      - repeat:
+          for_each: "{{ on_set }}"
+          sequence:
+            - variables:
+                snapshot_scene_id: "{{ ('lfa_' ~ auto_id_slug ~ '_' ~ repeat.item.split('.', 1)[-1]) | slugify }}"
+            - action: scene.create
+              # A snapshot failure on one light must not block remaining snapshots or flashing.
+              continue_on_error: true
+              data:
+                scene_id: "{{ snapshot_scene_id }}"
+                snapshot_entities:
+                  - "{{ repeat.item }}"
 
   - repeat:
       count: "{{ [flash_count | int(3), 0] | max }}"
       sequence:
         - variables:
-            flash_set: "{{ candidates | select('is_state', 'off') | list }}"
+            on_set: "{{ on_set | reject('is_state', 'off') | list }}"
+            flash_set: >-
+              {{ (candidates | select('is_state', 'off') | list)
+                 + (on_set | select('is_state', 'on') | list) }}
         - if:
             - condition: template
               value_template: "{{ (flash_set | length) > 0 }}"
@@ -306,6 +378,26 @@ actions:
               continue_on_error: true
               target:
                 entity_id: "{{ clear_set }}"
+              data:
+                transition: 0
+        - variables:
+            # Drop lights turned off externally so we never restore them back on.
+            on_set: "{{ on_set | reject('is_state', 'off') | list }}"
+            restore_scenes: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for entity in (on_set | select('is_state', 'on') | list) -%}
+                {%- set ns.items = ns.items + ['scene.' ~ (('lfa_' ~ auto_id_slug ~ '_' ~ entity.split('.', 1)[-1]) | slugify)] -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - if:
+            - condition: template
+              value_template: "{{ (restore_scenes | length) > 0 }}"
+          then:
+            - action: scene.turn_on
+              # A restore failure must not stop off-candidate cleanup or subsequent flashes.
+              continue_on_error: true
+              target:
+                entity_id: "{{ restore_scenes }}"
               data:
                 transition: 0
         - if:
