@@ -25,9 +25,15 @@ blueprint:
         and its state starts with 'armed_' or is 'triggered', 'arming', or
         'pending'; otherwise (when disarmed, 'unavailable', 'unknown', or no
         panel is configured) uses the disarmed colour.
-      • When on_set is non-empty, snapshots each on_set light once before the
-        first pulse via scene.create (snapshot_entities) using a scene ID
-        derived from this automation's entity ID.
+      • When on_set is non-empty, deletes any stale dynamic snapshot scene for
+        each (this.entity_id, light) pair (scene.delete, continue_on_error),
+        skips any light whose scene slot could not be cleared, snapshots each
+        remaining light once before the first pulse via scene.create
+        (snapshot_entities) using a SHA-256 scene ID derived from the full
+        (this.entity_id, light entity_id) pair, and keeps in on_set only lights
+        whose snapshot scene is confirmed to exist for that light (dropping any
+        failed snapshot so it stays steady and untouched). Stops if no eligible
+        lights remain.
       • Repeats flash_count times: turns on flash_set (off-candidates currently
         'off' plus remaining on_set lights currently 'on') with rgb_color,
         flash_brightness_pct, and transition 0; waits flash_on_time; turns off
@@ -55,9 +61,12 @@ blueprint:
       • Off by default (flash_lights_already_on: false behaves identically to
         1.1.1, leaving already-on lights untouched).
       • When enabled, available configured lights that are 'on' at alert start
-        (on_set) are snapshotted once before the first pulse, flashed in the
-        alert colour alongside off-candidates, and restored via scene.turn_on
+        (on_set) have any prior dynamic snapshot scene deleted, are freshly
+        snapshotted once before the first pulse, are flashed in the alert colour
+        alongside off-candidates, and are restored via scene.turn_on
         (transition 0) at each gap and at the end instead of being turned off.
+        Any light whose snapshot scene cannot be cleared or freshly created is
+        dropped from on_set before pulsing and left steady and untouched.
       • Before each pulse and each restore, any light in on_set whose state is
         now 'off' (turned off externally) is dropped from on_set so it is not
         pulsed or turned back on.
@@ -68,6 +77,11 @@ blueprint:
       • Colour mode: rgb_color requires colour-capable lights (for example RGB,
         RGBW, or XY). Colour-temperature-only or dimmable-only lights cannot
         display alert colours.
+      • Scene integration: flash_lights_already_on requires the scene integration
+        (scene.create, scene.turn_on, and scene.delete) to be loaded; it is
+        included in standard Home Assistant configurations via default_config:
+        or scene:. If unavailable or if a snapshot fails, already-on lights are
+        dropped safely and left untouched while off-candidates still flash.
       • Pairs with Smart Night Light: with flash_lights_already_on off
         (default), already-on lights are never flashed and a motion cycle
         starting during a gap is protected once Home Assistant shows the light
@@ -77,9 +91,10 @@ blueprint:
 
     KNOWN LIMITS
       • When flash_lights_already_on is enabled, one dynamic scene.* snapshot
-        entity per flashed on-light is created at run time (derived from this
-        automation's entity ID and the light's object ID) and persists until
-        overwritten or Home Assistant restarts.
+        entity per flashed on-light is created at run time (using an
+        unambiguous SHA-256 hash of the full automation and light entity IDs,
+        deleted and recreated each run) and persists until the next run or
+        Home Assistant restarts.
       • Any manual brightness or colour change made to an already-on light
         during the flash sequence is overwritten by the snapshot restore (unless
         the light was turned off, in which case it is dropped and stays off).
@@ -317,30 +332,84 @@ actions:
   - variables:
       flash_color: >-
         {{ ((armed_color if (is_armed | bool(false)) else disarmed_color) | list) | map('int') | list }}
-      auto_id_slug: >-
-        {%- set raw = this.entity_id.split('.', 1)[-1]
-              if (this is defined and this.entity_id is defined and this.entity_id is string and (this.entity_id | trim | length > 0))
-              else 'default' -%}
-        {%- set slug = raw | slugify -%}
-        {{ slug if (slug | length > 0) else 'default' }}
+      auto_entity_id: >-
+        {{ this.entity_id | trim
+           if (this is defined and this.entity_id is defined and this.entity_id is string and (this.entity_id | trim | length > 0))
+           else 'default' }}
+      snapshot_scenes: >-
+        {%- set ns = namespace(map={}) -%}
+        {%- for entity in on_set -%}
+          {# Hash the full (automation, light) entity-ID pair with '|' (invalid in HA entity IDs) to prevent cross-instance collisions while staying a valid slug. #}
+          {%- set sid = 'lfa_' ~ ((auto_entity_id ~ '|' ~ entity) | sha256) -%}
+          {%- set ns.map = ns.map | combine({entity: sid}) -%}
+        {%- endfor -%}
+        {{ ns.map }}
 
   # Snapshot already-on lights once before the first pulse so restore uses pre-alert attributes, not the alert colour.
   - if:
       - condition: template
         value_template: "{{ (on_set | length) > 0 }}"
     then:
+      # Delete any existing prior scene first so a failed scene.create cannot leave a stale scene behind.
       - repeat:
-          for_each: "{{ on_set }}"
+          for_each: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for entity in on_set -%}
+              {%- if states['scene.' ~ snapshot_scenes[entity]] is not none -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
           sequence:
-            - variables:
-                snapshot_scene_id: "{{ ('lfa_' ~ auto_id_slug ~ '_' ~ repeat.item.split('.', 1)[-1]) | slugify }}"
-            - action: scene.create
-              # A snapshot failure on one light must not block remaining snapshots or flashing.
+            - action: scene.delete
               continue_on_error: true
-              data:
-                scene_id: "{{ snapshot_scene_id }}"
-                snapshot_entities:
-                  - "{{ repeat.item }}"
+              target:
+                entity_id: "{{ 'scene.' ~ snapshot_scenes[repeat.item] }}"
+      - variables:
+          # Drop lights whose scene slot still exists after delete (e.g. non-dynamic scene or delete failure).
+          on_set: >-
+            {%- set ns = namespace(items=[]) -%}
+            {%- for entity in on_set -%}
+              {%- if states['scene.' ~ snapshot_scenes[entity]] is none -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ (on_set | length) > 0 }}"
+        then:
+          - repeat:
+              for_each: "{{ on_set }}"
+              sequence:
+                - action: scene.create
+                  # A snapshot failure on one light must not block remaining snapshots or flashing.
+                  continue_on_error: true
+                  data:
+                    scene_id: "{{ snapshot_scenes[repeat.item] }}"
+                    snapshot_entities:
+                      - "{{ repeat.item }}"
+          - variables:
+              # Only flash and restore lights whose snapshot scene is confirmed present for this entity.
+              on_set: >-
+                {%- set ns = namespace(items=[]) -%}
+                {%- for entity in on_set -%}
+                  {%- set sc = 'scene.' ~ snapshot_scenes[entity] -%}
+                  {%- set sc_entities = state_attr(sc, 'entity_id') -%}
+                  {%- if states[sc] is not none
+                         and states(sc) != 'unavailable'
+                         and sc_entities is iterable
+                         and sc_entities is not string
+                         and (sc_entities | list) == [entity] -%}
+                    {%- set ns.items = ns.items + [entity] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.items }}
+      - if:
+          - condition: template
+            value_template: "{{ (candidates | length) == 0 and (on_set | length) == 0 }}"
+        then:
+          - stop: No available lights to flash.
 
   - repeat:
       count: "{{ [flash_count | int(3), 0] | max }}"
@@ -386,7 +455,7 @@ actions:
             restore_scenes: >-
               {%- set ns = namespace(items=[]) -%}
               {%- for entity in (on_set | select('is_state', 'on') | list) -%}
-                {%- set ns.items = ns.items + ['scene.' ~ (('lfa_' ~ auto_id_slug ~ '_' ~ entity.split('.', 1)[-1]) | slugify)] -%}
+                {%- set ns.items = ns.items + ['scene.' ~ snapshot_scenes[entity]] -%}
               {%- endfor -%}
               {{ ns.items }}
         - if:

@@ -5,7 +5,7 @@
 - Added optional `flash_lights_already_on` boolean input (default `false` — preserves `1.1.1` behaviour exactly).
 - When `flash_lights_already_on` is `true`:
   - Splits `available_lights` at alert start into off-candidates (`candidates`, `off` at start) and `on_set` (`on` at start); proceeds as long as either `candidates` or `on_set` is non-empty.
-  - Snapshots each light in `on_set` once before the first pulse via `scene.create` (`snapshot_entities`) into a per-light dynamic scene `scene.lfa_<automation_slug>_<light_object_id>` derived from `this.entity_id` so separate instances never collide.
+  - Deletes any prior dynamic snapshot scene (`scene.delete`, `continue_on_error: true`), snapshots each remaining light in `on_set` once before the first pulse via `scene.create` (`snapshot_entities`) into a per-light dynamic scene `scene.lfa_<sha256>` derived from the full `(this.entity_id, light entity_id)` pair so separate instances never collide, and keeps in `on_set` only lights whose fresh snapshot scene is confirmed present for that light (dropping failed snapshots so those lights stay steady and untouched; requires the `scene` integration from `default_config:` or `scene:`).
   - Pulses both `candidates` (currently `off`) and `on_set` (currently `on`) to the alert colour together.
   - Between pulses and at the end of the final pulse, turns off `clear_set` (off-candidates) as before while restoring remaining `on_set` lights via `scene.turn_on` (`transition: 0`, `continue_on_error: true`) — never turning `on_set` lights off.
   - Drops any light from `on_set` whose state becomes `off` before a pulse or restore (turned off externally) so it is not pulsed or turned back on; excludes `on_set` from the `1 s` post-loop cleanup and `confirm_off_retries`.
