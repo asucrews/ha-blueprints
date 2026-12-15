@@ -5,6 +5,12 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.0] — 2026-12-15 — Narrow proximity_entity selector to sensor domain (#77)
+
+- Narrowed the `proximity_entity` input selector from `[proximity, sensor]` to `sensor` only; legacy `proximity`-domain entities no longer exist in Home Assistant.
+
+---
+
 ## [1.0.3] — 2026-12-14 — Drop obsolete proximity-entity distance fallback (#75)
 
 - Removed the `state_attr(proximity_entity, 'distance')` fallback from `current_distance` and both template triggers (`approaching`, `departing`), reading `states(proximity_entity) | float(-1)` directly. Behaviour for sensor-domain distance entities is unchanged (`-1` still represents `unknown`/`unavailable`).
