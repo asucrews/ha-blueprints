@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.2'
+  name: 'WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.3'
   description: |
-    Version: 1.0.2 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+    Version: 1.0.3 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind a
     Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
@@ -1152,6 +1152,7 @@ sequence:
             data:
               brightness_pct: '{{ _brightness_pct }}'
               transition: '{{ _transition }}'
+            continue_on_error: true
     default: []
   - choose:
       - conditions:
@@ -1192,6 +1193,7 @@ sequence:
                   data:
                     brightness_pct: '{{ _brightness_pct }}'
                     transition: '{{ _transition }}'
+                  continue_on_error: true
                 - choose:
                     - conditions:
                         - condition: template
@@ -1249,6 +1251,7 @@ sequence:
                           data:
                             brightness_pct: '{{ _brightness_pct }}'
                             transition: '{{ _transition }}'
+                          continue_on_error: true
                   default: []
     default: []
   - variables:
