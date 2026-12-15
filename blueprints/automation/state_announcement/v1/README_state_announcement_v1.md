@@ -4,7 +4,7 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
 
 ## Files
 
-- `state_announcement.yaml` — automation blueprint (`v1.1.1`).
+- `state_announcement.yaml` — automation blueprint (`v1.2.0`).
 - `CHANGELOG_state_announcement.md` — version history.
 
 ## What the Blueprint Does
@@ -23,10 +23,14 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
   - **Phone notifications second (when `notify_switch` is not `off` and at least one recipient resolves):**
     - Resolves recipients as the deduplicated union (preserving order) of `mobile_app` devices carrying `notify_label` and devices in `notify_device` (non-`mobile_app` devices on `notify_label` are skipped).
     - Computes the list of ambiguous `mobile_app` device-name slugs across all `mobile_app` devices (`integration_entities('mobile_app') | map('device_id') | reject('none') | unique`) and skips any recipient whose slug appears more than once (other recipients still receive the alert). Companion device names must be unique after `slugify` because duplicate slugs share one `notify.mobile_app_<slug>` action; to fix a collision, rename the device in the Companion app (**Settings > Companion app > device name**) and restart the app.
-    - Sends the selected message input (`message_a` or `message_b`, rendered as a string directly inside the single `data:` mapping template rather than via `announcement_message`) as a normal-priority notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (falling back to the monitored entity's `friendly_name`, or its entity ID if `friendly_name` is missing/empty), `tag: announce-<entity_id>` (for example `announce-lock.front_door`), `group: state-announcements`, `channel: State announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`.
+    - Sends the selected message input (`message_a` or `message_b`, rendered as a string directly inside the single `data:` mapping template rather than via `announcement_message`) as a Companion app notification (`continue_on_error: true` per device) via `notify.mobile_app_<device name | slugify>` using `notify_title` (falling back to the monitored entity's `friendly_name`, or its entity ID if `friendly_name` is missing/empty), `tag: announce-<entity_id>` (for example `announce-lock.front_door`), `group: state-announcements`, `clickAction: entityId:<entity>`, and `url: /?more-info-entity-id=<entity>`. By default (`urgent_notifications` off), uses `channel: State announcements` at normal priority; when `urgent_notifications` is on, uses `channel: State announcements (urgent)` and adds `importance: high`, `ttl: 0`, `priority: high`, and `push: {interruption-level: time-sensitive}`.
     - Only use devices that receive Companion app notifications; a device without push support stops the remaining sends for that alert.
+  - **Speaker verification and retry third (when `speaker_switch` is not `off` and `speaker_verify` is on):**
+    - Runs after phone notifications so the wait never delays phone delivery.
+    - Waits up to `speaker_verify_timeout` seconds (`continue_on_timeout: true`) for any entity in `media_player` to enter `playing`.
+    - If the wait times out without completing (`not wait.completed`), repeats the same `tts.speak` call once (`continue_on_error: true`) for the matched branch (at most two speaks per announcement).
   - **Channel switches:** Leaving `speaker_switch` or `notify_switch` empty keeps that channel always enabled. A channel is skipped only when its switch state is `off` (`unknown` or `unavailable` still runs).
-- **Mode (`single`):** Matches the single-run mode of the original lock/door automations; any trigger arriving while a run is actively executing is dropped rather than queued.
+- **Mode (`queued`, `max: 5`, `max_exceeded: silent`):** Queues overlapping transitions arriving during a speaker-verify wait instead of dropping them; runs with `speaker_verify` off still complete without waiting.
 
 ## Deliberate Differences from Unconverted Automations
 
@@ -46,16 +50,19 @@ Speaks a configurable TTS announcement via `tts.speak` and/or sends Home Assista
 | `tts_entity` | `entity` (`tts`) | required | TTS engine entity (e.g. `tts.piper`) |
 | `media_player` | `entity` (`media_player`, multiple) | required | Media player(s) or speaker group |
 | `cache` | `boolean` | `true` | Whether to cache generated TTS audio |
+| `speaker_verify` | `boolean` | `false` | Wait for a target media player to enter `playing` and repeat `tts.speak` once on timeout |
+| `speaker_verify_timeout` | `number` (`seconds`) | `10` | Seconds (`3`–`30`) to wait for `playing` before retrying `tts.speak` |
 | `notify_label` | `label` | `""` | Optional label whose `mobile_app` devices receive notifications (names must be unique after `slugify`) |
 | `notify_device` | `device` (`mobile_app`, multiple) | `[]` | Optional Companion app devices to notify (combined with `notify_label`; names must be unique after `slugify`) |
 | `notify_title` | `text` | `""` | Optional notification title (falls back to entity's `friendly_name`, or entity ID) |
+| `urgent_notifications` | `boolean` | `false` | Send high-priority / time-sensitive phone notifications on `State announcements (urgent)` |
 | `speaker_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable speakers |
 | `notify_switch` | `entity` (`input_boolean`) | `""` | Optional switch (e.g. `input_boolean.example`) to enable/disable phone notifications |
 | `extra_conditions` | `condition` | `[]` | Optional gating conditions (e.g. quiet hours) |
 
 ## Setup
 
-1. Create an automation from `State Announcement (1.1.1)` in the Home Assistant UI (or YAML).
+1. Create an automation from `State Announcement (1.2.0)` in the Home Assistant UI (or YAML).
 2. Choose `entity`, set `state_a` and `message_a` (and optionally `state_b` and `message_b`).
-3. Choose `tts_entity`, `media_player`, and `cache`.
-4. Optionally configure `notify_label`, `notify_device`, `notify_title`, `speaker_switch`, `notify_switch`, and `extra_conditions`.
+3. Choose `tts_entity`, `media_player`, and `cache` (and optionally enable `speaker_verify` and `speaker_verify_timeout`).
+4. Optionally configure `notify_label`, `notify_device`, `notify_title`, `urgent_notifications`, `speaker_switch`, `notify_switch`, and `extra_conditions`.

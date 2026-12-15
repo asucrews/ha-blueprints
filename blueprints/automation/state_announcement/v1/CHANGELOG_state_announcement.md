@@ -1,5 +1,17 @@
 # CHANGELOG — State Announcement
 
+## v1.2.0 — 2026-12-14 — Urgent phone delivery and speaker playback verify/retry (#72)
+
+Add optional urgent phone notification delivery and optional speaker playback verification with one retry, keeping existing default behaviour unchanged.
+
+- Added **`urgent_notifications`** boolean input (default `false`) in **Phone notifications**:
+  - When `false` (default), sends normal-priority notifications on channel `State announcements` (identical to `v1.1.1`).
+  - When `true`, adds `importance: high`, `ttl: 0`, `priority: high`, and `push: {interruption-level: time-sensitive}` and switches the Android channel to `State announcements (urgent)` so Android creates a high-importance channel instead of reusing the existing normal-importance channel.
+- Added **`speaker_verify`** (boolean, default `false`) and **`speaker_verify_timeout`** (number in seconds, default `10`, range `3`–`30`) inputs in **Text-to-Speech Output**:
+  - When `speaker_verify` is enabled (and speakers are enabled via `speaker_switch`), runs after phone notifications so waiting never delays phone delivery: waits up to `speaker_verify_timeout` seconds (`continue_on_timeout: true`) for any entity in `media_player` to report `playing`.
+  - If the wait times out without completing (`not wait.completed`), repeats the same `tts.speak` call once (`continue_on_error: true`) for the matched branch (`a` or `b`) — at most two speaks per announcement.
+- Changed concurrency mode from `single` to `queued` (`max: 5`, `max_exceeded: silent`) so a second state transition arriving during a speaker-verify wait is queued in order instead of dropped.
+
 ## v1.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
