@@ -1,5 +1,11 @@
 # CHANGELOG — Smart Night Light
 
+## v1.8.0 — 2026-12-14 — Guard and retry light commands (#64)
+
+- Light commands (`light.turn_on` / `light.turn_off`) no longer stop the run when a device does not respond (`continue_on_error: true`).
+- Each light command is resent up to 3 times (4 sends total), `2 s` apart, until the light reports the expected `on` or `off` state (stopping as soon as the state matches).
+- **Known limit:** the retry check verifies `on`/`off` state only, not brightness or colour temperature. A `light.turn_on` on an already-on light (a motion-to-always-on handover or an always-on helper update) passes after one send even if the level change failed, and downstream ownership checks treat the unchanged level as manual.
+
 ## v1.7.0 — 2026-12-12 — Optional flash coordination
 
 - Added `coordinate_with_automation` (default empty). Following motion/recovery and always-on start commands,
