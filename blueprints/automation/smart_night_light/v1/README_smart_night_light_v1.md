@@ -4,7 +4,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.7.0`).
+- `smart_night_light.yaml` — automation blueprint (`v1.8.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
@@ -26,6 +26,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
      - Computes the remaining hold from `motion_sensor`'s `last_changed` (when `off`) and waits up to `min(remaining on_time, remaining safety_timeout)` for `motion_sensor` to leave `off` (`not_to: "off"`) or `light_entity` to turn `off`.
   3. At the end of the cycle, checks whether `light_entity` is still `on` and at the automation's target state (`color_mode == 'color_temp'`, brightness within `±3` of `round(brightness_pct * 2.55)`, and `color_temp_kelvin` within `±60 K` of `color_temp_kelvin`).
   4. Any visible change in on/off, brightness, or colour is treated as a manual override and left alone; otherwise turns `light_entity` off with `transition: 1` and waits `cooldown` before allowing another trigger. The optional flash-correction window below can overwrite a manual level before this cleanup check.
+- **Command guard & retry (`v1.8.0`):** Every `light.turn_on` and `light.turn_off` call sets `continue_on_error: true` so a transient non-response does not stop the run. Each command waits up to `2 s` for `light_entity` to report the expected `on` or `off` state and resends up to 3 times (4 sends total), exiting immediately once the state matches. `light.turn_off` retries also stop if live ownership is lost (manual control wins), and always-on `light.turn_on` retries stop if the window ends (turning off an always-on-owned light if `window_end` was dropped while waiting).
 
 ## Always-On Window (v1.1.0, optional)
 
@@ -66,7 +67,7 @@ correction. Existing ownership checks still decide cleanup, including a window e
 
 **Trade-off:** a genuine manual adjustment during that correction window can be overwritten once. Without a
 qualifying flash, manual behavior is unchanged. This is best-effort mitigation, not a lock: a flash starting
-after a check or late device reports can still race. There are no retries, and this does not establish the cause
+after a check or late device reports can still race. Flash-coordination evaluation does not retry (separate from the `v1.8.0` light-command retry), and this does not establish the cause
 of a mixed level. Helper-change and motion-to-always-on handover commands are not new coordination entry points.
 
 ## Device Setup Note
@@ -82,6 +83,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - An always-on helper change during an active run, cooldown, or the always-on flash-coordination wait (up to 30 s) is dropped (`mode: single`), and any coordination correction uses the run-start target; a stale level or missed end helper change can leave the light on past the window end.
 - On a qualifying motion run, the hold loop starts after flash coordination (up to 30 s); if `on_time` is shorter than that wait, the light stays on until coordination finishes or times out (still capped by `safety_timeout` and the next always-on window start).
 - The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate also never ends a running cycle and does not apply to the always-on window or recovery.
+- Command retry checks `on`/`off` state only, not brightness or colour temperature. A `light.turn_on` that changes level on an already-on light (such as a motion-to-always-on handover or an always-on helper update) passes the check after one send even if the level change failed; downstream ownership logic then sees a non-target level and treats it as manual.
 
 ## Dashboard Helpers (optional, v1.5.0)
 
@@ -175,6 +177,6 @@ input_number:
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.7.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.8.0)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.

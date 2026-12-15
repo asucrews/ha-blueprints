@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.7.0`).
+Implementation documentation for `smart_night_light.yaml` (`v1.8.0`).
 
 ## Source
 
@@ -56,6 +56,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 ## Behavior
 
 - **Mode:** `single` with `max_exceeded: silent` — ensures an active cycle and its post-off cooldown never overlap or restart (ongoing motion is tracked inside the loop, dropped triggers are intentional, and a window start during the cycle or cooldown is handled at handover or after cooldown).
+- **Command guard & retry (`v1.8.0`):** Every `light.turn_on` and `light.turn_off` call sets `continue_on_error: true` so a non-responsive device does not abort the run, waits up to `2 s` for `light_entity` to reach the expected `on` or `off` state, and resends up to 3 times (at most 4 sends), stopping early as soon as the state matches. `light.turn_off` retries also stop if live ownership is lost (manual control wins), and always-on `light.turn_on` retries stop if the window ends (turning off an always-on-owned light if `window_end` was dropped while waiting).
 - **Helper resolution (`v1.5.0`):** Each of the 7 tunable settings resolves at run start in top-level `variables` from its optional `input_number` helper when the helper input is a non-empty string, `states(helper)` is numeric, and the value is within the valid range (and within `min_color_temp_kelvin`..`max_color_temp_kelvin` for `color_temp_kelvin_helper`); otherwise it falls back to the typed input. Duration helpers (`on_time_helper`, `safety_timeout_helper` in minutes; `cooldown_helper` in seconds) are converted to seconds via `to_sec`.
 - **Triggers:** `motion_sensor` transitions to `on` (`motion`); numeric `illuminance_sensor` stays `<= resolved lux_threshold` (live-read from `lux_threshold_helper` when configured and valid) for `3 s` (`dark`); `state_changed` events for `always_on_brightness_pct_helper` and `color_temp_kelvin_helper` (`ao_setting_changed`); always-on window start/end template triggers (`window_start`, `window_end`); Home Assistant start (`ha_start`); `automation_reloaded` event (`reloaded`). Actions dispatch on trigger id via `choose`.
 - **Motion-cycle conditions** (outside the always-on window, on `motion`, or on `dark` while `motion_sensor` is `on` and `light_entity` has been `off` for at least `30 s`):
@@ -112,7 +113,7 @@ ownership if its trigger was dropped while this single-mode run waited.
 
 Manual adjustments made during this brief correction window can be overwritten. No-flash manual changes keep
 the existing behavior. This is best-effort mitigation, not locking: a flash can begin after a check, and late
-commands/reports can still race. There are no retries. Helper-change and handover commands do not start another
+commands/reports can still race. Flash-coordination evaluation does not retry (only the underlying light commands retry in `v1.8.0`). Helper-change and handover commands do not start another
 coordination wait.
 
 ## Device Setup Note
@@ -128,11 +129,12 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - An always-on helper change during an active run, cooldown, or the always-on flash-coordination wait (up to 30 s) is dropped (`mode: single`), and any coordination correction uses the run-start target; a stale level or missed end helper change can leave the light on past the window end.
 - On a qualifying motion run, the hold loop starts after flash coordination (up to 30 s); if `on_time` is shorter than that wait, the light stays on until coordination finishes or times out (still capped by `safety_timeout` and the next always-on window start).
 - The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate never ends a running cycle and does not apply to the always-on window or recovery.
+- Command retry checks `on`/`off` state only, not brightness or colour temperature. A `light.turn_on` that changes level on an already-on light (such as a motion-to-always-on handover or an always-on helper update) passes the check after one send even if the level change failed; downstream ownership logic then sees a non-target level and treats it as manual.
 
 ## Setup Order
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.7.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.8.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust fallback `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed, or point any of their optional `*_helper` inputs at `input_number` helpers.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness (or `always_on_brightness_pct_helper`).

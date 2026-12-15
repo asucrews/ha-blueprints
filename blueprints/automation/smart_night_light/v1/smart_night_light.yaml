@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.7.0)
+  name: Smart Night Light (1.8.0)
   description: |
-    Version: 1.7.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.8.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -113,7 +113,8 @@ blueprint:
         Off lights, timeouts, unavailable coordinators and expired deadlines
         receive no correction. Normal ownership checks still govern cleanup.
       • This is best-effort mitigation, not a lock: another flash can start after
-        a check, and command/report ordering can still race. No retry is made.
+        a check, and command/report ordering can still race. Flash-coordination
+        evaluation makes no retry (only the underlying light commands retry).
 
     DEVICE SETUP NOTE
       • Turn off the device's built-in local routine before using this blueprint.
@@ -778,13 +779,89 @@ actions:
             value_template: "{{ is_state(light_entity, 'off') or owned_motion }}"
           - variables:
               coordination_command_ts: "{{ now().timestamp() }}"
-          - action: light.turn_on
-            target:
-              entity_id: !input light_entity
-            data:
-              brightness_pct: "{{ always_on_brightness_pct }}"
-              color_temp_kelvin: "{{ target_kelvin }}"
-              transition: 1
+          - repeat:
+              sequence:
+                - action: light.turn_on
+                  target:
+                    entity_id: !input light_entity
+                  data:
+                    brightness_pct: "{{ always_on_brightness_pct }}"
+                    color_temp_kelvin: "{{ target_kelvin }}"
+                    transition: 1
+                  continue_on_error: true
+                - wait_template: "{{ is_state(light_entity, 'on') }}"
+                  timeout: { seconds: 2 }
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: >-
+                    {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                    {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                    {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                    {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                    {%- set n = now() -%}
+                    {%- set st = today_at(s) -%}
+                    {%- set en = today_at(e) -%}
+                    {%- if st < en -%}
+                      {%- set inw = st <= n < en -%}
+                    {%- else -%}
+                      {%- set inw = n >= st or n < en -%}
+                    {%- endif -%}
+                    {{ is_state(light_entity, 'on')
+                       or not (always_on_enabled == true and st != en and inw)
+                       or repeat.index >= 4 }}
+
+          # Cover a window_end trigger dropped by mode: single while the turn_on loop waited.
+          # Evaluated once here so the coordination cleanup below stays mutually exclusive.
+          - variables:
+              ao_ended_cleanup: >-
+                {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                {%- set n = now() -%}
+                {%- set st = today_at(s) -%}
+                {%- set en = today_at(e) -%}
+                {%- if st < en -%}
+                  {%- set inw = st <= n < en -%}
+                {%- else -%}
+                  {%- set inw = n >= st or n < en -%}
+                {%- endif -%}
+                {%- set br = state_attr(light_entity, 'brightness') -%}
+                {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                {{ not (always_on_enabled == true and st != en and inw)
+                   and is_state(light_entity, 'on')
+                   and state_attr(light_entity, 'color_mode') == 'color_temp'
+                   and is_number(br) and is_number(ct)
+                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                   and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+          - if:
+              - condition: template
+                value_template: "{{ ao_ended_cleanup }}"
+            then:
+              - repeat:
+                  sequence:
+                    - action: light.turn_off
+                      target:
+                        entity_id: !input light_entity
+                      data:
+                        transition: 1
+                      continue_on_error: true
+                    - wait_template: "{{ is_state(light_entity, 'off') }}"
+                      timeout: { seconds: 2 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: >-
+                        {%- set br = state_attr(light_entity, 'brightness') -%}
+                        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                        {{ is_state(light_entity, 'off')
+                           or not (is_state(light_entity, 'on')
+                                   and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                   and is_number(br) and is_number(ct)
+                                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                   and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                           or repeat.index >= 4 }}
 
           - if:
               - condition: template
@@ -835,13 +912,22 @@ actions:
                                           and ((br | float) - (ao_target_brightness | float)) | abs <= 3
                                           and ((ct | float) - (target_kelvin | float)) | abs <= 60) }}
                         then:
-                          - action: light.turn_on
-                            target:
-                              entity_id: !input light_entity
-                            data:
-                              brightness_pct: "{{ always_on_brightness_pct }}"
-                              color_temp_kelvin: "{{ target_kelvin }}"
-                              transition: 1
+                          - repeat:
+                              sequence:
+                                - action: light.turn_on
+                                  target:
+                                    entity_id: !input light_entity
+                                  data:
+                                    brightness_pct: "{{ always_on_brightness_pct }}"
+                                    color_temp_kelvin: "{{ target_kelvin }}"
+                                    transition: 1
+                                  continue_on_error: true
+                                - wait_template: "{{ is_state(light_entity, 'on') }}"
+                                  timeout: { seconds: 2 }
+                                  continue_on_timeout: true
+                              until:
+                                - condition: template
+                                  value_template: "{{ is_state(light_entity, 'on') or repeat.index >= 4 }}"
 
               # The end trigger is dropped by single mode while this branch waits.
               - if:
@@ -849,18 +935,37 @@ actions:
                     value_template: >-
                       {%- set br = state_attr(light_entity, 'brightness') -%}
                       {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
-                      {{ now().timestamp() >= (ao_window.end_ts | float)
+                      {{ not ao_ended_cleanup
+                         and now().timestamp() >= (ao_window.end_ts | float)
                          and is_state(light_entity, 'on')
                          and state_attr(light_entity, 'color_mode') == 'color_temp'
                          and is_number(br) and is_number(ct)
                          and ((br | float) - (ao_target_brightness | float)) | abs <= 3
                          and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
                 then:
-                  - action: light.turn_off
-                    target:
-                      entity_id: !input light_entity
-                    data:
-                      transition: 1
+                  - repeat:
+                      sequence:
+                        - action: light.turn_off
+                          target:
+                            entity_id: !input light_entity
+                          data:
+                            transition: 1
+                          continue_on_error: true
+                        - wait_template: "{{ is_state(light_entity, 'off') }}"
+                          timeout: { seconds: 2 }
+                          continue_on_timeout: true
+                      until:
+                        - condition: template
+                          value_template: >-
+                            {%- set br = state_attr(light_entity, 'brightness') -%}
+                            {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                            {{ is_state(light_entity, 'off')
+                               or not (is_state(light_entity, 'on')
+                                       and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                       and is_number(br) and is_number(ct)
+                                       and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                       and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                               or repeat.index >= 4 }}
 
       # ---- Always-on window helper changed ----
       - alias: Always-on window - helper changed
@@ -919,13 +1024,86 @@ actions:
               {{ owned_always_on_old
                  and ((old_ao_brightness_pct | float) != (always_on_brightness_pct | float)
                       or (old_target_kelvin | int) != (target_kelvin | int)) }}
-          - action: light.turn_on
-            target:
-              entity_id: !input light_entity
-            data:
-              brightness_pct: "{{ always_on_brightness_pct }}"
-              color_temp_kelvin: "{{ target_kelvin }}"
-              transition: 1
+          - repeat:
+              sequence:
+                - action: light.turn_on
+                  target:
+                    entity_id: !input light_entity
+                  data:
+                    brightness_pct: "{{ always_on_brightness_pct }}"
+                    color_temp_kelvin: "{{ target_kelvin }}"
+                    transition: 1
+                  continue_on_error: true
+                - wait_template: "{{ is_state(light_entity, 'on') }}"
+                  timeout: { seconds: 2 }
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: >-
+                    {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                    {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                    {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                    {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                    {%- set n = now() -%}
+                    {%- set st = today_at(s) -%}
+                    {%- set en = today_at(e) -%}
+                    {%- if st < en -%}
+                      {%- set inw = st <= n < en -%}
+                    {%- else -%}
+                      {%- set inw = n >= st or n < en -%}
+                    {%- endif -%}
+                    {{ is_state(light_entity, 'on')
+                       or not (always_on_enabled == true and st != en and inw)
+                       or repeat.index >= 4 }}
+
+          # Cover a window_end trigger dropped by mode: single while the turn_on loop waited.
+          - if:
+              - condition: template
+                value_template: >-
+                  {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                  {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                  {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                  {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                  {%- set n = now() -%}
+                  {%- set st = today_at(s) -%}
+                  {%- set en = today_at(e) -%}
+                  {%- if st < en -%}
+                    {%- set inw = st <= n < en -%}
+                  {%- else -%}
+                    {%- set inw = n >= st or n < en -%}
+                  {%- endif -%}
+                  {%- set br = state_attr(light_entity, 'brightness') -%}
+                  {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                  {{ not (always_on_enabled == true and st != en and inw)
+                     and is_state(light_entity, 'on')
+                     and state_attr(light_entity, 'color_mode') == 'color_temp'
+                     and is_number(br) and is_number(ct)
+                     and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                     and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+            then:
+              - repeat:
+                  sequence:
+                    - action: light.turn_off
+                      target:
+                        entity_id: !input light_entity
+                      data:
+                        transition: 1
+                      continue_on_error: true
+                    - wait_template: "{{ is_state(light_entity, 'off') }}"
+                      timeout: { seconds: 2 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: >-
+                        {%- set br = state_attr(light_entity, 'brightness') -%}
+                        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                        {{ is_state(light_entity, 'off')
+                           or not (is_state(light_entity, 'on')
+                                   and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                   and is_number(br) and is_number(ct)
+                                   and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                   and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                           or repeat.index >= 4 }}
 
       # ---- Always-on window end ----
       # Also on restart/reload outside the window: a missed window end (window enabled only).
@@ -939,11 +1117,30 @@ actions:
           - condition: template
             value_template: "{{ owned_always_on }}"
         sequence:
-          - action: light.turn_off
-            target:
-              entity_id: !input light_entity
-            data:
-              transition: 1
+          - repeat:
+              sequence:
+                - action: light.turn_off
+                  target:
+                    entity_id: !input light_entity
+                  data:
+                    transition: 1
+                  continue_on_error: true
+                - wait_template: "{{ is_state(light_entity, 'off') }}"
+                  timeout: { seconds: 2 }
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: >-
+                    {%- set br = state_attr(light_entity, 'brightness') -%}
+                    {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                    {{ is_state(light_entity, 'off')
+                       or not (always_on_enabled == true
+                               and is_state(light_entity, 'on')
+                               and state_attr(light_entity, 'color_mode') == 'color_temp'
+                               and is_number(br) and is_number(ct)
+                               and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                               and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                       or repeat.index >= 4 }}
 
       # ---- Motion cycle (outside the window) ----
       - alias: Motion cycle
@@ -996,13 +1193,22 @@ actions:
           # No-op when adopting a light already at the motion level.
           - variables:
               coordination_command_ts: "{{ now().timestamp() }}"
-          - action: light.turn_on
-            target:
-              entity_id: !input light_entity
-            data:
-              brightness_pct: "{{ brightness_pct }}"
-              color_temp_kelvin: "{{ target_kelvin }}"
-              transition: 1
+          - repeat:
+              sequence:
+                - action: light.turn_on
+                  target:
+                    entity_id: !input light_entity
+                  data:
+                    brightness_pct: "{{ brightness_pct }}"
+                    color_temp_kelvin: "{{ target_kelvin }}"
+                    transition: 1
+                  continue_on_error: true
+                - wait_template: "{{ is_state(light_entity, 'on') }}"
+                  timeout: { seconds: 2 }
+                  continue_on_timeout: true
+              until:
+                - condition: template
+                  value_template: "{{ is_state(light_entity, 'on') or repeat.index >= 4 }}"
 
           # Anchor the safety timeout at switch-on so repeated motion extensions stay bounded.
           - variables:
@@ -1052,13 +1258,22 @@ actions:
                                       and ((br | float) - (target_brightness | float)) | abs <= 3
                                       and ((ct | float) - (target_kelvin | float)) | abs <= 60) }}
                     then:
-                      - action: light.turn_on
-                        target:
-                          entity_id: !input light_entity
-                        data:
-                          brightness_pct: "{{ brightness_pct }}"
-                          color_temp_kelvin: "{{ target_kelvin }}"
-                          transition: 1
+                      - repeat:
+                          sequence:
+                            - action: light.turn_on
+                              target:
+                                entity_id: !input light_entity
+                              data:
+                                brightness_pct: "{{ brightness_pct }}"
+                                color_temp_kelvin: "{{ target_kelvin }}"
+                                transition: 1
+                              continue_on_error: true
+                            - wait_template: "{{ is_state(light_entity, 'on') }}"
+                              timeout: { seconds: 2 }
+                              continue_on_timeout: true
+                          until:
+                            - condition: template
+                              value_template: "{{ is_state(light_entity, 'on') or repeat.index >= 4 }}"
 
           # Level-based motion hold: wait_template handles already-off motion (short pulses) and
           # never treats unknown/unavailable as clear; a missed edge only costs one extra pass.
@@ -1179,24 +1394,118 @@ actions:
                   - condition: template
                     value_template: "{{ still_owned }}"
                 then:
-                  - action: light.turn_on
-                    target:
-                      entity_id: !input light_entity
-                    data:
-                      brightness_pct: "{{ always_on_brightness_pct }}"
-                      color_temp_kelvin: "{{ target_kelvin }}"
-                      transition: 1
+                  - repeat:
+                      sequence:
+                        - action: light.turn_on
+                          target:
+                            entity_id: !input light_entity
+                          data:
+                            brightness_pct: "{{ always_on_brightness_pct }}"
+                            color_temp_kelvin: "{{ target_kelvin }}"
+                            transition: 1
+                          continue_on_error: true
+                        - wait_template: "{{ is_state(light_entity, 'on') }}"
+                          timeout: { seconds: 2 }
+                          continue_on_timeout: true
+                      until:
+                        - condition: template
+                          value_template: >-
+                            {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                            {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                            {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                            {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                            {%- set n = now() -%}
+                            {%- set st = today_at(s) -%}
+                            {%- set en = today_at(e) -%}
+                            {%- if st < en -%}
+                              {%- set inw = st <= n < en -%}
+                            {%- else -%}
+                              {%- set inw = n >= st or n < en -%}
+                            {%- endif -%}
+                            {{ is_state(light_entity, 'on')
+                               or not (always_on_enabled == true and st != en and inw)
+                               or repeat.index >= 4 }}
+                  # Cover a window_end trigger dropped by mode: single while the turn_on loop waited.
+                  - if:
+                      - condition: template
+                        value_template: >-
+                          {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                          {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                          {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                          {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                          {%- set n = now() -%}
+                          {%- set st = today_at(s) -%}
+                          {%- set en = today_at(e) -%}
+                          {%- if st < en -%}
+                            {%- set inw = st <= n < en -%}
+                          {%- else -%}
+                            {%- set inw = n >= st or n < en -%}
+                          {%- endif -%}
+                          {%- set br = state_attr(light_entity, 'brightness') -%}
+                          {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                          {{ not (always_on_enabled == true and st != en and inw)
+                             and is_state(light_entity, 'on')
+                             and state_attr(light_entity, 'color_mode') == 'color_temp'
+                             and is_number(br) and is_number(ct)
+                             and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                             and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                    then:
+                      - repeat:
+                          sequence:
+                            - action: light.turn_off
+                              target:
+                                entity_id: !input light_entity
+                              data:
+                                transition: 1
+                              continue_on_error: true
+                            - wait_template: "{{ is_state(light_entity, 'off') }}"
+                              timeout: { seconds: 2 }
+                              continue_on_timeout: true
+                          until:
+                            - condition: template
+                              value_template: >-
+                                {%- set br = state_attr(light_entity, 'brightness') -%}
+                                {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                                {{ is_state(light_entity, 'off')
+                                   or not (is_state(light_entity, 'on')
+                                           and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                           and is_number(br) and is_number(ct)
+                                           and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                           and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                                   or repeat.index >= 4 }}
               - stop: Always-on window started; handed over.
 
           - if:
               - condition: template
                 value_template: "{{ still_owned }}"
             then:
-              - action: light.turn_off
-                target:
-                  entity_id: !input light_entity
-                data:
-                  transition: 1
+              - repeat:
+                  sequence:
+                    - action: light.turn_off
+                      target:
+                        entity_id: !input light_entity
+                      data:
+                        transition: 1
+                      continue_on_error: true
+                    - wait_template: "{{ is_state(light_entity, 'off') }}"
+                      timeout: { seconds: 2 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: >-
+                        {%- set s = states[light_entity] -%}
+                        {%- set cm = state_attr(light_entity, 'color_mode') -%}
+                        {%- set br = state_attr(light_entity, 'brightness') -%}
+                        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                        {{ is_state(light_entity, 'off')
+                           or not (s is not none
+                                   and s.state == 'on'
+                                   and cm == 'color_temp'
+                                   and is_number(br)
+                                   and is_number(ct)
+                                   and ((br | float) - (target_brightness | float)) | abs <= 3
+                                   and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                           or repeat.index >= 4 }}
 
           - delay:
               seconds: "{{ cooldown_sec | float(5) }}"
@@ -1210,10 +1519,82 @@ actions:
                      and is_state(light_entity, 'off')
                      and enable_ok }}
             then:
-              - action: light.turn_on
-                target:
-                  entity_id: !input light_entity
-                data:
-                  brightness_pct: "{{ always_on_brightness_pct }}"
-                  color_temp_kelvin: "{{ target_kelvin }}"
-                  transition: 1
+              - repeat:
+                  sequence:
+                    - action: light.turn_on
+                      target:
+                        entity_id: !input light_entity
+                      data:
+                        brightness_pct: "{{ always_on_brightness_pct }}"
+                        color_temp_kelvin: "{{ target_kelvin }}"
+                        transition: 1
+                      continue_on_error: true
+                    - wait_template: "{{ is_state(light_entity, 'on') }}"
+                      timeout: { seconds: 2 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: >-
+                        {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                        {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                        {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                        {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                        {%- set n = now() -%}
+                        {%- set st = today_at(s) -%}
+                        {%- set en = today_at(e) -%}
+                        {%- if st < en -%}
+                          {%- set inw = st <= n < en -%}
+                        {%- else -%}
+                          {%- set inw = n >= st or n < en -%}
+                        {%- endif -%}
+                        {{ is_state(light_entity, 'on')
+                           or not (always_on_enabled == true and st != en and inw)
+                           or repeat.index >= 4 }}
+              # Cover a window_end trigger dropped by mode: single while the turn_on loop waited.
+              - if:
+                  - condition: template
+                    value_template: >-
+                      {%- set sh = always_on_start_helper | default('', true) | string | trim -%}
+                      {%- set eh = always_on_end_helper | default('', true) | string | trim -%}
+                      {%- set s = states(sh) if sh and as_timedelta(states(sh)) is not none else always_on_start -%}
+                      {%- set e = states(eh) if eh and as_timedelta(states(eh)) is not none else always_on_end -%}
+                      {%- set n = now() -%}
+                      {%- set st = today_at(s) -%}
+                      {%- set en = today_at(e) -%}
+                      {%- if st < en -%}
+                        {%- set inw = st <= n < en -%}
+                      {%- else -%}
+                        {%- set inw = n >= st or n < en -%}
+                      {%- endif -%}
+                      {%- set br = state_attr(light_entity, 'brightness') -%}
+                      {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                      {{ not (always_on_enabled == true and st != en and inw)
+                         and is_state(light_entity, 'on')
+                         and state_attr(light_entity, 'color_mode') == 'color_temp'
+                         and is_number(br) and is_number(ct)
+                         and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                         and ((ct | float) - (target_kelvin | float)) | abs <= 60 }}
+                then:
+                  - repeat:
+                      sequence:
+                        - action: light.turn_off
+                          target:
+                            entity_id: !input light_entity
+                          data:
+                            transition: 1
+                          continue_on_error: true
+                        - wait_template: "{{ is_state(light_entity, 'off') }}"
+                          timeout: { seconds: 2 }
+                          continue_on_timeout: true
+                      until:
+                        - condition: template
+                          value_template: >-
+                            {%- set br = state_attr(light_entity, 'brightness') -%}
+                            {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                            {{ is_state(light_entity, 'off')
+                               or not (is_state(light_entity, 'on')
+                                       and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                       and is_number(br) and is_number(ct)
+                                       and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                       and ((ct | float) - (target_kelvin | float)) | abs <= 60)
+                               or repeat.index >= 4 }}
