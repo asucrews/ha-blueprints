@@ -30,16 +30,19 @@ blueprint:
         update `last_triggered`.
       • Evaluates optional `extra_conditions` (for example quiet-hours or
         presence checks) before sending to either channel.
-      • Builds `speaker_targets` from the configured `media_player` entities
-        plus any direct `entity_id` attribute members of each (one level of
-        group expansion, deduplicated) so the speaker path can detect when
-        `entity` is itself a target speaker.
+      • Builds `monitored_targets` from `entity` plus any direct `entity_id`
+        attribute members (one level of group expansion, deduplicated) and
+        `speaker_targets` from the configured `media_player` entities plus any
+        direct `entity_id` attribute members of each (one level, deduplicated),
+        so the speaker path can detect any overlap between the monitored
+        entity/group and target speakers/groups.
       • Evaluates `branch` (`a`, `b`, or empty) in a single template comparing
         the original state strings (preventing per-variable type coercion) and
         stops cleanly if `branch` or the selected message is empty, then runs
         enabled channels in order:
-        1. Speaker announcement (when `speaker_switch` is not `off` and `entity`
-           is not in `speaker_targets`): uses `choose` on `branch` to call
+        1. Speaker announcement (when `speaker_switch` is not `off` and
+           `monitored_targets` and `speaker_targets` do not overlap): uses
+           `choose` on `branch` to call
            `tts.speak` (`continue_on_error: true`) with `message_a` or
            `message_b`. Running speakers first ensures a missing phone notify
            action cannot abort the run before TTS, while
@@ -68,13 +71,13 @@ blueprint:
            high-importance channel. Phone notifications still send even when the
            speaker path is skipped by the self-trigger guard.
         3. Speaker playback verification and retry (when `speaker_switch` is
-           not `off`, `speaker_verify` is true, and `entity` is not in
-           `speaker_targets`): runs after phone notifications so the wait never
-           delays phone delivery. Waits up to `speaker_verify_timeout` seconds
-           (`continue_on_timeout: true`) for any entity in `media_player` to
-           report `playing`. If the wait times out without completing, repeats
-           the same `tts.speak` call once (`continue_on_error: true`) — at most
-           two speaks per announcement.
+           not `off`, `speaker_verify` is true, and `monitored_targets` and
+           `speaker_targets` do not overlap): runs after phone notifications so
+           the wait never delays phone delivery. Waits up to
+           `speaker_verify_timeout` seconds (`continue_on_timeout: true`) for
+           any entity in `media_player` to report `playing`. If the wait times
+           out without completing, repeats the same `tts.speak` call once
+           (`continue_on_error: true`) — at most two speaks per announcement.
       • Channel switches (`speaker_switch`, `notify_switch`) are optional:
         empty means always enabled, and a channel is skipped only when its
         switch state is `off` (`unknown` or `unavailable` still runs).
@@ -84,12 +87,15 @@ blueprint:
         `speaker_verify` off still finish without waiting.
 
     LIMITATIONS
-      • Do not announce a speaker's own state on itself: if `entity` is in
-        `speaker_targets`, the whole speaker path (initial speak, verify wait,
-        and retry) is skipped to prevent self-triggering loops under
-        `mode: queued`, while phone notifications still send.
-      • `speaker_targets` expands group `entity_id` attributes one level deep;
-        speaker groups nested deeper than one level are not detected.
+      • Do not announce a speaker's own state on itself: if `monitored_targets`
+        and `speaker_targets` share any entity (for example monitoring a speaker
+        or speaker group whose members overlap with a target speaker or speaker
+        group), the whole speaker path (initial speak, verify wait, and retry)
+        is skipped to prevent self-triggering loops under `mode: queued`,
+        while phone notifications still send.
+      • Both `monitored_targets` and `speaker_targets` expand group `entity_id`
+        attributes one level deep; groups nested deeper than one level on
+        either side are not detected.
 
     DELIBERATE DIFFERENCE FROM LEGACY LOCK/DOOR AUTOMATIONS
       • Any monitored entity (including binary sensors like a garage door, not
@@ -163,10 +169,11 @@ blueprint:
           description: >
             Media player entity or speaker group to play the announcement on.
             Do not announce a speaker's own state on itself: if the monitored
-            entity matches a target media player or a direct member of a
-            target group (one level), speaker playback and verification are
-            skipped while phone notifications still send (groups nested deeper
-            than one level are not detected).
+            entity or its direct group members (one level) overlap with any
+            target media player or its direct group members (one level),
+            speaker playback and verification are skipped while phone
+            notifications still send (groups nested deeper than one level on
+            either side are not detected).
           selector:
             entity:
               domain: media_player
@@ -334,6 +341,26 @@ variables:
   media_players: >-
     {{ ([media_player_raw] if media_player_raw is string else ((media_player_raw or []) | list))
        | select('string') | map('trim') | reject('eq', '') | list }}
+  monitored_targets: >-
+    {%- set ns = namespace(targets=[]) -%}
+    {%- set roots = ([monitored_entity] if monitored_entity is string
+        else ((monitored_entity | list) if (monitored_entity is iterable and monitored_entity is not mapping) else []))
+        | select('string') | map('trim') | reject('eq', '') | list -%}
+    {%- for me in roots -%}
+      {%- if me not in ns.targets -%}
+        {%- set ns.targets = ns.targets + [me] -%}
+      {%- endif -%}
+      {%- set members_raw = state_attr(me, 'entity_id') -%}
+      {%- set members = ([members_raw] if members_raw is string
+          else ((members_raw | list) if (members_raw is iterable and members_raw is not mapping) else []))
+          | select('string') | map('trim') | reject('eq', '') | list -%}
+      {%- for m in members -%}
+        {%- if m not in ns.targets -%}
+          {%- set ns.targets = ns.targets + [m] -%}
+        {%- endif -%}
+      {%- endfor -%}
+    {%- endfor -%}
+    {{ ns.targets }}
   speaker_targets: >-
     {%- set ns = namespace(targets=[]) -%}
     {%- for mp in media_players -%}
@@ -352,8 +379,13 @@ variables:
     {%- endfor -%}
     {{ ns.targets }}
   speaker_self_target: >-
-    {%- set target = (monitored_entity | trim) if monitored_entity is string else '' -%}
-    {{ (target | length > 0) and (target in speaker_targets) }}
+    {%- set ns = namespace(overlap=false) -%}
+    {%- for t in monitored_targets -%}
+      {%- if t in speaker_targets -%}
+        {%- set ns.overlap = true -%}
+      {%- endif -%}
+    {%- endfor -%}
+    {{ ns.overlap }}
   urgent_enabled: "{{ urgent_notifications_val | bool(false) }}"
   speaker_verify_enabled: "{{ speaker_verify_val | bool(false) }}"
   speaker_verify_timeout_seconds: "{{ [3, [30, (speaker_verify_timeout_val | int(10))] | min] | max }}"
@@ -468,10 +500,10 @@ actions:
       - stop: No matching state or non-empty message to announce.
 
   # Speak first so a missing phone notify action cannot abort the run before TTS.
-  # Skip all speaker actions when the monitored entity is itself a target speaker.
+  # Skip all speaker actions when monitored_targets and speaker_targets overlap.
   - if:
       - condition: template
-        alias: Speaker announcements enabled and monitored entity is not a target speaker
+        alias: Speaker announcements enabled and no monitored/speaker target overlap
         value_template: "{{ (speaker_enabled | bool) and not (speaker_self_target | bool) }}"
     then:
       - choose:
@@ -574,7 +606,7 @@ actions:
   # Verify and retry speaker playback after phone notifications so the wait never delays phone delivery.
   - if:
       - condition: template
-        alias: Speaker announcements, playback verification enabled, and monitored entity is not a target speaker
+        alias: Speaker announcements, playback verification enabled, and no monitored/speaker target overlap
         value_template: "{{ (speaker_enabled | bool) and (speaker_verify_enabled | bool) and (media_players | length > 0) and not (speaker_self_target | bool) }}"
     then:
       - wait_template: >-

@@ -35,7 +35,10 @@ LOCK = "lock.test_door"
 SPEAKER = "media_player.test_speaker"
 SPEAKER_1 = "media_player.test_speaker_1"
 SPEAKER_2 = "media_player.test_speaker_2"
+SPEAKER_3 = "media_player.test_speaker_3"
 SPEAKER_GROUP = "media_player.test_speaker_group"
+MONITORED_GROUP = "media_player.test_monitored_group"
+SPEAKER_GROUP_B = "media_player.test_speaker_group_b"
 TTS = "tts.test_tts"
 
 
@@ -64,6 +67,7 @@ async def scenario(
     text,
     *,
     entity=LOCK,
+    entity_attrs=None,
     from_state="locked",
     to_state="unlocked",
     state_a="unlocked",
@@ -148,7 +152,8 @@ async def scenario(
         hass.services.async_register("notify", "mobile_app_test_phone", notify_phone)
 
         hass.states.async_set(TTS, "unknown")
-        hass.states.async_set(entity, to_state, {"friendly_name": "Test Entity"})
+        entity_attributes = {"friendly_name": "Test Entity", **(entity_attrs or {})}
+        hass.states.async_set(entity, to_state, entity_attributes)
         for mp_id, (mp_state, mp_attrs) in speaker_states.items():
             hass.states.async_set(mp_id, mp_state, mp_attrs)
 
@@ -181,8 +186,8 @@ async def scenario(
             "trigger": {
                 "id": "state_changed",
                 "entity_id": entity,
-                "from_state": _state(entity, from_state, {"friendly_name": "Test Entity"}),
-                "to_state": _state(entity, to_state, {"friendly_name": "Test Entity"}),
+                "from_state": _state(entity, from_state, entity_attributes),
+                "to_state": _state(entity, to_state, entity_attributes),
             }
         }
         variables = dict(trigger_data)
@@ -279,6 +284,68 @@ async def main():
     assert elapsed < 1.0, ("verify wait should be skipped for group member", elapsed)
     count += 1
     print("PASS monitored entity == speaker group member", call_names(calls), flush=True)
+
+    # 2b. Monitored group whose members include the target speaker -> no tts.speak, phone sent.
+    calls, variables, _, elapsed = await scenario(
+        candidate,
+        entity=MONITORED_GROUP,
+        entity_attrs={"entity_id": (SPEAKER, SPEAKER_2)},
+        from_state="playing",
+        to_state="idle",
+        state_a="idle",
+        message_a="Monitored group idle",
+        state_b="",
+        message_b="",
+        media_player=[SPEAKER],
+        speaker_states={
+            SPEAKER: ("idle", {"friendly_name": "Test Speaker"}),
+            SPEAKER_2: ("idle", {"friendly_name": "Test Speaker 2"}),
+        },
+        speaker_verify=True,
+        speaker_verify_timeout=3,
+    )
+    assert call_names(calls) == ["notify.mobile_app_test_phone"], calls
+    assert variables["monitored_targets"] == [MONITORED_GROUP, SPEAKER, SPEAKER_2], variables[
+        "monitored_targets"
+    ]
+    assert variables["speaker_targets"] == [SPEAKER], variables["speaker_targets"]
+    assert variables["speaker_self_target"] is True, variables
+    assert elapsed < 1.0, ("verify wait should be skipped when monitored group includes speaker", elapsed)
+    count += 1
+    print("PASS monitored group includes speaker", call_names(calls), flush=True)
+
+    # 2c. Monitored group A and speaker group B sharing one member -> no tts.speak, phone sent.
+    calls, variables, _, elapsed = await scenario(
+        candidate,
+        entity=MONITORED_GROUP,
+        entity_attrs={"entity_id": (SPEAKER_1, SPEAKER_2)},
+        from_state="playing",
+        to_state="idle",
+        state_a="idle",
+        message_a="Shared member group idle",
+        state_b="",
+        message_b="",
+        media_player=[SPEAKER_GROUP_B],
+        speaker_states={
+            SPEAKER_GROUP_B: ("idle", {"entity_id": (SPEAKER_2, SPEAKER_3)}),
+            SPEAKER_1: ("idle", {"friendly_name": "Test Speaker 1"}),
+            SPEAKER_2: ("idle", {"friendly_name": "Test Speaker 2"}),
+            SPEAKER_3: ("idle", {"friendly_name": "Test Speaker 3"}),
+        },
+        speaker_verify=True,
+        speaker_verify_timeout=3,
+    )
+    assert call_names(calls) == ["notify.mobile_app_test_phone"], calls
+    assert variables["monitored_targets"] == [MONITORED_GROUP, SPEAKER_1, SPEAKER_2], variables[
+        "monitored_targets"
+    ]
+    assert variables["speaker_targets"] == [SPEAKER_GROUP_B, SPEAKER_2, SPEAKER_3], variables[
+        "speaker_targets"
+    ]
+    assert variables["speaker_self_target"] is True, variables
+    assert elapsed < 1.0, ("verify wait should be skipped when monitored and speaker groups share a member", elapsed)
+    count += 1
+    print("PASS monitored group and speaker group share member", call_names(calls), flush=True)
 
     # 3. Lock-style entity -> one speak, verify timeout -> one retry; and no retry when playing.
     calls, variables, valid, elapsed = await scenario(
