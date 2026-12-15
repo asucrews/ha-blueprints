@@ -31,9 +31,11 @@ blueprint:
         remaining light once before the first pulse via scene.create
         (snapshot_entities) using a SHA-256 scene ID derived from the full
         (this.entity_id, light entity_id) pair, and keeps in on_set only lights
-        whose snapshot scene is confirmed to exist for that light (dropping any
-        failed snapshot so it stays steady and untouched). Stops if no eligible
-        lights remain.
+        whose snapshot scene is confirmed to exist for that light and that
+        remain 'on' with an unchanged last_changed timestamp throughout
+        preparation (dropping any failed snapshot or light that changed on/off
+        state during preparation so it stays steady and untouched). Stops if
+        no eligible lights remain.
       • Repeats flash_count times: turns on flash_set (off-candidates currently
         'off' plus remaining on_set lights currently 'on') with rgb_color,
         flash_brightness_pct, and transition 0; waits flash_on_time; turns off
@@ -65,8 +67,9 @@ blueprint:
         snapshotted once before the first pulse, are flashed in the alert colour
         alongside off-candidates, and are restored via scene.turn_on
         (transition 0) at each gap and at the end instead of being turned off.
-        Any light whose snapshot scene cannot be cleared or freshly created is
-        dropped from on_set before pulsing and left steady and untouched.
+        Any light whose snapshot scene cannot be cleared or freshly created, or
+        whose on/off state changes during snapshot preparation, is dropped from
+        on_set before pulsing and left steady and untouched.
       • Before each pulse and each restore, any light in on_set whose state is
         now 'off' (turned off externally) is dropped from on_set so it is not
         pulsed or turned back on.
@@ -80,8 +83,13 @@ blueprint:
       • Scene integration: flash_lights_already_on requires the scene integration
         (scene.create, scene.turn_on, and scene.delete) to be loaded; it is
         included in standard Home Assistant configurations via default_config:
-        or scene:. If unavailable or if a snapshot fails, already-on lights are
-        dropped safely and left untouched while off-candidates still flash.
+        or scene:. Without the scene integration, the alert run fails when
+        flash_lights_already_on is on (Home Assistant rethrows missing service
+        errors even with continue_on_error, which can abort the run before
+        off-candidates flash). When the scene integration is loaded, individual
+        lights whose snapshot fails or whose on/off state changes during
+        preparation are dropped from on_set and left untouched while remaining
+        lights still flash.
       • Pairs with Smart Night Light: with flash_lights_already_on off
         (default), already-on lights are never flashed and a motion cycle
         starting during a gap is protected once Home Assistant shows the light
@@ -309,9 +317,20 @@ actions:
   - variables:
       flash_already_on: "{{ flash_lights_already_on | default(false) | bool(false) }}"
       candidates: "{{ available_lights | select('is_state', 'off') | list }}"
-      on_set: >-
-        {{ (available_lights | select('is_state', 'on') | reject('in', candidates) | list)
-           if flash_already_on else [] }}
+      on_set_last_changed: >-
+        {%- if flash_already_on -%}
+          {%- set ns = namespace(map={}) -%}
+          {%- for entity in (available_lights | reject('in', candidates) | list) -%}
+            {%- set st = states[entity] -%}
+            {%- if st is not none and st.state == 'on' and st.last_changed is defined and st.last_changed is not none -%}
+              {%- set ns.map = ns.map | combine({entity: st.last_changed.isoformat()}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.map }}
+        {%- else -%}
+          {}
+        {%- endif -%}
+      on_set: "{{ on_set_last_changed | list }}"
 
   - if:
       - condition: template
@@ -390,13 +409,21 @@ actions:
                     snapshot_entities:
                       - "{{ repeat.item }}"
           - variables:
-              # Only flash and restore lights whose snapshot scene is confirmed present for this entity.
+              # Only flash and restore lights whose snapshot scene is confirmed present for this entity
+              # and that stayed continuously 'on' (unchanged last_changed) throughout preparation.
               on_set: >-
                 {%- set ns = namespace(items=[]) -%}
                 {%- for entity in on_set -%}
                   {%- set sc = 'scene.' ~ snapshot_scenes[entity] -%}
                   {%- set sc_entities = state_attr(sc, 'entity_id') -%}
-                  {%- if states[sc] is not none
+                  {%- set st = states[entity] -%}
+                  {%- if st is not none
+                         and st.state == 'on'
+                         and entity in on_set_last_changed
+                         and st.last_changed is defined
+                         and st.last_changed is not none
+                         and st.last_changed.isoformat() == on_set_last_changed[entity]
+                         and states[sc] is not none
                          and states(sc) != 'unavailable'
                          and sc_entities is iterable
                          and sc_entities is not string
