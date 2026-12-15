@@ -16,7 +16,7 @@ These scripts are designed to improve reliability when smart bulbs may be unavai
 - Optional Z-Wave health check/ping before config writes.
 - Recheck loops to enforce ON/OFF after bulbs reconnect.
 - Optional notifications to distinguish power events from device issues.
-- Bulb command error handling (v2.4.2+): bulb `light.turn_on` / `light.turn_off` steps use `continue_on_error: true`, so a failed bulb command no longer stops the hook and the verify loop retries when enabled; with verify turned off, a failed bulb command is not retried.
+- Bulb command error handling (v2.4.2+): bulb `light.turn_on` / `light.turn_off` steps use `continue_on_error: true`, so a failed bulb command no longer stops the hook and the verify loop resends it when verify is enabled; with verify disabled there is no verification retry, though missing-bulb recovery and recheck still run independently.
 
 ## Usage Model
 
