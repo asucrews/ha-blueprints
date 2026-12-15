@@ -1,5 +1,15 @@
 # CHANGELOG — State Announcement
 
+## v1.2.1 — 2026-12-14 — Skip speakers when announcing a speaker's own state (#72)
+
+Prevent self-triggering announcement loops under `mode: queued` when the monitored entity is itself one of the target media players or a direct member of a target speaker group.
+
+- Added **`speaker_targets`** variable combining the configured `media_player` input entities and any direct `entity_id` attribute members of each (one level of group expansion, deduplicated).
+- Added **`speaker_self_target`** guard: when `entity` is in `speaker_targets`, the entire speaker path (initial `tts.speak`, playback verification wait, and retry `tts.speak`) is skipped while phone notifications still send.
+- Kept `mode: queued` (`max: 5`, `max_exceeded: silent`).
+- Documented the limitation in the blueprint description, README, and docs page: do not announce a speaker's own state on itself, and speaker groups nested deeper than one level are not detected.
+- Added regression tests in `tests/state_announcement_runtime.py`.
+
 ## v1.2.0 — 2026-12-14 — Urgent phone delivery and speaker playback verify/retry (#72)
 
 Add optional urgent phone notification delivery and optional speaker playback verification with one retry, keeping existing default behaviour unchanged.
