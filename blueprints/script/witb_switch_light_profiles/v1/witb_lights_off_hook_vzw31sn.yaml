@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.1'
+  name: 'WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.2'
   description: |
-    Version: 2.4.1 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
+    Version: 2.4.2 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -849,6 +849,7 @@ sequence:
               entity_id: '{{ _lights_available_now }}'
             data:
               transition: '{{ _transition }}'
+            continue_on_error: true
     default: []
   - choose:
       - conditions:
@@ -888,6 +889,7 @@ sequence:
                     entity_id: '{{ _lights_available_now if _using_check_lights else _still_on }}'
                   data:
                     transition: '{{ _transition }}'
+                  continue_on_error: true
                 - choose:
                     - conditions:
                         - condition: template
@@ -1056,6 +1058,7 @@ sequence:
                               entity_id: '{{ _recovered_after_reset }}'
                             data:
                               transition: '{{ _transition }}'
+                            continue_on_error: true
                     default: []
             default: []
       - conditions:
@@ -1157,6 +1160,7 @@ sequence:
                             entity_id: '{{ _recovered_now }}'
                           data:
                             transition: '{{ _transition }}'
+                          continue_on_error: true
                   default: []
     default: []
   - variables:
