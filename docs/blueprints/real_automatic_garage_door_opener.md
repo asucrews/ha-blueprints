@@ -2,13 +2,13 @@
 
 Implementation documentation for both blueprints in `real_automatic_garage_door_opener/v1`:
 - **`proximity_garage_opener.yaml`** (`v1.0.2`) — automated garage door opener on proximity approach.
-- **`proximity_test.yaml`** (`v1.0.2`) — notification-only test blueprint for validating proximity triggers.
+- **`proximity_test.yaml`** (`v1.0.3`) — notification-only test blueprint for validating proximity triggers.
 
 ## Scope
 
 - **`proximity_garage_opener.yaml`:** Opens a garage door when a tracked person approaches within `distance_threshold` while not already home, confirmed by a Car Tag iBeacon `binary_sensor`, a closed garage door sensor, and an `input_boolean` arrival latch + cooldown delay.
 - **`proximity_test.yaml`:** Sends Companion app notifications on `approaching` and `departing` threshold crossings without controlling any garage door or requiring a Car Tag sensor.
-- **Both:** Accept either `proximity` domain entities (reading the `distance` attribute) or `sensor` domain distance entities (reading state).
+- **Distance entities:** `proximity_test.yaml` requires a `sensor` domain distance entity (reading its state; legacy `proximity`-domain entities no longer exist in Home Assistant). `proximity_garage_opener.yaml` still accepts either `proximity` domain entities (reading the `distance` attribute) or `sensor` domain distance entities (reading state).
 
 ## Source
 
@@ -45,7 +45,7 @@ Implementation documentation for both blueprints in `real_automatic_garage_door_
 
 | Section | Input | Type | Default | Purpose |
 |---|---|---|---|---|
-| `tracking` | `proximity_entity` | `entity` (`proximity` / `sensor`) | required | Proximity or distance sensor |
+| `tracking` | `proximity_entity` | `entity` (`sensor`) | required | Distance sensor |
 | `tracking` | `tracked_person` | `entity` (`person` / `device_tracker`) | required | Tracked person/device |
 | `threshold` | `distance_threshold` | `number` (`10–2000`, m) | `500` | Threshold in meters for approach/departure alerts |
 | `notification` | `notify_device` | `device` (`mobile_app`) | required | Companion app device to notify |
