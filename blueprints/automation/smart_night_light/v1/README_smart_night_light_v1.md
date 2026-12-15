@@ -4,7 +4,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 ## Files
 
-- `smart_night_light.yaml` — automation blueprint (`v1.8.0`).
+- `smart_night_light.yaml` — automation blueprint (`v1.9.0`).
 - `CHANGELOG_smart_night_light.md` — version history.
 
 ## What the Blueprint Does
@@ -32,7 +32,7 @@ Motion-activated night light automation with pre-turn-on illuminance gating, lev
 
 - **Start:** at the window start (or after a Home Assistant restart or an automation save/reload inside the window, once the light is available) turns `light_entity` on at `always_on_brightness_pct` and `color_temp_kelvin` if it is `off`. No lux check.
 - **During:** motion (or going dark while motion is `on` and `light_entity` has been `off` for at least `30 s`, `v1.4.0`) re-lights an `off` light at the always-on brightness with no timeout. A motion cycle already running caps every wait at the window start and hands over to the always-on brightness instead of turning off.
-- **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone. Normal motion cycles resume.
+- **End:** turns the light off only if it is still `on` in `color_temp` mode at the always-on brightness (`±3`) and colour (`±60 K`); manual changes are left alone, unless `always_on_end_turns_off_any` (`v1.9.0`, default `false`) is on — in which case `window_end` (and dropped `window_end` covers in the motion cycle and always-on turn-on loops) turns off an `on` light at any level and retries until `off` or 4 sends. `ha_start` and `automation_reloaded` outside the window always keep the owned-only rule. Normal motion cycles resume.
 - **Live helper updates (`v1.5.0`):** inside an active window, changing `always_on_brightness_pct_helper` or `color_temp_kelvin_helper` (`ao_setting_changed`) checks whether an `on` light still matches the always-on level computed from the old resolved values (using `old_state.state` for the changed helper and the current resolved value for the other setting); if owned, the new always-on brightness and colour temperature are applied immediately. Outside the window, when the light is `off`, or when manually overridden, the change does nothing.
 - **Gating:** `enable_entity` gates the window too; `lux_threshold` and `extra_conditions` apply only to motion cycles.
 - **Window edges** use template triggers that re-render at each minute start, so start/end fire within the first second of the configured minute.
@@ -84,6 +84,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - On a qualifying motion run, the hold loop starts after flash coordination (up to 30 s); if `on_time` is shorter than that wait, the light stays on until coordination finishes or times out (still capped by `safety_timeout` and the next always-on window start).
 - The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate also never ends a running cycle and does not apply to the always-on window or recovery.
 - Command retry checks `on`/`off` state only, not brightness or colour temperature. A `light.turn_on` that changes level on an already-on light (such as a motion-to-always-on handover or an always-on helper update) passes the check after one send even if the level change failed; downstream ownership logic then sees a non-target level and treats it as manual.
+- With `always_on_end_turns_off_any` on (`v1.9.0`), if Home Assistant is down across the window end, a manual level stays on until the next window end (restarts and reloads outside the window keep the owned-only rule).
 
 ## Dashboard Helpers (optional, v1.5.0)
 
@@ -173,10 +174,11 @@ input_number:
 | `always_on_end_helper` | `input_datetime` | `""` | Optional time-only helper overriding the end |
 | `always_on_brightness_pct` | `number` (`%`) | `10` | Fallback brightness during the window (same `color_temp_kelvin`) |
 | `always_on_brightness_pct_helper` | `input_number` (`%`) | `""` | Optional helper overriding `always_on_brightness_pct` (`1–100`) |
+| `always_on_end_turns_off_any` | `boolean` | `false` | Turn off an `on` light at window end even if manually adjusted (`window_end` only; restart/reload stays owned-only) |
 
 ## Setup
 
 1. Disable the device's built-in local routine on the night light.
-2. Create an automation from `Smart Night Light (1.8.0)` in the Home Assistant UI (or YAML).
+2. Create an automation from `Smart Night Light (1.9.0)` in the Home Assistant UI (or YAML).
 3. Bind `light_entity`, `motion_sensor`, and `illuminance_sensor`, and adjust fallback thresholds or timing as needed.
 4. Optional: enable the always-on window and set its start/end (or point it at `input_datetime` helpers) and brightness, and bind any `input_number` dashboard helpers.

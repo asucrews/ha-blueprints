@@ -1,5 +1,13 @@
 # CHANGELOG — Smart Night Light
 
+## v1.9.0 — 2026-12-15 — Optional turn off any level at window end (#78)
+
+- **Added:** Optional boolean input `always_on_end_turns_off_any` ("Turn off any level at window end", default `false`) in the Always-On Window section.
+- When `true`, the `window_end` trigger (and the existing dropped `window_end` cleanup paths in the motion cycle and always-on turn-on/helper-update loops) turns off an `on` light even if brightness or colour was changed manually during the window, and its `light.turn_off` retry loop stops on `off` or after 4 sends instead of stopping on lost ownership. If the light is already `off`, nothing is sent.
+- `ha_start` and `automation_reloaded` outside the window keep the owned-only rule (`owned_always_on`) so a restart or reload during the day does not switch off a manually controlled light.
+- Default `false` preserves `v1.8.0` behaviour.
+- **Known limit:** with `always_on_end_turns_off_any` on, if Home Assistant is down across the window end, a manual level stays on until the next window end.
+
 ## v1.8.0 — 2026-12-14 — Guard and retry light commands (#64)
 
 - Light commands (`light.turn_on` / `light.turn_off`) no longer stop the run when a device does not respond (`continue_on_error: true`).
