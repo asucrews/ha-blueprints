@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.1`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.2`
 - Domain: `script`
 - Home Assistant minimum: `2026.12.1` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`)
 

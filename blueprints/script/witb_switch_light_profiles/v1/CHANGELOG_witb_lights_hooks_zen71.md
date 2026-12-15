@@ -1,8 +1,15 @@
 # Changelog — WITB Zooz ZEN71 Switch + Bulb Hook Profiles
 
 Covers both hook scripts:
-- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.2`) — turns smart bulbs **ON**
-- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.2`) — turns smart bulbs **OFF**
+- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.3`) — turns smart bulbs **ON**
+- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.3`) — turns smart bulbs **OFF**
+
+---
+
+## v1.0.3 — 2026-12-14 — Don't abort on busy bulb light commands (#60, #63, #69)
+
+- **Both hooks (`witb_lights_on_hook_zen71.yaml`, `witb_lights_off_hook_zen71.yaml`)**: added `continue_on_error: true` to every bulb `light.turn_on` / `light.turn_off` step, so a failed command when the device or Zigbee coordinator queue is busy no longer stops the hook; the existing verify loop retries, and recovery, recheck, and notifications continue normally.
+- Versions: `witb_lights_off_hook_zen71.yaml` 1.0.2 → 1.0.3; `witb_lights_on_hook_zen71.yaml` 1.0.2 → 1.0.3.
 
 ---
 

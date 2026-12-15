@@ -4,8 +4,8 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 
 ## Files
 
-- `witb_lights_on_hook_zen71.yaml` (`v1.0.2`, min HA `2026.12.1`)
-- `witb_lights_off_hook_zen71.yaml` (`v1.0.2`, min HA `2026.12.1`)
+- `witb_lights_on_hook_zen71.yaml` (`v1.0.3`, min HA `2026.12.1`)
+- `witb_lights_off_hook_zen71.yaml` (`v1.0.3`, min HA `2026.12.1`)
 - `CHANGELOG_witb_lights_hooks_zen71.md`
 - `witb_profile_package_template.yaml` (optional helper package template; its IDs are VZW31-named and must be adapted by hand for ZEN71 rooms — see [Cooldown Package Pattern](#cooldown-package-pattern))
 - Note: `rooms.yaml` in this directory lists VZW31 rooms only (generator input); ZEN71 rooms are configured by hand.
@@ -17,12 +17,13 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 - **ON hook power-cycle recovery:** When any bulb in `check_lights` (or resolved `lights` when `check_lights` is empty) is unavailable/unknown, the ON hook can automatically power-cycle the relay (~3 s dark period via `switch.turn_off` -> `power_off_duration_ms` -> `switch.turn_on`, bounded by cooldown and ping recovery).
 - **Concurrency (`queued` ON vs `restart` OFF) & safe locking:** The ON hook uses `mode: queued` (`max: 2`, `max_exceeded: silent`) rather than `mode: restart` because a restart between unlocking Smart Switch Mode and re-locking it would abort the sequence and leave the ZEN71 unlocked (allowing a paddle press to cut power to the smart bulbs). A repeat ON call waits for the active run to finish, and a third call is dropped silently. The OFF hook has no unlock window so it keeps `mode: restart`. Every lock step (power-cycle end, ON ensure-locked, OFF ensure-locked) runs `switch.turn_on` immediately before selecting `smart_switch_mode_locked_option`, so no path can lock the relay while off (if the OFF hook runs during an ON cycle, its ensure-locked step simply ends the dark period early and re-locks).
 - **Group availability & `check_lights`:** A ZHA/HA light group stays available (`'on'`/`'off'`) as long as **any** member bulb is reachable, so checking only the group entity hides a single dropped bulb. Set `check_lights` to the individual member bulbs whenever `lights` is a light group: every availability, missing-bulb recovery, verify, recheck, and notification decision uses `check_lights` (falling back to the resolved `lights` when empty), so **any single missing bulb** triggers recovery and notifications while normal ON/OFF commands still target the resolved `lights` (the group).
+- **Bulb command error handling (v1.0.3+):** Bulb `light.turn_on` / `light.turn_off` steps use `continue_on_error: true`, so a failed bulb command no longer stops the hook and the verify loop retries when enabled; with verify turned off, a failed bulb command is not retried.
 
 ## Payload Contract (`fields:`)
 
 Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can pass per-call overrides via `fields:`. When a field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs so the hooks also work stand-alone (for example from a paddle scene automation).
 
-- **ON hook (`witb_lights_on_hook_zen71.yaml`, v1.0.2):**
+- **ON hook (`witb_lights_on_hook_zen71.yaml`, v1.0.3):**
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `brightness_pct` (optional, integer percent `0`–`100`): skips `fixed` / `day_night` computation. Applies `| int(100)`, so fractions are truncated and non-numeric values fall back to `100`.
   - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
@@ -30,7 +31,7 @@ Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`): when set, every bulb `light.turn_on` command (and starting a new power-cycle) is skipped and the script stops if the entity's state is not `'on'`. An in-progress power-cycle finishes re-locking Smart Switch Mode before stopping subsequent light commands.
 
-- **OFF hook (`witb_lights_off_hook_zen71.yaml`, v1.0.2):**
+- **OFF hook (`witb_lights_off_hook_zen71.yaml`, v1.0.3):**
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
   - `reason` (optional, text): caller branch label included in power-event notifications.
