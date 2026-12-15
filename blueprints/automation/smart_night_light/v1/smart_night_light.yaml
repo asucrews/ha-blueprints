@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_night_light/v1/smart_night_light.yaml
-  name: Smart Night Light (1.9.0)
+  name: Smart Night Light (1.10.0)
   description: |
-    Version: 1.9.0 — see CHANGELOG_smart_night_light.md for full version history.
+    Version: 1.10.0 — see CHANGELOG_smart_night_light.md for full version history.
 
     Motion-activated night light automation with illuminance gating, level-based
     motion hold extension, state-based manual-override detection, and a post-off
@@ -101,7 +101,7 @@ blueprint:
         normally when night ends, and the always-on window and recovery of an
         already-on light are not gated.
 
-    FLASH COORDINATION (optional, v1.7.0)
+    FLASH COORDINATION (optional, v1.7.0; updated v1.10.0)
       • Leave the coordination automation empty to keep the previous behaviour.
       • After a motion/recovery or always-on start command, an available selected
         automation that is running or started within 15 s before that command
@@ -113,6 +113,12 @@ blueprint:
         once. A manual adjustment during this short window can be overwritten.
         Off lights, timeouts, unavailable coordinators and expired deadlines
         receive no correction. Normal ownership checks still govern cleanup.
+      • At motion cycle end (including handover to the always-on window) and at
+        the always-on window end, if the light is on and an available
+        coordinator is currently running, wait up to 30 s (still capped by the
+        motion safety deadline at cycle end) for it to finish before checking
+        ownership or turning the light off; if the light goes off during the
+        wait, end without sending a command (v1.10.0).
       • This is best-effort mitigation, not a lock: another flash can start after
         a check, and command/report ordering can still race. Flash-coordination
         evaluation makes no retry (only the underlying light commands retry).
@@ -158,6 +164,9 @@ blueprint:
         coordination (up to 30 s); if `on_time` is shorter than that wait, the
         light stays on until coordination finishes or times out (still capped by
         `safety_timeout` and the next always-on window start).
+      • If the coordinator is running at motion cycle end or always-on window
+        end, waiting for it to finish can extend the light's on time by up to
+        30 s (still capped by `safety_timeout` at motion cycle end).
       • With "Turn off any level at window end" on, if Home Assistant is down
         across the window end, a manual level stays on until the next window
         end (restarts and reloads outside the window keep the owned-only rule).
@@ -202,8 +211,10 @@ blueprint:
           name: Coordinate with flash automation (optional)
           description: >
             After an overlapping/recent run of this automation, wait at most
-            30 seconds and correct an on light's level once. Manual adjustments
-            during that window can be overwritten. Empty preserves existing
+            30 seconds and correct an on light's level once; also waits up to
+            30 seconds at motion cycle end or always-on window end while it is
+            running before checking ownership. Manual adjustments during that
+            correction window can be overwritten. Empty preserves existing
             behaviour. This does not lock either automation against races.
           default: ""
           selector:
@@ -1147,39 +1158,74 @@ actions:
                  or (trigger.id in ['ha_start', 'reloaded'] and not in_window) }}
           # Leave it alone if someone changed brightness/colour during the window
           # (unless always_on_end_turns_off_any is enabled for the window_end trigger).
+          # Also enter on window_end while a flash coordinator runs so ownership is checked after it finishes.
           - condition: template
             value_template: >-
+              {%- set e = coordinate_with_automation | default('', true) | trim -%}
               {{ owned_always_on
                  or (trigger.id == 'window_end'
-                     and always_on_end_turns_off_any == true
                      and always_on_enabled == true
-                     and is_state(light_entity, 'on')) }}
+                     and is_state(light_entity, 'on')
+                     and (always_on_end_turns_off_any == true
+                          or (e != '' and has_value(e) and (state_attr(e, 'current') | int(0)) > 0))) }}
         sequence:
-          - repeat:
-              sequence:
-                - action: light.turn_off
-                  target:
-                    entity_id: !input light_entity
-                  data:
-                    transition: 1
-                  continue_on_error: true
-                - wait_template: "{{ is_state(light_entity, 'off') }}"
-                  timeout: { seconds: 2 }
-                  continue_on_timeout: true
-              until:
-                - condition: template
-                  value_template: >-
-                    {%- set br = state_attr(light_entity, 'brightness') -%}
-                    {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
-                    {{ is_state(light_entity, 'off')
-                       or (not (trigger.id == 'window_end' and always_on_end_turns_off_any == true)
-                           and not (always_on_enabled == true
-                                    and is_state(light_entity, 'on')
-                                    and state_attr(light_entity, 'color_mode') == 'color_temp'
-                                    and is_number(br) and is_number(ct)
-                                    and ((br | float) - (ao_target_brightness | float)) | abs <= 3
-                                    and ((ct | float) - (target_kelvin | float)) | abs <= 60))
-                       or repeat.index >= 4 }}
+          - if:
+              - condition: template
+                value_template: >-
+                  {%- set e = coordinate_with_automation | default('', true) | trim -%}
+                  {{ trigger.id == 'window_end'
+                     and e != ''
+                     and has_value(e)
+                     and (state_attr(e, 'current') | int(0)) > 0
+                     and is_state(light_entity, 'on') }}
+            then:
+              - wait_template: >-
+                  {%- set e = coordinate_with_automation | default('', true) | trim -%}
+                  {{ not has_value(e)
+                     or not is_state(light_entity, 'on')
+                     or (state_attr(e, 'current') | int(0)) == 0 }}
+                timeout: { seconds: 30 }
+                continue_on_timeout: true
+          - if:
+              - condition: template
+                value_template: >-
+                  {%- set br = state_attr(light_entity, 'brightness') -%}
+                  {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                  {{ is_state(light_entity, 'on')
+                     and ((trigger.id == 'window_end'
+                           and always_on_end_turns_off_any == true
+                           and always_on_enabled == true)
+                          or (always_on_enabled == true
+                              and state_attr(light_entity, 'color_mode') == 'color_temp'
+                              and is_number(br) and is_number(ct)
+                              and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                              and ((ct | float) - (target_kelvin | float)) | abs <= 60)) }}
+            then:
+              - repeat:
+                  sequence:
+                    - action: light.turn_off
+                      target:
+                        entity_id: !input light_entity
+                      data:
+                        transition: 1
+                      continue_on_error: true
+                    - wait_template: "{{ is_state(light_entity, 'off') }}"
+                      timeout: { seconds: 2 }
+                      continue_on_timeout: true
+                  until:
+                    - condition: template
+                      value_template: >-
+                        {%- set br = state_attr(light_entity, 'brightness') -%}
+                        {%- set ct = state_attr(light_entity, 'color_temp_kelvin') -%}
+                        {{ is_state(light_entity, 'off')
+                           or (not (trigger.id == 'window_end' and always_on_end_turns_off_any == true)
+                               and not (always_on_enabled == true
+                                        and is_state(light_entity, 'on')
+                                        and state_attr(light_entity, 'color_mode') == 'color_temp'
+                                        and is_number(br) and is_number(ct)
+                                        and ((br | float) - (ao_target_brightness | float)) | abs <= 3
+                                        and ((ct | float) - (target_kelvin | float)) | abs <= 60))
+                           or repeat.index >= 4 }}
 
       # ---- Motion cycle (outside the window) ----
       - alias: Motion cycle
@@ -1405,6 +1451,38 @@ actions:
                            and m.state == 'off'
                            and m.last_changed is not none
                            and (now().timestamp() - m.last_changed.timestamp()) >= (on_time_sec | float)) }}
+
+          # Wait for a running flash coordinator before judging ownership so an alert colour does not mask our light.
+          - if:
+              - condition: template
+                value_template: >-
+                  {%- set e = coordinate_with_automation | default('', true) | trim -%}
+                  {{ e != ''
+                     and has_value(e)
+                     and (state_attr(e, 'current') | int(0)) > 0
+                     and is_state(light_entity, 'on')
+                     and now().timestamp() < (cycle_start | float) + (safety_timeout_sec | float) }}
+            then:
+              - variables:
+                  cycle_end_coord_deadline: "{{ [now().timestamp() + 30, (cycle_start | float) + (safety_timeout_sec | float)] | min }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ now().timestamp() < (cycle_end_coord_deadline | float) }}"
+                then:
+                  - wait_template: >-
+                      {%- set e = coordinate_with_automation | default('', true) | trim -%}
+                      {{ not has_value(e)
+                         or not is_state(light_entity, 'on')
+                         or (state_attr(e, 'current') | int(0)) == 0 }}
+                    timeout:
+                      seconds: "{{ [(cycle_end_coord_deadline | float) - now().timestamp(), 0.001] | max }}"
+                    continue_on_timeout: true
+                  - if:
+                      - condition: state
+                        entity_id: !input light_entity
+                        state: "off"
+                    then:
+                      - stop: Light turned off; ending cycle.
 
           # Only act if still at our target brightness/colour; visible changes mean manual control.
           - variables:

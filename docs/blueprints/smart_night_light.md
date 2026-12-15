@@ -1,6 +1,6 @@
 # Smart Night Light
 
-Implementation documentation for `smart_night_light.yaml` (`v1.9.0`).
+Implementation documentation for `smart_night_light.yaml` (`v1.10.0`).
 
 ## Source
 
@@ -28,7 +28,7 @@ Replaces the built-in local motion/darkness routine on a night light with built-
 | `light_entity` | `entity` (`light`) | required | Night light entity to control |
 | `motion_sensor` | `entity` (`binary_sensor`, `motion`) | required | Motion sensor that triggers and extends the cycle |
 | `illuminance_sensor` | `entity` (`sensor`, `illuminance`) | required | Illuminance sensor checked before turn-on |
-| `coordinate_with_automation` | `entity` (`automation`) | `""` | Optional flash coordination; allows one correction that can overwrite a manual adjustment during the overlap window |
+| `coordinate_with_automation` | `entity` (`automation`) | `""` | Optional flash coordination (startup correction plus cycle-end / `window_end` wait); allows one correction that can overwrite a manual adjustment during the overlap window |
 | `lux_threshold` | `number` (`lx`) | `3` | Fallback maximum illuminance allowed to turn on (`unknown`/`unavailable` counts as dark) |
 | `lux_threshold_helper` | `entity` (`input_number`, `lx`) | `""` | Optional helper overriding `lux_threshold` (`0–1000`) |
 | `brightness_pct` | `number` (`%`) | `30` | Fallback brightness percentage applied on turn-on |
@@ -102,7 +102,7 @@ If the room goes dark while `motion_sensor` is already `on`, template trigger `d
 - Requiring `light_entity` to have been `off` for at least `30 s` prevents a lux drop from the night light's own glow disappearing when it turns off (for example, switched off manually or by another automation) from turning it right back on.
 - The `3 s` hold filters brief sensor dips, `mode: single` drops `dark` triggers during an active cycle or post-off cooldown, and non-numeric illuminance (`unknown`/`unavailable`) never fires `dark`.
 
-## Flash Coordination (v1.7.0, optional)
+## Flash Coordination (v1.7.0, updated v1.10.0, optional)
 
 An empty `coordinate_with_automation` preserves prior behavior. Otherwise, after a motion/recovery or always-on
 start command, an available running coordinator or a valid run timestamp in the preceding 15 seconds qualifies.
@@ -112,10 +112,15 @@ successful completion, correct a still-on light outside this run's target tolera
 coordinators, off lights, timeouts and expired deadlines skip correction. Window-end cleanup still respects
 ownership if its trigger was dropped while this single-mode run waited.
 
+At motion cycle end (including handover to the always-on window) and at `window_end`, if the light is `on`
+and an available coordinator is currently running (`current > 0`), the run waits up to 30 seconds (still capped
+by `safety_timeout` at motion cycle end) for it to finish before checking ownership or turning the light off
+(`v1.10.0`). If the light turns `off` during that wait, the run ends without sending a command.
+
 Manual adjustments made during this brief correction window can be overwritten. No-flash manual changes keep
 the existing behavior. This is best-effort mitigation, not locking: a flash can begin after a check, and late
 commands/reports can still race. Flash-coordination evaluation does not retry (only the underlying light commands retry in `v1.8.0`). Helper-change and handover commands do not start another
-coordination wait.
+startup coordination wait.
 
 ## Device Setup Note
 
@@ -129,6 +134,7 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 - Recovery adoption on restart or reload matches the current resolved motion level. A light left on by a cut-off cycle after the brightness or colour helper changed is not adopted and stays on until it is turned off.
 - An always-on helper change during an active run, cooldown, or the always-on flash-coordination wait (up to 30 s) is dropped (`mode: single`), and any coordination correction uses the run-start target; a stale level or missed end helper change can leave the light on past the window end.
 - On a qualifying motion run, the hold loop starts after flash coordination (up to 30 s); if `on_time` is shorter than that wait, the light stays on until coordination finishes or times out (still capped by `safety_timeout` and the next always-on window start).
+- If the coordinator is running at motion cycle end or always-on `window_end`, waiting for it to finish can extend the light's on time by up to 30 s (still capped by `safety_timeout` at motion cycle end).
 - The night gate starts nothing when night begins. If motion and darkness are already on at sunset, the light turns on at the next motion `on`; the `dark` trigger does not fire again while illuminance stays low. The gate never ends a running cycle and does not apply to the always-on window or recovery.
 - Command retry checks `on`/`off` state only, not brightness or colour temperature. A `light.turn_on` that changes level on an already-on light (such as a motion-to-always-on handover or an always-on helper update) passes the check after one send even if the level change failed; downstream ownership logic then sees a non-target level and treats it as manual.
 - With `always_on_end_turns_off_any` on (`v1.9.0`), if Home Assistant is down across the window end, a manual level stays on until the next window end (restarts and reloads outside the window keep the owned-only rule).
@@ -137,6 +143,6 @@ Turn off the device's built-in local routine before enabling this automation. Pe
 
 1. Disable the built-in local routine on the night light hardware.
 2. Install `blueprints/automation/smart_night_light/v1/smart_night_light.yaml`.
-3. Create an automation from `Smart Night Light (1.9.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
+3. Create an automation from `Smart Night Light (1.10.0)` and bind `light_entity`, `motion_sensor`, and `illuminance_sensor`.
 4. Adjust fallback `lux_threshold`, `brightness_pct`, `color_temp_kelvin`, `on_time`, `cooldown`, or `safety_timeout` if needed, or point any of their optional `*_helper` inputs at `input_number` helpers.
 5. Optional: enable the always-on window and set its start/end (or `input_datetime` helpers) and brightness (or `always_on_brightness_pct_helper`).

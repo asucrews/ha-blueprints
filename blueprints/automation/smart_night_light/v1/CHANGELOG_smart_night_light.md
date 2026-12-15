@@ -1,5 +1,13 @@
 # CHANGELOG — Smart Night Light
 
+## v1.10.0 — 2026-12-15 — Cycle-end and window-end flash coordination (#81)
+
+- **Cycle-end coordinator wait:** when `coordinate_with_automation` is set, available, and currently running (`current > 0`) while `light_entity` is `on` at motion cycle end, wait for it to finish (bounded by `30 s` and the existing `safety_timeout` deadline) before evaluating `still_owned` and `window_reached` — preventing a flash alert's temporary colour from masking an automation-owned light during both normal cycle turn-off and motion-to-always-on handover.
+- **Post-wait off re-check:** if `light_entity` turns `off` during the cycle-end wait, the cycle stops immediately without sending `light.turn_off` or `light.turn_on`.
+- **Always-on window-end wait:** on `window_end` when the always-on window is enabled and `light_entity` is `on`, wait up to `30 s` if `coordinate_with_automation` is available and running before re-checking `is_state(light_entity, 'on')` and `owned_always_on` (or `always_on_end_turns_off_any`), preventing a running flash from masking `owned_always_on` or restoring the light mid-turn-off. (`ha_start` and `automation_reloaded` recovery outside the window keeps `v1.9.0` behaviour.)
+- Empty `coordinate_with_automation` preserves `v1.9.0` behaviour.
+- **Known limit:** waiting for a running coordinator at motion cycle end or `window_end` can extend the light's on time by up to `30 s` (still capped by `safety_timeout` at motion cycle end).
+
 ## v1.9.0 — 2026-12-15 — Optional turn off any level at window end (#78)
 
 - **Added:** Optional boolean input `always_on_end_turns_off_any` ("Turn off any level at window end", default `false`) in the Always-On Window section.
