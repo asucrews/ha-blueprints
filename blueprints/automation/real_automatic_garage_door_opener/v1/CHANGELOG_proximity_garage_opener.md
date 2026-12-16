@@ -5,6 +5,14 @@ Versioning follows [Semantic Versioning](https://semver.org/).
 
 ---
 
+## [1.1.0] — 2026-12-15 — Sensor-only distance entity and trigger_variables fix (#77)
+
+- Narrowed the `proximity_entity` input selector to `sensor` only and updated blueprint and input descriptions to note that a distance sensor is required.
+- Removed the obsolete `state_attr(proximity_entity, 'distance')` fallback from `current_distance`, reading `states(proximity_entity) | float(-1)` directly.
+- Added `trigger_variables` (`proximity_entity`, `distance_threshold`) and computed the distance inline in the `approaching` template trigger (`{% set d = states(proximity_entity) | float(-1) -%}{{ 0 <= d <= (distance_threshold | float(0)) }}`), since Home Assistant trigger templates cannot access script `variables:`.
+
+---
+
 ## [1.0.2] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
