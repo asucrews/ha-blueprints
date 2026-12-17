@@ -73,6 +73,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - Lock and garage door announcement examples (State Announcement v1 blueprint).
 - `device_offline_alert/`
   - Water and energy monitor examples (Device Offline Alert v1 blueprint).
+- `ups_alerts/`
+  - UPS automation instance and NUT status template sensors (UPS Alerts v1 blueprint).
 
 Blueprints with no example folder: Air Purifier, Camera Person Alert, HVAC Smart Vent by Room Temperature,
 Proximity Garage Opener and Proximity Test, and the WITB+ Actions Tag Cleanup and deprecated Lights-only variants.

@@ -42,6 +42,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.2` | `2026.12.1` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
 | `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
+| `ups_alerts.yaml` | automation | `v1.0.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
@@ -180,6 +181,11 @@ This folder contains implementation-focused documentation for the active bluepri
 32. [HAIR Ceiling Fan Remote Sync](./hair_ceiling_fan_remote_sync.md)
     - Source: `blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml`
     - Examples: `examples/hair_ceiling_fan_remote_sync/living_room_automation.yaml`, `examples/hair_ceiling_fan_remote_sync/per_speed_automation.yaml`
+
+33. [UPS Alerts (NUT)](./ups_alerts.md)
+    - Source: `blueprints/automation/ups_alerts/v1/ups_alerts.yaml`
+    - Companion sensors template: `blueprints/automation/ups_alerts/v1/ups_status_package_template.yaml`
+    - Example: `examples/ups_alerts/example_ups_automation.yaml`
 
 ## Script Blueprints
 
