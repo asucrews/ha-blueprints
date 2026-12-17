@@ -41,7 +41,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_plus_actions_lights.yaml` | automation | `v3.0.5` | `2026.12.1` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.2` | `2026.12.1` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
-| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.0.1` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
+| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
@@ -179,7 +179,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 32. [HAIR Ceiling Fan Remote Sync](./hair_ceiling_fan_remote_sync.md)
     - Source: `blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml`
-    - Example: `examples/hair_ceiling_fan_remote_sync/living_room_automation.yaml`
+    - Examples: `examples/hair_ceiling_fan_remote_sync/living_room_automation.yaml`, `examples/hair_ceiling_fan_remote_sync/per_speed_automation.yaml`
 
 ## Script Blueprints
 

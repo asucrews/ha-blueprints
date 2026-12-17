@@ -1,20 +1,20 @@
-# HAIR Ceiling Fan Remote Sync (v1.0.1)
+# HAIR Ceiling Fan Remote Sync (v1.1.0)
 
 Automation blueprint (`domain: automation`) that keeps template ceiling fan and fan-light helper entities synchronized with physical handheld remote presses reported as HAIR `event` entities.
 
 ## Files
 
-- [`hair_ceiling_fan_remote_sync.yaml`](hair_ceiling_fan_remote_sync.yaml) (`v1.0.1`, min HA `2026.12.1`)
+- [`hair_ceiling_fan_remote_sync.yaml`](hair_ceiling_fan_remote_sync.yaml) (`v1.1.0`, min HA `2026.12.1`)
 - [`CHANGELOG_hair_ceiling_fan_remote_sync.md`](CHANGELOG_hair_ceiling_fan_remote_sync.md)
 
 ## How It Works
 
-1. Triggers on state changes (`not_from: unavailable`, `not_to: [unavailable, unknown]`) for the 8 fan button `event` entities and optional `light_power_event` (disabled via `enabled:` when empty).
+1. Triggers on state changes (`not_from: unavailable`, `not_to: [unavailable, unknown]`) for the fan button `event` entities (power and direction accept several entities, for remotes with a separate code per fan speed) and optional `light_power_event` (disabled via `enabled:` when empty).
 2. Condition rejects attribute-only updates, startup restores, manual UI runs, and any event whose `event_type` attribute is not `'single_press'`.
 3. Dispatches by `trigger.id`:
-   - `fan_power`: toggles `fan_state_helper` when `has_value(fan_state_helper)`.
+   - `fan_power` (any listed power event): toggles `fan_state_helper` when `has_value(fan_state_helper)`; never sets speed, preset, or percentage.
    - `fan_speed_1`..`fan_speed_6`: turns on `fan_state_helper`, sets `fan_speed_percentage_helper` to `(speed * 100 / 6) | int`, and selects `speed | string` on `fan_speed_preset_helper`.
-   - `fan_direction`: toggles `fan_direction_helper` between `'forward'` and `'reverse'` when its current state is valid.
+   - `fan_direction` (any listed direction event): toggles `fan_direction_helper` between `'forward'` and `'reverse'` when its current state is valid; never sets speed.
    - `light_power`: toggles `light_brightness_helper` between `0` and `100` when configured, valid, and numeric.
 4. Never sends RF commands.
 

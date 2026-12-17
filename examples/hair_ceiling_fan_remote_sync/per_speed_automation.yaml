@@ -1,0 +1,40 @@
+- id: example_room_ceiling_fan_remote_sync
+  alias: "Example Room Ceiling Fan Remote Sync (HAIR)"
+  description: >
+    Example HAIR handheld remote sync automation for a remote that sends a
+    different Power and Direction code for each fan speed. Any listed power
+    event toggles the fan state and any listed direction event flips the
+    direction; neither sets the speed. No RF is sent.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/hair_ceiling_fan_remote_sync.yaml
+    input:
+      fan_power_event:
+        - event.example_room_ceiling_fan_remote_power_1_button
+        - event.example_room_ceiling_fan_remote_power_2_button
+        - event.example_room_ceiling_fan_remote_power_3_button
+        - event.example_room_ceiling_fan_remote_power_4_button
+        - event.example_room_ceiling_fan_remote_power_5_button
+        - event.example_room_ceiling_fan_remote_power_6_button
+      fan_direction_event:
+        - event.example_room_ceiling_fan_remote_direction_1_button
+        - event.example_room_ceiling_fan_remote_direction_2_button
+        - event.example_room_ceiling_fan_remote_direction_3_button
+        - event.example_room_ceiling_fan_remote_direction_4_button
+        - event.example_room_ceiling_fan_remote_direction_5_button
+        - event.example_room_ceiling_fan_remote_direction_6_button
+      fan_speed_1_event: event.example_room_ceiling_fan_remote_speed_1_button
+      fan_speed_2_event: event.example_room_ceiling_fan_remote_speed_2_button
+      fan_speed_3_event: event.example_room_ceiling_fan_remote_speed_3_button
+      fan_speed_4_event: event.example_room_ceiling_fan_remote_speed_4_button
+      fan_speed_5_event: event.example_room_ceiling_fan_remote_speed_5_button
+      fan_speed_6_event: event.example_room_ceiling_fan_remote_speed_6_button
+
+      fan_state_helper: input_boolean.example_room_ceiling_fan_state
+      fan_speed_percentage_helper: input_number.example_room_ceiling_fan_speed_percentage
+      fan_speed_preset_helper: input_select.example_room_ceiling_fan_speed_preset
+      fan_direction_helper: input_select.example_room_ceiling_fan_direction
+
+      light_power_event: event.example_room_ceiling_fan_light_remote_on_button
+      light_brightness_helper: input_number.example_room_ceiling_fan_light_brightness
