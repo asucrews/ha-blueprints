@@ -1,5 +1,12 @@
 # CHANGELOG — HAIR Ceiling Fan Remote Sync
 
+## v1.1.0 — 2026-12-17 — Several power and direction events
+
+- `fan_power_event` and `fan_direction_event` now accept several event entities (`multiple: true`, still required), for remotes that send a different Power and Direction code for each fan speed. Any listed power event toggles `fan_state_helper`; any listed direction event flips `fan_direction_helper`.
+- Power and direction events never set speed, preset, or percentage (the speed the handheld carries in those codes is ignored); speed buttons 1-6 still resynchronize state, percentage, and preset.
+- Backward compatible: a single entity still works, so existing instances load unchanged. No new inputs.
+- Added `tests/hair_ceiling_fan_remote_sync_runtime.py` (offline HA automation-runtime checks).
+
 ## v1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.

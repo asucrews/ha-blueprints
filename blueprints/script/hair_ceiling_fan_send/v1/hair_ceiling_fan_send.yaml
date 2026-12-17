@@ -4,14 +4,16 @@ blueprint:
   domain: script
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml
   author: asucrews
-  name: HAIR Ceiling Fan Send (1.0.1)
+  name: HAIR Ceiling Fan Send (1.1.0)
   description: |
-    Version: 1.0.1 — see CHANGELOG_hair_ceiling_fan_send.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_hair_ceiling_fan_send.md for full version history.
 
     Sends a HAIR (Home Assistant IR/RF) ceiling fan or fan-light button press on
     the main RF transmitter, falling back to an optional backup transmitter when
     the main board is offline or has no button configured for that command, or
-    notifies and returns `{sent: false, remote: null}` when neither can send.
+    notifies and returns `{sent: false, remote: null, speed: null}` when neither
+    can send. Remotes whose Power and Direction codes differ per fan speed are
+    supported through optional per-speed button inputs.
 
     HOW IT WORKS
       • Accepts `command` (`power`, `speed_1`..`speed_6`, `direction`, `light_on`)
@@ -19,11 +21,21 @@ blueprint:
       • Evaluates board readiness in order: main first, then optional backup. A
         board is ready only when its status `binary_sensor` is `'on'` AND a
         button entity is configured for the requested command.
+      • Per-speed Power and Direction: when any `*_power_N_button` (or
+        `*_direction_N_button`) is set on a board, that board's `power` (or
+        `direction`) command uses variant N only, where N is the state of
+        `speed_helper` (`1`..`6`) or `fallback_speed` when the helper is `off`,
+        `unknown`, `unavailable`, or not set. A board with no variants set uses
+        its single `*_power_button` / `*_direction_button`, as in 1.0.x. A
+        missing variant is never replaced by another speed's code or by the
+        single button; the board is simply not ready for that command.
       • When a board is ready, presses its button via `button.press` and stops
-        with response `{sent: true, remote: "main"}` or `{sent: true, remote: "backup"}`.
+        with response `{sent: true, remote: "main"|"backup", speed: N}`.
+        `speed` is N for `power` and `direction`, the number for `speed_N`, and
+        null for `light_on`.
       • When the command is unknown or no ready board exists, creates a
         persistent notification, optionally sends `notify.send_message` to
-        `notify_entity`, and stops with `{sent: false, remote: null}`.
+        `notify_entity`, and stops with `{sent: false, remote: null, speed: null}`.
       • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
         fan/light commands execute in order without dropping or overlapping.
 
@@ -37,8 +49,10 @@ blueprint:
       • Only checks the transmitter `binary_sensor` state (`'on'`) and whether a
         button entity is configured — it cannot verify RF reception by the fan.
       • If `notify_entity` is unavailable when a send fails, `notify.send_message`
-        is marked `continue_on_error: true` so `{sent: false, remote: null}` is
-        still returned to the caller.
+        is marked `continue_on_error: true` so `{sent: false, remote: null, speed: null}`
+        is still returned to the caller.
+      • The handheld remote's own speed is not visible to Home Assistant; N comes
+        from `speed_helper`, which should track the speed Home Assistant last set.
   input:
     general:
       name: General & Transmitters
@@ -105,6 +119,32 @@ blueprint:
               domain: notify
               multiple: false
 
+        speed_helper:
+          name: Speed helper (optional)
+          description: >
+            Optional `input_select` whose state is `1`..`6` (other states such
+            as `off` are treated as unknown). Selects which per-speed Power and
+            Direction button is pressed. Only used when per-speed buttons are
+            configured. Leave empty to always use `fallback_speed`.
+          default: ""
+          selector:
+            entity:
+              domain: input_select
+              multiple: false
+
+        fallback_speed:
+          name: Fallback speed
+          description: >
+            Speed (1-6) used to pick the per-speed Power and Direction button
+            when `speed_helper` is empty or not `1`..`6`.
+          default: 1
+          selector:
+            number:
+              min: 1
+              max: 6
+              step: 1
+              mode: box
+
     main_buttons:
       name: Main Transmitter Buttons
       icon: mdi:ceiling-fan
@@ -112,8 +152,12 @@ blueprint:
       collapsed: false
       input:
         main_power_button:
-          name: Main power button
-          description: Button entity for fan power on the main transmitter.
+          name: Main power button (optional)
+          description: >
+            Button entity for fan power on the main transmitter, used when no
+            per-speed power buttons are set. Leave empty when using per-speed
+            power buttons.
+          default: ""
           selector:
             entity:
               domain: button
@@ -168,8 +212,12 @@ blueprint:
               multiple: false
 
         main_direction_button:
-          name: Main direction button
-          description: Button entity for fan direction on the main transmitter.
+          name: Main direction button (optional)
+          description: >
+            Button entity for fan direction on the main transmitter, used when
+            no per-speed direction buttons are set. Leave empty when using
+            per-speed direction buttons.
+          default: ""
           selector:
             entity:
               domain: button
@@ -180,6 +228,147 @@ blueprint:
           description: >
             Optional button entity for the fan light on the main transmitter.
             Leave empty if this fan has no light or the main board lacks it.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+    main_variants:
+      name: "Main Transmitter: per-speed codes (optional)"
+      icon: mdi:numeric
+      description: >
+        Optional per-speed Power and Direction buttons on the main transmitter,
+        for remotes that send a different code for each fan speed. When any
+        button of a command is set here, that command uses only these buttons.
+      collapsed: true
+      input:
+        main_power_1_button:
+          name: Main power 1 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 1
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_power_2_button:
+          name: Main power 2 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 2
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_power_3_button:
+          name: Main power 3 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 3
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_power_4_button:
+          name: Main power 4 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 4
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_power_5_button:
+          name: Main power 5 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 5
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_power_6_button:
+          name: Main power 6 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 6
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_1_button:
+          name: Main direction 1 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 1
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_2_button:
+          name: Main direction 2 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 2
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_3_button:
+          name: Main direction 3 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 3
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_4_button:
+          name: Main direction 4 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 4
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_5_button:
+          name: Main direction 5 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 5
+            on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_direction_6_button:
+          name: Main direction 6 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 6
+            on the main transmitter. Leave empty if not used.
           default: ""
           selector:
             entity:
@@ -291,6 +480,147 @@ blueprint:
               domain: button
               multiple: false
 
+    backup_variants:
+      name: "Backup Transmitter: per-speed codes (optional)"
+      icon: mdi:numeric
+      description: >
+        Optional per-speed Power and Direction buttons on the backup transmitter,
+        for remotes that send a different code for each fan speed. When any
+        button of a command is set here, that command uses only these buttons.
+      collapsed: true
+      input:
+        backup_power_1_button:
+          name: Backup power 1 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 1
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_power_2_button:
+          name: Backup power 2 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 2
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_power_3_button:
+          name: Backup power 3 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 3
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_power_4_button:
+          name: Backup power 4 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 4
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_power_5_button:
+          name: Backup power 5 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 5
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_power_6_button:
+          name: Backup power 6 button (optional)
+          description: >
+            Optional button entity for fan power when the fan is at speed 6
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_1_button:
+          name: Backup direction 1 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 1
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_2_button:
+          name: Backup direction 2 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 2
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_3_button:
+          name: Backup direction 3 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 3
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_4_button:
+          name: Backup direction 4 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 4
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_5_button:
+          name: Backup direction 5 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 5
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_direction_6_button:
+          name: Backup direction 6 button (optional)
+          description: >
+            Optional button entity for fan direction when the fan is at speed 6
+            on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
 # queued so rapid fan/light calls press RF buttons in order without overlapping.
 mode: queued
 max: 20
@@ -329,6 +659,8 @@ sequence:
       backup_remote_status: !input backup_remote_status
       backup_remote_name: !input backup_remote_name
       notify_entity: !input notify_entity
+      speed_helper: !input speed_helper
+      fallback_speed: !input fallback_speed
       buttons:
         power:
           main: !input main_power_button
@@ -357,6 +689,38 @@ sequence:
         light_on:
           main: !input main_light_button
           backup: !input backup_light_button
+      # Per-speed codes (index 0 = speed 1) for the commands that have them.
+      variant_buttons:
+        main:
+          power:
+          - !input main_power_1_button
+          - !input main_power_2_button
+          - !input main_power_3_button
+          - !input main_power_4_button
+          - !input main_power_5_button
+          - !input main_power_6_button
+          direction:
+          - !input main_direction_1_button
+          - !input main_direction_2_button
+          - !input main_direction_3_button
+          - !input main_direction_4_button
+          - !input main_direction_5_button
+          - !input main_direction_6_button
+        backup:
+          power:
+          - !input backup_power_1_button
+          - !input backup_power_2_button
+          - !input backup_power_3_button
+          - !input backup_power_4_button
+          - !input backup_power_5_button
+          - !input backup_power_6_button
+          direction:
+          - !input backup_direction_1_button
+          - !input backup_direction_2_button
+          - !input backup_direction_3_button
+          - !input backup_direction_4_button
+          - !input backup_direction_5_button
+          - !input backup_direction_6_button
 
   - variables:
       command_key: "{{ command | default('', true) | string | trim }}"
@@ -373,12 +737,42 @@ sequence:
       notification_title: "{{ (fan_label ~ ': command not sent') if fan_label != '' else 'Ceiling fan command not sent' }}"
       main_status_entity: "{{ main_remote_status | default('', true) | string | trim }}"
       backup_status_entity: "{{ backup_remote_status | default('', true) | string | trim }}"
-      main_btn: "{{ (buttons[command_key].main | default('', true) | string | trim) if command_valid else '' }}"
-      backup_btn: "{{ (buttons[command_key].backup | default('', true) | string | trim) if command_valid else '' }}"
       main_online: "{{ main_status_entity != '' and is_state(main_status_entity, 'on') }}"
       backup_online: "{{ backup_status_entity != '' and is_state(backup_status_entity, 'on') }}"
+      # Speed N for per-speed Power/Direction: the helper when it is 1..6, else the fallback.
+      speed_helper_entity: "{{ speed_helper | default('', true) | string | trim }}"
+      speed_helper_state: "{{ states(speed_helper_entity) if speed_helper_entity != '' else '' }}"
+      fallback_n: "{{ [[fallback_speed | int(1), 1] | max, 6] | min }}"
+      # The template engine turns "3" into an int, so compare as a string.
+      speed_n: "{{ (speed_helper_state | int(1)) if (speed_helper_state | string) in ['1', '2', '3', '4', '5', '6'] else fallback_n }}"
+      uses_variants_cmd: "{{ command_key in ['power', 'direction'] }}"
+      variant_label: "{{ command_key | capitalize ~ ' ' ~ speed_n }}"
+      main_single_btn: "{{ (buttons[command_key].main | default('', true) | string | trim) if command_valid else '' }}"
+      backup_single_btn: "{{ (buttons[command_key].backup | default('', true) | string | trim) if command_valid else '' }}"
+      main_variant_list: >-
+        {{ (variant_buttons.main[command_key] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
+      backup_variant_list: >-
+        {{ (variant_buttons.backup[command_key] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
+      main_has_variants: "{{ main_variant_list | reject('eq', '') | list | length > 0 }}"
+      backup_has_variants: "{{ backup_variant_list | reject('eq', '') | list | length > 0 }}"
+
+  - variables:
+      # Per board: if any variant is set, use variant N only (never the single button or another speed).
+      main_btn: "{{ (main_variant_list[speed_n - 1] if main_has_variants else main_single_btn) if command_valid else '' }}"
+      backup_btn: "{{ (backup_variant_list[speed_n - 1] if backup_has_variants else backup_single_btn) if command_valid else '' }}"
+      main_variant_missing: "{{ main_has_variants and main_btn == '' }}"
+      backup_variant_missing: "{{ backup_has_variants and backup_btn == '' }}"
       main_ready: "{{ command_valid and main_online and main_btn != '' }}"
       backup_ready: "{{ command_valid and backup_online and backup_btn != '' }}"
+      # Power/Direction report the speed used; speed_N its number; light and failures null.
+      response_speed: >-
+        {%- if uses_variants_cmd -%}
+          {{ speed_n }}
+        {%- elif command_key.startswith('speed_') -%}
+          {{ command_key.split('_')[-1] | int(0) }}
+        {%- else -%}
+          {{ none }}
+        {%- endif -%}
 
   - variables:
       selected_remote: >-
@@ -405,6 +799,8 @@ sequence:
         {%- endif -%}
         {%- if not command_valid -%}
           {{ display_label }} not sent. Unknown HAIR command "{{ command_key }}".
+        {%- elif candidates | length == 0 and (main_variant_missing or backup_variant_missing) -%}
+          {{ display_label }} not sent. No {{ variant_label }} button configured.
         {%- elif candidates | length == 2 -%}
           {{ display_label }} not sent. {{ candidates[0] }} and {{ candidates[1] }} are both offline.
         {%- elif candidates | length == 1 -%}
@@ -421,7 +817,7 @@ sequence:
           message: "{{ failure_message }}"
       - if: "{{ notify_entity | default('', true) | string | trim != '' }}"
         then:
-          # Still return {sent: false, remote: null} if the notify target is unavailable.
+          # Still return {sent: false, remote: null, speed: null} if the notify target is unavailable.
           - action: notify.send_message
             continue_on_error: true
             target:
@@ -433,6 +829,7 @@ sequence:
           rf_response:
             sent: false
             remote: null
+            speed: null
       - stop: "{{ failure_message }}"
         response_variable: rf_response
 
@@ -444,5 +841,6 @@ sequence:
       rf_response:
         sent: true
         remote: "{{ selected_remote }}"
+        speed: "{{ response_speed }}"
   - stop: "HAIR button pressed"
     response_variable: rf_response

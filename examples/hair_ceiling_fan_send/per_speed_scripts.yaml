@@ -1,0 +1,43 @@
+script:
+  example_room_ceiling_fan_hair_send:
+    alias: Example Room ceiling fan HAIR send
+    description: >
+      Example HAIR send script for a remote that sends a different Power and
+      Direction code for each fan speed. Single main transmitter, no backup.
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/hair_ceiling_fan_send.yaml
+      input:
+        fan_name: Example Room ceiling fan
+        main_remote_status: binary_sensor.example_room_rf_remote_node_status
+        main_remote_name: Example Room RF remote
+        notify_entity: notify.all_devices
+
+        # Power and Direction use button N when the fan is at speed N. N comes from
+        # speed_helper (an input_select with options 1..6) and falls back to
+        # fallback_speed when the helper is off, unknown or unavailable.
+        speed_helper: input_select.example_room_ceiling_fan_speed_preset
+        fallback_speed: 1
+
+        main_power_1_button: button.example_room_ceiling_fan_power_1
+        main_power_2_button: button.example_room_ceiling_fan_power_2
+        main_power_3_button: button.example_room_ceiling_fan_power_3
+        main_power_4_button: button.example_room_ceiling_fan_power_4
+        main_power_5_button: button.example_room_ceiling_fan_power_5
+        main_power_6_button: button.example_room_ceiling_fan_power_6
+
+        main_direction_1_button: button.example_room_ceiling_fan_direction_1
+        main_direction_2_button: button.example_room_ceiling_fan_direction_2
+        main_direction_3_button: button.example_room_ceiling_fan_direction_3
+        main_direction_4_button: button.example_room_ceiling_fan_direction_4
+        main_direction_5_button: button.example_room_ceiling_fan_direction_5
+        main_direction_6_button: button.example_room_ceiling_fan_direction_6
+
+        main_speed_1_button: button.example_room_ceiling_fan_speed_1
+        main_speed_2_button: button.example_room_ceiling_fan_speed_2
+        main_speed_3_button: button.example_room_ceiling_fan_speed_3
+        main_speed_4_button: button.example_room_ceiling_fan_speed_4
+        main_speed_5_button: button.example_room_ceiling_fan_speed_5
+        main_speed_6_button: button.example_room_ceiling_fan_speed_6
+        main_light_button: button.example_room_ceiling_fan_light_on
