@@ -1,0 +1,44 @@
+# Template binary sensors that turn a NUT `status_data` sensor into the three
+# triggers used by the UPS Alerts blueprint (ups_alerts.yaml).
+# Copy into a package, then replace every `example_ups` / `Example UPS` with your UPS.
+# The three binary sensors become:
+#   binary_sensor.example_ups_on_battery
+#   binary_sensor.example_ups_low_battery
+#   binary_sensor.example_ups_replace_battery
+example_ups:
+  template:
+    - binary_sensor:
+        # NUT status_data contains space-separated tokens (e.g. "OL CHRG", "OB DISCHRG"); match tokens, not substrings.
+        - name: "Example UPS On Battery"
+          unique_id: example_ups_on_battery
+          device_class: problem
+          availability: >-
+            {{ has_value('sensor.example_ups_status_data') }}
+          state: >-
+            {{ 'OB' in states('sensor.example_ups_status_data').split() }}
+
+        # Only evaluate the charge <= setpoint fallback when both numbers are valid; otherwise rely on LB token.
+        - name: "Example UPS Low Battery"
+          unique_id: example_ups_low_battery
+          device_class: battery
+          availability: >-
+            {{ has_value('sensor.example_ups_status_data') }}
+          state: >-
+            {% set tokens = states('sensor.example_ups_status_data').split() %}
+            {% set on_battery = 'OB' in tokens %}
+            {% set below_setpoint = on_battery
+               and has_value('sensor.example_ups_battery_charge')
+               and has_value('sensor.example_ups_low_battery_setpoint')
+               and is_number(states('sensor.example_ups_battery_charge'))
+               and is_number(states('sensor.example_ups_low_battery_setpoint'))
+               and (states('sensor.example_ups_battery_charge') | float(0)
+                    <= states('sensor.example_ups_low_battery_setpoint') | float(0)) %}
+            {{ 'LB' in tokens or below_setpoint }}
+
+        - name: "Example UPS Replace Battery"
+          unique_id: example_ups_replace_battery
+          device_class: problem
+          availability: >-
+            {{ has_value('sensor.example_ups_status_data') }}
+          state: >-
+            {{ 'RB' in states('sensor.example_ups_status_data').split() }}
