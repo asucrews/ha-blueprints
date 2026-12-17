@@ -1,0 +1,19 @@
+- id: example_ups_alerts
+  alias: Example UPS alerts
+  description: >-
+    Notify when the Example UPS goes on battery, power returns, the battery
+    is low, or the battery needs replacing.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/ups_alerts.yaml
+    input:
+      ups_name: Example UPS
+      on_battery_entity: binary_sensor.example_ups_on_battery
+      low_battery_entity: binary_sensor.example_ups_low_battery
+      replace_battery_entity: binary_sensor.example_ups_replace_battery
+      load_power_entity: sensor.example_ups_load
+      battery_charge_entity: sensor.example_ups_battery_charge
+      battery_runtime_entity: sensor.example_ups_battery_runtime
+      notify_action: notify.mobile_app_example_phone
+      notification_tag_prefix: example-ups

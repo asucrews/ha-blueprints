@@ -64,4 +64,5 @@ versions, minimum Home Assistant versions and per-blueprint doc pages are in the
 
 - [`state_announcement/`](state_announcement/README.md) — State Announcement (v1)
 - [`device_offline_alert/`](device_offline_alert/README.md) — Device Offline Alert (v1)
+- [`ups_alerts/`](ups_alerts/README.md) — UPS Alerts (NUT) (v1)
 - [`vacuum_job_manager/`](vacuum_job_manager/README.md) — Vacuum Job Manager - iRobot (v1)
