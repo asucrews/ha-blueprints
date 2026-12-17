@@ -1,5 +1,15 @@
 # CHANGELOG — HAIR Ceiling Fan Send
 
+## v1.1.0 — 2026-12-17 — Per-speed Power and Direction buttons
+
+- Added optional inputs `main_power_1_button`..`main_power_6_button` and `main_direction_1_button`..`main_direction_6_button` (and the same twelve for the backup transmitter) for remotes that send a different Power and Direction code for each fan speed. Per board and per command: when any variant is set, that command uses variant N only; otherwise it uses the board's single button, as before.
+- Added optional `speed_helper` (an `input_select` with options `1`..`6`) and `fallback_speed` (1-6, default 1). N is the helper's state when it is `1`..`6`; otherwise (`off`, `unknown`, `unavailable`, or no helper) N is `fallback_speed`.
+- A missing variant is never sent: the board is treated as not ready (the backup is tried), and when no board can send, the notification names the variant (for example "No Power 3 button configured").
+- `main_power_button` and `main_direction_button` are now optional (default `""`) so an instance can use only per-speed buttons.
+- The response gains `speed`: N for `power` and `direction`, the number for `speed_N`, and null for `light_on` and for not-sent. `sent` and `remote` keep their meaning.
+- Backward compatible: an instance written for 1.0.1 loads and behaves unchanged.
+- Added `tests/hair_ceiling_fan_send_runtime.py` (offline HA script-runtime checks).
+
 ## v1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
