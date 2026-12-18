@@ -1,0 +1,15 @@
+- id: example_door_open_light
+  alias: Example Door Open Light
+  description: >-
+    Turn the example hall lights on when the example front door opens at
+    night and they are off.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/door_open_light.yaml
+    input:
+      door_sensors:
+        - binary_sensor.example_front_door
+      lights:
+        - light.example_hall
+      night_entity: binary_sensor.example_night

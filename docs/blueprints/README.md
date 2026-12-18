@@ -43,6 +43,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
 | `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
 | `ups_alerts.yaml` | automation | `v1.0.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
+| `door_open_light.yaml` | automation | `v1.0.0` | `2026.12.1` | [`door_open_light.md`](./door_open_light.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
@@ -186,6 +187,10 @@ This folder contains implementation-focused documentation for the active bluepri
     - Source: `blueprints/automation/ups_alerts/v1/ups_alerts.yaml`
     - Companion sensors template: `blueprints/automation/ups_alerts/v1/ups_status_package_template.yaml`
     - Example: `examples/ups_alerts/example_ups_automation.yaml`
+
+34. [Door Open Light](./door_open_light.md)
+    - Source: `blueprints/automation/door_open_light/v1/door_open_light.yaml`
+    - Example: `examples/door_open_light/example_door_open_light_automation.yaml`
 
 ## Script Blueprints
 

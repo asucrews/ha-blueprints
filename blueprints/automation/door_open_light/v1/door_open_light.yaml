@@ -1,0 +1,219 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/door_open_light/v1/door_open_light.yaml
+  author: asucrews
+  name: Door Open Light (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_door_open_light.md for full version history.
+
+    Turns lights on when a door opens, but only when it is dark (optional
+    night entity) and every selected light is off. Add one automation per
+    door or room. The lights are never turned off by this blueprint.
+
+    HOW IT WORKS
+      • Trigger: a selected door sensor goes `off` → `on` (state trigger with
+        `from`/`to` set, so `unavailable`/`unknown` → `on` after a restart or
+        a dropped sensor never turns a light on).
+      • Conditions (all must pass): the night entity is `on` (empty = any
+        time; `unavailable`/`unknown` count as not night), the automation
+        override is not `on`, no blocking entity is `on`, and the optional
+        extra conditions pass.
+      • Action: only if EVERY selected light is `off` (a light that is `on`,
+        `unavailable` or `unknown` skips the run), `light.turn_on` is called
+        on the selected lights. No brightness is sent unless
+        `brightness_pct` is above 0, so each light comes on at its own
+        turn-on level.
+      • `mode: single`, `max_exceeded: silent`: a second door open during a
+        run is ignored without a warning.
+      • A manual Run skips the conditions and turns the lights on if they are
+        all off (useful to test the lights and the trace).
+
+    CONTROLS (priority order)
+      1. Automation Override ON → nothing happens.
+      2. Blocking Entities (any ON) → nothing happens.
+      3. Night entity and extra conditions → must pass.
+      4. All selected lights off → required for the turn-on.
+
+    KNOWN LIMITS (v1.0.0)
+      • No auto-off: the lights stay on until something else turns them off.
+        A door opened in the early morning while it is still dark leaves the
+        lights on all day unless another automation or a person turns them
+        off. Use the night entity or extra conditions (for example a time
+        range) to limit when it runs.
+      • A door opened while Home Assistant restarts, an automation reloads or
+        the door sensor is `unavailable` is missed.
+      • Brightness is ignored by lights that only support on/off.
+      • A group light counts as one light: it is `off` only when every
+        member is off.
+  input:
+    door_and_lights:
+      name: Door and lights
+      icon: mdi:door-open
+      description: The door sensors that trigger the automation and the lights to turn on.
+      collapsed: false
+      input:
+        door_sensors:
+          name: Door sensors
+          description: >
+            One or more door or contact sensors (binary_sensor). Any of them
+            going from off (closed) to on (open) triggers the automation.
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: true
+
+        lights:
+          name: Lights
+          description: >
+            Lights to turn on. They are only turned on when ALL of them are
+            off.
+          selector:
+            entity:
+              domain: light
+              multiple: true
+
+        brightness_pct:
+          name: Brightness (optional)
+          description: >
+            Brightness in percent sent with the turn-on. 0 sends no
+            brightness, so each light comes on at its own turn-on level.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              unit_of_measurement: "%"
+              mode: slider
+
+    when:
+      name: When
+      icon: mdi:weather-night
+      description: Optional conditions for when the lights may turn on.
+      collapsed: true
+      input:
+        night_entity:
+          name: Night entity (optional)
+          description: >
+            Binary sensor or input_boolean that must be ON for the lights to
+            turn on (for example a "night" sensor). Leave empty to run at any
+            time. `unavailable` and `unknown` count as not night.
+          default: []
+          selector:
+            entity:
+              domain:
+                - binary_sensor
+                - input_boolean
+              multiple: false
+
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass (for example a time
+            range or a sun condition).
+          default: []
+          selector:
+            condition: {}
+
+    overrides:
+      name: Overrides (optional)
+      icon: mdi:shield-check-outline
+      description: Optional switches that stop the automation from turning lights on.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: If set and ON, the automation does nothing.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+              multiple: false
+
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            One or more input_booleans or binary_sensors. If ANY is ON, the
+            automation does nothing.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+
+# single: a run is one service call; a second door open meanwhile is ignored.
+mode: single
+max_exceeded: silent
+
+variables:
+  night_raw: !input night_entity
+  override_raw: !input automation_override
+  blocking_raw: !input blocking_entities
+  brightness_pct_in: !input brightness_pct
+
+  # Normalise optional single-entity inputs (accept [] / list and "" / string).
+  night_e: >-
+    {%- set x = night_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first | default('', true))
+             if (x is iterable) else '') }}
+  override_e: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first | default('', true))
+             if (x is iterable) else '') }}
+  blocking_list: >-
+    {%- set x = blocking_raw | default([], true) -%}
+    {{ ([x | trim] if (x is string and (x | trim) != '')
+        else ((x | select('string') | map('trim') | reject('eq', '') | list)
+              if (x is iterable and x is not string) else [])) | list }}
+  brightness_set: "{{ brightness_pct_in | float(0) > 0 }}"
+
+triggers:
+  - trigger: state
+    id: door_opened
+    entity_id: !input door_sensors
+    from: "off"
+    to: "on"
+
+conditions:
+  - condition: template
+    alias: Night entity is on (or not set)
+    value_template: "{{ night_e == '' or is_state(night_e, 'on') }}"
+  - condition: template
+    alias: Automation override is not on
+    value_template: "{{ override_e == '' or not is_state(override_e, 'on') }}"
+  - condition: template
+    alias: No blocking entity is on
+    value_template: >-
+      {{ blocking_list | select('is_state', 'on') | list | length == 0 }}
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
+  # The all-off guard lives here, not in `conditions`, so a manual Run (which
+  # skips conditions) still never turns on a light that is already on.
+  - if:
+      - condition: state
+        entity_id: !input lights
+        state: "off"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ brightness_set }}"
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: !input lights
+            data:
+              brightness_pct: "{{ brightness_pct_in | int(0) }}"
+        else:
+          # No data on purpose: each light uses its own turn-on level.
+          - action: light.turn_on
+            target:
+              entity_id: !input lights
