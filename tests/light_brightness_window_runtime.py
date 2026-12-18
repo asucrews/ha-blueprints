@@ -144,10 +144,11 @@ class Result:
 
 
 class Rig:
-    def __init__(self, hass, drop, drop_scene):
+    def __init__(self, hass, drop, drop_scene, after=None):
         self.hass = hass
         self.drop = drop
         self.drop_scene = drop_scene
+        self.after = after or (lambda *a: None)
         self.n = {}
         self.snap = {}
         self.res = Result()
@@ -172,6 +173,7 @@ class Rig:
                 st = hass.states.get(e)
                 br = round(float(call.data["brightness_pct"]) * 2.55)
                 hass.states.async_set(e, "on", {**st.attributes, "brightness": br})
+                self.after(e, self.n[e], "light", hass)
 
         async def number_set(call):
             data = tuple(sorted((k, v) for k, v in call.data.items() if k != "entity_id"))
@@ -181,6 +183,7 @@ class Rig:
                     raise HomeAssistantError("device did not respond")
                 st = hass.states.get(e)
                 hass.states.async_set(e, str(float(call.data["value"])), st.attributes)
+                self.after(e, self.n[e], "number", hass)
 
         async def scene_create(call):
             sid = call.data["scene_id"]
@@ -225,6 +228,7 @@ async def run(
     states,
     drop=None,
     drop_scene=False,
+    after=None,
     events=(),
     settle=0.3,
     interval=0.8,
@@ -247,7 +251,7 @@ async def run(
         core._hass.hass = hass
         hass.config.time_zone = "UTC"
         loader.async_setup(hass)
-        rig = Rig(hass, drop or (lambda *a: False), drop_scene)
+        rig = Rig(hass, drop or (lambda *a: False), drop_scene, after)
         rig.register()
         for entity_id, (state, attrs, ctx) in states.items():
             hass.states.async_set(entity_id, state, attrs, context=ctx)
@@ -628,6 +632,42 @@ async def main():
             assert targets(new) == targets(old), (night, label, targets(new), targets(old))
             assert new.logs == [], (night, label, new.logs)
     ok("boundaries_only vs a hand-written boundary schedule: same final states and targets sent")
+
+    # 15. Review fixes: each retry re-reads live state right before its own send.
+    # (a) A number retry that turns a pending light off must not be followed by a retry that turns it on.
+    def number_resend_turns_light_off(entity, nth, kind, hass):
+        if entity == NA and nth == 2:
+            set_state(LA, "off")(hass)
+
+    r = await run(text, wi, wstart, states=ws, drop=drop_any(dropped(NA, 1), dropped(LA, 1)),
+                  after=number_resend_turns_light_off)
+    assert sends(r, NA) == 2 and sends(r, LA) == 1, r.calls
+    assert r.finals[LA][0] == "off" and r.logs == [], (r.finals, r.logs)
+    ok("retry re-checks the light right before its send: never turned back on")
+
+    # (b) The window time helper moves into the future during the verify: stale retries are dropped.
+    def start_in_future(hass):
+        when = _real_now() + timedelta(minutes=60)
+        hass.states.async_set("input_datetime.example_start", when.strftime("%H:%M:00"),
+                              {"hour": when.hour, "minute": when.minute})
+
+    now_ = _real_now()
+    helper_in = inputs("in", window_start_helper="input_datetime.example_start")
+    hs = base_states()
+    back = now_ - timedelta(minutes=120)
+    hs["input_datetime.example_start"] = (back.strftime("%H:%M:00"), {"hour": back.hour, "minute": back.minute}, None)
+    r = await run(text, helper_in, wstart, states=hs, drop=drop_any(dropped(LA, 1), dropped(NA, 1)),
+                  events=[(0.1, start_in_future)])
+    assert sends(r, LA) == 1 and sends(r, NA) == 1 and r.logs == [], (r.calls, r.logs)
+    ok("window start helper moved during the verify: no stale retry outside the new window")
+
+    # (c) A dropped entry stays dropped, and the warning counts the real sends per entity.
+    r = await run(text, occ_in, wstart, states=ws, drop=drop_any(dropped(LA), dropped(NA)),
+                  events=[(0.1, set_state(OCC, "on")), (1.0, set_state(OCC, "off"))])
+    assert sends(r, LA) == 1 and sends(r, NA) == 4, r.calls
+    assert len(r.logs) == 1 and NA in r.logs[0]["message"] and LA not in r.logs[0]["message"], r.logs
+    assert "(4 sends)" in r.logs[0]["message"], r.logs
+    ok("occupancy-dropped light stays dropped after the room empties; warning counts real sends")
 
     print(f"{count} scenario groups passed")
 
