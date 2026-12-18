@@ -669,6 +669,49 @@ async def main():
     assert "(4 sends)" in r.logs[0]["message"], r.logs
     ok("occupancy-dropped light stays dropped after the room empties; warning counts real sends")
 
+    # 16. A window that becomes disabled during the verify drops the entries (no normal-side retry).
+    both_drop = drop_any(dropped(LA, 1), dropped(NA, 1))
+    esd = "input_datetime.example_end"
+    fwd = _real_now() + timedelta(minutes=120)
+
+    def helper_states():
+        st = base_states()
+        st["input_datetime.example_start"] = (back.strftime("%H:%M:00"), {"hour": back.hour, "minute": back.minute}, None)
+        st[esd] = (fwd.strftime("%H:%M:00"), {"hour": fwd.hour, "minute": fwd.minute}, None)
+        return st
+
+    both_helpers = inputs("in", window_start_helper="input_datetime.example_start", window_end_helper=esd)
+    # Normal-side entries (window end): outside the window, lights at the window level, on-levels low.
+    later, later_end = _real_now() + timedelta(minutes=120), _real_now() + timedelta(minutes=240)
+
+    def out_states():
+        st = base_states(a=("on", 51), b=("on", 51), na="51", nb="51")
+        st["input_datetime.example_start"] = (later.strftime("%H:%M:00"), {"hour": later.hour, "minute": later.minute}, None)
+        st[esd] = (later_end.strftime("%H:%M:00"), {"hour": later_end.hour, "minute": later_end.minute}, None)
+        return st
+
+    out_helpers = inputs("out", window_start_helper="input_datetime.example_start", window_end_helper=esd)
+    wend = trig("window_end")
+    r = await run(text, out_helpers, wend, states=out_states(), drop=both_drop,
+                  events=[(0.1, set_state("input_datetime.example_start", "unavailable"))])
+    assert sends(r, LA) == 1 and sends(r, NA) == 1 and r.logs == [], (r.calls, r.logs)
+
+    def end_equals_start(hass):
+        st = hass.states.get("input_datetime.example_start")
+        hass.states.async_set(esd, st.state, dict(st.attributes))
+
+    r = await run(text, out_helpers, wend, states=out_states(), drop=both_drop,
+                  events=[(0.1, end_equals_start)])
+    assert sends(r, LA) == 1 and sends(r, NA) == 1 and r.logs == [], (r.calls, r.logs)
+    # Control: with the window still enabled the same normal-side entries are re-sent.
+    r = await run(text, out_helpers, wend, states=out_states(), drop=both_drop)
+    assert sends(r, LA) == 2 and sends(r, NA) == 2, r.calls
+    # Disabled only before the last (check-only) pass: no send, and no warning for an entry that no longer applies.
+    r = await run(text, both_helpers, wstart, states=helper_states(), drop=drop_any(dropped(LA), dropped(NA)),
+                  events=[(2.55, set_state("input_datetime.example_start", "unavailable"))])
+    assert sends(r, NA) == 4 and r.logs == [], (r.calls, r.logs)
+    ok("window disabled during the verify (helper unavailable, start == end, before the last pass): no retry, no warning")
+
     print(f"{count} scenario groups passed")
 
 

@@ -717,6 +717,8 @@ actions:
       lbw_sent: []
       lbw_pending: []
       lbw_resent: 0
+      lbw_still: []
+      lbw_pass: 0
       override_ok_now: >-
         {{ override_e == '' or is_state(override_e, 'off') }}
       blockers_clear_now: >-
@@ -1323,6 +1325,8 @@ actions:
               continue_on_timeout: true
             - variables:
                 lbw_resent: 0
+                lbw_still: []
+                lbw_pass: "{{ repeat.index }}"
                 lbw_pending: >-
                   {%- set ns = namespace(out=[]) -%}
                   {%- for x in lbw_sent -%}
@@ -1345,11 +1349,16 @@ actions:
                   {{ ns.out }}
             - if:
                 - condition: template
-                  alias: Something is still off target and sends remain
-                  value_template: "{{ lbw_pending | count > 0 and repeat.index < verify_max_sends }}"
+                  alias: Something is still off target
+                  value_template: "{{ lbw_pending | count > 0 }}"
               then:
-                - delay:
-                    seconds: "{{ verify_interval_s - verify_settle_s }}"
+                # The last pass only re-checks (no send), so the warning never lists an entry that no longer applies.
+                - if:
+                    - condition: template
+                      value_template: "{{ lbw_pass < verify_max_sends }}"
+                  then:
+                    - delay:
+                        seconds: "{{ verify_interval_s - verify_settle_s }}"
                 - repeat:
                     for_each: "{{ lbw_pending }}"
                     sequence:
@@ -1443,7 +1452,7 @@ actions:
                               {%- set off_target = cur == 'on' and is_number(br) and not (br is boolean)
                                     and ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
                             {%- endif -%}
-                            {%- set side_ok = (x.side == 'y' and lbw_in_window) or (x.side == 'normal' and not lbw_in_window) -%}
+                            {%- set side_ok = lbw_window_enabled and ((x.side == 'y' and lbw_in_window) or (x.side == 'normal' and not lbw_in_window)) -%}
                             {%- set live_pct = (lbw_y_pct | int) if x.side == 'y' else (lbw_normal_pct | int) -%}
                             {%- set light_ok = x.k != 'light' or (lbw_blockers_clear and not (x.defer and lbw_occupied)) -%}
                             {{ unchanged and off_target and lbw_override_ok and side_ok and live_pct == (x.pct | int) and light_ok }}
@@ -1451,41 +1460,48 @@ actions:
                           - condition: template
                             value_template: "{{ lbw_ok }}"
                         then:
-                          - variables:
-                              lbw_ts: "{{ as_timestamp(now()) }}"
                           - if:
                               - condition: template
-                                value_template: "{{ lbw_item.k == 'number' }}"
+                                value_template: "{{ lbw_pass < verify_max_sends }}"
                             then:
-                              - action: number.set_value
-                                target:
-                                  entity_id: "{{ lbw_item.e }}"
-                                data:
-                                  value: "{{ lbw_item.t | int }}"
-                                # A failed re-send is checked again by the next pass.
-                                continue_on_error: true
+                              - variables:
+                                  lbw_ts: "{{ as_timestamp(now()) }}"
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ lbw_item.k == 'number' }}"
+                                then:
+                                  - action: number.set_value
+                                    target:
+                                      entity_id: "{{ lbw_item.e }}"
+                                    data:
+                                      value: "{{ lbw_item.t | int }}"
+                                    # A failed re-send is checked again by the next pass.
+                                    continue_on_error: true
+                                else:
+                                  - action: light.turn_on
+                                    target:
+                                      entity_id: "{{ lbw_item.e }}"
+                                    data:
+                                      brightness_pct: "{{ lbw_item.pct | int }}"
+                                      transition: "{{ transition_s }}"
+                                    # A failed re-send is checked again by the next pass.
+                                    continue_on_error: true
+                              # Refresh the send time and count so the next check compares against this send.
+                              - variables:
+                                  lbw_resent: "{{ lbw_resent + 1 }}"
+                                  lbw_sent: >-
+                                    {%- set ns = namespace(out=[]) -%}
+                                    {%- for x in lbw_sent -%}
+                                      {%- if x.e == lbw_item.e and x.k == lbw_item.k -%}
+                                        {%- set ns.out = ns.out + [dict(x, ts=lbw_ts, n=x.n + 1)] -%}
+                                      {%- else -%}
+                                        {%- set ns.out = ns.out + [x] -%}
+                                      {%- endif -%}
+                                    {%- endfor -%}
+                                    {{ ns.out }}
                             else:
-                              - action: light.turn_on
-                                target:
-                                  entity_id: "{{ lbw_item.e }}"
-                                data:
-                                  brightness_pct: "{{ lbw_item.pct | int }}"
-                                  transition: "{{ transition_s }}"
-                                # A failed re-send is checked again by the next pass.
-                                continue_on_error: true
-                          # Refresh the send time and count so the next check compares against this send.
-                          - variables:
-                              lbw_resent: "{{ lbw_resent + 1 }}"
-                              lbw_sent: >-
-                                {%- set ns = namespace(out=[]) -%}
-                                {%- for x in lbw_sent -%}
-                                  {%- if x.e == lbw_item.e and x.k == lbw_item.k -%}
-                                    {%- set ns.out = ns.out + [dict(x, ts=lbw_ts, n=x.n + 1)] -%}
-                                  {%- else -%}
-                                    {%- set ns.out = ns.out + [x] -%}
-                                  {%- endif -%}
-                                {%- endfor -%}
-                                {{ ns.out }}
+                              - variables:
+                                  lbw_still: "{{ lbw_still + [lbw_item] }}"
                         else:
                           # No longer applies: drop it for good (not just for this pass).
                           - variables:
@@ -1499,7 +1515,7 @@ actions:
                                 {{ ns.out }}
                 # Nothing was re-sent: everything left was dropped, so there is nothing to warn about.
                 - variables:
-                    lbw_pending: "{{ [] if lbw_resent == 0 else lbw_pending }}"
+                    lbw_pending: "{{ lbw_still if lbw_pass >= verify_max_sends else ([] if lbw_resent == 0 else lbw_pending) }}"
           until: "{{ lbw_pending | count == 0 or repeat.index >= verify_max_sends }}"
       - if:
           - condition: template
