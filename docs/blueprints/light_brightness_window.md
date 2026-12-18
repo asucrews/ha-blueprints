@@ -1,6 +1,6 @@
 # Light Brightness Window
 
-Implementation documentation for `light_brightness_window.yaml` (`v1.1.1`).
+Implementation documentation for `light_brightness_window.yaml` (`v1.2.0`).
 
 ## Scope
 
@@ -59,6 +59,7 @@ Manages brightness across a selected list of dimmable `light` entities for one d
 | `transition` | `number` (`0–30`, step `1`, `s`) | `1` | Transition duration in seconds passed to `light.turn_on` and `scene.turn_on`. |
 | `tolerance_pct` | `number` (`0–15`, step `1`, `%`) | `2` | Tolerance (`±%`) when comparing `round(brightness / 2.55)` against target percentages. |
 | `respect_others` | `boolean` | `true` | Preserves custom brightness levels (outside tolerance of both window and normal levels) on states with `context.parent_id` present, until the light turns off. |
+| `boundaries_only` | `boolean` | `false` | When `true`, lights change only at window start (to window brightness) and window end (to normal brightness): no snapshots, and a light turning on, a restart or reload, override/blocker release and helper changes never change a light. On-level entities are still synced; `outside_fix` is ignored. |
 
 ### Controls & Gating (optional)
 
@@ -87,6 +88,8 @@ Manages brightness across a selected list of dimmable `light` entities for one d
   - Changing `window_brightness_helper` inside the window updates `on_level_entities` and (when unoccupied and unblocked) reapplies the new level to `on` lights, exempting lights still at `trigger.from_state` (`prev_y_pct`) from being treated as custom.
   - Changing `normal_brightness_helper` outside the window updates `on_level_entities` and (when unoccupied and unblocked) updates `on` lights that were at `trigger.from_state` (`prev_normal_pct`) and not custom to the new normal level. Inside the window, `on_level_entities` stay at window brightness until window end.
 - **Startup & reload reconcile (`ha_start`):** Fires on Home Assistant start and `automation_reloaded`; syncs `on_level_entities`; inside the window, lights that are `on` go to `window_brightness`, and outside it, the `outside_fix` rule runs — both light changes are deferred while the room is occupied.
+- **Verify and retry (`lbw_sent` / `lbw_pending`):** Each on-level `number.set_value` and each `light.turn_on` brightness write (window start, light turning on, outside-window fix, reconcile and restore without a snapshot) is recorded with its target and the time just before the call. After all other actions, if anything was recorded, the blueprint waits up to `verify_settle_s` (`5`, leaving at once when nothing is pending), then an entry is pending when the entity has a value and is off target (lights: `on`, `round(brightness / 2.55)` more than `max(tolerance_pct, 1)` from the target; numbers: `round(value)` differs) and its `last_updated` is older than the send (a failed device write leaves the state untouched; a newer state means someone else acted). After `verify_interval_s` (`60`) each pending entry is re-checked live immediately before its own send (state, availability, `last_updated`, the time and level helpers, the window side) and dropped for good, not re-sent, when the override is on, a blocker is on (lights), the room is occupied (deferred writes only), the window side flipped, the target level changed, or the entity no longer needs the write (for example a light that went off). The rest are re-sent with the same call, at most `verify_max_sends` (`4`) sends per entity. A light that is off is never sent, so verify never turns a light on. If something is still off target after the last send, one `warning` is written with `system_log.write` (logger `blueprints.light_brightness_window`). Snapshot restores (`scene.turn_on`) are not verified. The timing values are constants in the top-level `variables`, not inputs.
+- **`boundaries_only`:** skips `scene.create`/`scene.delete` and treats `has_snapshot` as false (a leftover scene is never restored); `light_on` does nothing; `window_start` dims `on` lights and `window_end` sets them to normal (with the same override, blocker, `respect_others`, tolerance and occupancy guards, and the deferred `occupancy_empty` apply); `ha_start`, `override_off`, `blocker_released` and helper changes sync on-level entities only.
 - **Every `light.turn_on` / `scene.turn_on`:** Every `light.turn_on` skips lights already within `tolerance_pct` of the target, and both `light.turn_on` and `scene.turn_on` target only lights checked `on` in the same step (skipping on/off-only and `unavailable`/`unknown` lights).
 
 ## CONTROLS Priority
@@ -132,13 +135,18 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - **Untouched settings:** ZHA `power_on_level` (`StartUpCurrentLevel`, used after a mains power loss) is a separate setting and is never modified.
 - **How to undo:** Removing an entity from `on_level_entities` leaves its last written value in place. To restore "resume previous level" behavior, manually set the entity back to its device sentinel in Home Assistant (`255` on ZHA `on_level`, `0` on Inovelli `default_level_*`).
 
-## Known Limits (v1.1.1)
+## Known Limits (v1.2.0)
 
 - Dynamic scene snapshots (`scene.create`) do not survive a Home Assistant restart; after a mid-window restart, window end falls back to `normal_brightness_pct`.
 - Scenes or scripts activated directly from the UI carry no `parent_id`, so they look like manual turn-ons and will be corrected on turn-on or room-empty reapply. Use a blocking entity or activate them from an automation.
 - A snapshot level restored at window end (`scene.turn_on`) carries a `parent_id`, so if it is a custom level (outside tolerance of both window and normal brightness) it is kept until the light turns off.
 - If `window_brightness_helper` or `normal_brightness_helper` changes while the room is occupied, lights already on are not changed immediately; a light another automation left at the previous helper value counts as custom when the room later empties (or outside the window) and is kept until it turns off (its next turn-on uses the new level).
 - A snapshot left over after a deferred window end (for example, a light switched off while occupied before the room empties) can be restored at a later `occupancy_empty` if that light is later turned back on at window brightness outside the window.
+- With `boundaries_only` on, an ordinary `occupancy_empty` event (the room empties after `empty_for`) can still apply window brightness inside the window or restore normal brightness outside it for lights that are not at the target, even if no boundary was deferred. Occupancy handling is kept on purpose; leave `occupancy_entity` empty if lights must change only at the two boundaries.
+- A snapshot restore (`scene.turn_on`) is not verified: the snapshot level cannot be read back, so a failed restore is not retried.
+- A group light can report its target right after a group command and re-sync its members later (changing `last_updated`), so verification of a group is weak. List the member lights to verify them; on-level entities are per device and verify fully.
+- A light whose state is refreshed after a failed send (for example an unrelated attribute report) counts as changed and is not retried.
+- A run that had to retry holds that automation's queue (`mode: queued`, `max: 20`) for up to about 3.5 minutes plus call timeouts; more than 20 triggers in that time are dropped silently.
 - Selected lights should be dimmable; on/off-only lights without brightness support are skipped.
 - With `outside_fix: any`, a scene or automation that turns a selected light on at another level outside the window is corrected to normal; use `stuck` or leave that light out of the list.
 - Outside the window, `on_level_entities` hold `normal_brightness_pct`, so those devices no longer resume their last level outside the window; to undo, set the number back to its sentinel by hand.
@@ -151,4 +159,6 @@ To keep a WITB+ room's lights in sync with WITB+ Actions without duplicating set
 - **Lights did not change at window start or end:** Check `automation_override` (must be `off`), `blocking_entities` (must all be `off`), `occupancy_entity` (boundary changes defer while `on` until `empty_for` elapses), and `extra_conditions`.
 - **A scene activated from the dashboard gets overwritten:** UI activations have `context.parent_id == none`. Trigger the scene via a script/automation or toggle a `blocking_entities` helper while the scene is active.
 - **Lights jumped back to `normal_brightness_pct` at window end instead of pre-window brightness:** Either Home Assistant restarted mid-window (losing temporary `scene.create` entities), `automation_override` was `on` at window start (no snapshots taken), or the light was `off` at window start.
+- **Log line "Light Brightness Window (...) still not at target after the last send":** the listed entities did not reach the target (each shows its number of sends, at most 4) (the device did not apply the write, or it is offline). The line shows each entity with its current value and target. Check the device's availability and the integration log; the blueprint tries again at the next boundary or trigger.
+- **A run takes minutes:** a write did not take and the verify is re-sending (up to 4 sends, 60 s apart). Read the trace's verify steps.
 - **An on/off switch in `lights` never changes:** On/off-only lights lack dimming `supported_color_modes` and are intentionally skipped; remove non-dimmable entities from `lights`.

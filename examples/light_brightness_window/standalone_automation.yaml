@@ -21,3 +21,4 @@
       transition: 1
       tolerance_pct: 2
       respect_others: true
+      # boundaries_only: true  # change lights only at window start and end (no snapshots)

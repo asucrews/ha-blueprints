@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_brightness_window/v1/light_brightness_window.yaml
-  name: Light Brightness Window (1.1.1)
+  name: Light Brightness Window (1.2.0)
   description: |
-    Version: 1.1.1 — see CHANGELOG_light_brightness_window.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_light_brightness_window.md for full version history.
 
     Sets a target brightness on selected dimmable lights for a daily time
     window (start to end), then restores each light to its pre-window state
@@ -40,6 +40,21 @@ blueprint:
       • Reloading automations (`automation_reloaded`) re-runs the same check as
         Home Assistant startup (`ha_start`), recovering if a reload cancels a
         running `fix_delay` or resets the `empty_for` timer.
+      • Verify and retry: each on-level write and each light brightness write
+        is recorded. At the end of the run the blueprint waits briefly, then
+        re-sends only the entities that did not take (state still unchanged
+        since the send and still off target), up to 4 sends per entity, 60 s
+        apart. It never turns a light on, and it drops an entry instead of
+        re-sending when the override or a blocker is on, the room is occupied
+        (deferred writes), the window side flipped, the target changed, the
+        light went off, or someone changed it after the send. If an entity
+        is still off target after the last send, one warning is written to
+        the system log (logger blueprints.light_brightness_window).
+      • Change lights only at window start and end (boundaries_only, default
+        off): no snapshots are taken, window start sets on lights to window
+        brightness, window end sets them to normal brightness, and lights
+        turning on, restarts, reloads, override and blocker releases and helper
+        changes never change a light (on-level entities are still synced).
 
     CONTROLS (priority order)
       1. Automation Override ON → automation does nothing at all (no light
@@ -60,7 +75,7 @@ blueprint:
          brightness or restores lights at window brightness once empty for
          empty_for. The off -> on turn-on rule is not deferred.
 
-    KNOWN LIMITS (v1.1.1)
+    KNOWN LIMITS (v1.2.0)
       • Dynamic scene snapshots (scene.create) do not survive a Home Assistant
         restart; after a mid-window restart, window end falls back to normal
         brightness.
@@ -79,6 +94,18 @@ blueprint:
         switched off while occupied before the room empties) can be restored at
         a later occupancy_empty if that light is later turned back on at window
         brightness outside the window.
+      • With boundaries_only on, an occupancy_empty event can still apply window
+        brightness or restore normal brightness for lights not at the target,
+        even when no boundary was deferred; leave occupancy_entity empty to
+        avoid it.
+      • Verification is not done for a snapshot restore (scene.turn_on): the
+        snapshot level cannot be read back, so a failed restore is not retried.
+      • A group light can report its target right after a group command and
+        re-sync its members later, which makes verification of the group weak.
+        List the member lights to verify them; on-level entities are per
+        device and verify fully.
+      • A light whose state is refreshed after a failed send (for example an
+        unrelated attribute report) counts as changed and is not retried.
       • Selected lights should be dimmable; on/off-only lights are skipped.
       • When pairing with WITB+ Actions, enable use_night_profile in WITB+
         Actions and point both automations to the same helpers.
@@ -316,6 +343,21 @@ blueprint:
             automation-triggered scene to a custom brightness outside tolerance
             of window and normal brightness, until turned off.
           default: true
+          selector:
+            boolean: {}
+
+        boundaries_only:
+          name: Change lights only at window start and end
+          description: >
+            When ON, lights are changed only at window start (to window
+            brightness) and window end (to normal brightness), never by a
+            light turning on, a restart or reload, an override or blocker
+            release, or a helper change. No snapshots are taken, so window end
+            sets normal brightness instead of restoring the previous level.
+            On-level entities are still synced. outside_fix is ignored. If an
+            occupancy entity is set, the room emptying can still apply or
+            restore lights even when no boundary was deferred.
+          default: false
           selector:
             boolean: {}
 
@@ -571,6 +613,13 @@ variables:
   transition_s: !input transition
   tol: !input tolerance_pct
   respect_others: !input respect_others
+  boundaries_only: !input boundaries_only
+
+  # Verify/retry timing (constants, not inputs, so tests can shorten them):
+  # same values as a hand-written verify loop for the same devices (4 sends, 60 s apart).
+  verify_max_sends: 4
+  verify_settle_s: 5
+  verify_interval_s: 60
 
   override_raw: !input automation_override
   blocking_entities: !input blocking_entities
@@ -664,6 +713,12 @@ conditions:
 actions:
   # Recompute runtime state fresh after dequeuing (queued runs can wait behind earlier runs).
   - variables:
+      # Writes recorded for the end-of-run verify, and the entries still off target.
+      lbw_sent: []
+      lbw_pending: []
+      lbw_resent: 0
+      lbw_still: []
+      lbw_pass: 0
       override_ok_now: >-
         {{ override_e == '' or is_state(override_e, 'off') }}
       blockers_clear_now: >-
@@ -780,6 +835,8 @@ actions:
       - variables:
           on_level_target_pct: >-
             {{ (y_pct_now | int) if (trigger.id == 'window_start' or (trigger.id != 'window_end' and is_in_window_now)) else (normal_pct_now | int) }}
+          on_level_side: >-
+            {{ 'y' if (trigger.id == 'window_start' or (trigger.id != 'window_end' and is_in_window_now)) else 'normal' }}
       - repeat:
           for_each: "{{ on_level_entities_list }}"
           sequence:
@@ -807,18 +864,26 @@ actions:
                 - condition: template
                   value_template: "{{ override_ok_step and nl_valid and not nl_already_set }}"
               then:
+                # Taken before the call so a state change after it counts as "changed since our send".
+                - variables:
+                    lbw_ts: "{{ as_timestamp(now()) }}"
                 - action: number.set_value
                   target:
                     entity_id: "{{ nl_entity }}"
                   data:
                     value: "{{ nl_target | int }}"
+                  # A failed write must not stop the run; the end-of-run verify re-sends it.
                   continue_on_error: true
+                - variables:
+                    lbw_sent: >-
+                      {{ lbw_sent + [{'e': nl_entity, 'k': 'number', 't': nl_target | int, 'pct': on_level_target_pct | int,
+                                      'side': on_level_side, 'defer': false, 'ts': lbw_ts, 'n': 1}] }}
 
   # 2. At window start, snapshot every on light (runs even when blocked or occupied; delete stale scenes for off lights).
   - if:
       - condition: template
         alias: Snapshot on lights at window start
-        value_template: "{{ trigger.id == 'window_start' }}"
+        value_template: "{{ trigger.id == 'window_start' and not boundaries_only }}"
     then:
       - repeat:
           for_each: "{{ lights_list }}"
@@ -864,6 +929,9 @@ actions:
           - conditions:
               - condition: trigger
                 id: light_on
+              - condition: template
+                alias: Lights turning on are handled (not boundaries only)
+                value_template: "{{ not boundaries_only }}"
             sequence:
               - variables:
                   target_light: "{{ trigger.entity_id }}"
@@ -906,13 +974,20 @@ actions:
                              and not at_target
                              and not skip_other }}
                     then:
+                      - variables:
+                          lbw_ts: "{{ as_timestamp(now()) }}"
                       - action: light.turn_on
                         target:
                           entity_id: "{{ target_light }}"
                         data:
                           brightness_pct: "{{ y_pct_now | int }}"
                           transition: "{{ transition_s }}"
+                        # A failed write must not stop the run; the end-of-run verify re-sends it.
                         continue_on_error: true
+                      - variables:
+                          lbw_sent: >-
+                            {{ lbw_sent + [{'e': target_light, 'k': 'light', 't': y_pct_now | int, 'pct': y_pct_now | int,
+                                            'side': 'y', 'defer': false, 'ts': lbw_ts, 'n': 1}] }}
                 else:
                   - if:
                       - condition: template
@@ -975,13 +1050,20 @@ actions:
                                  and matches_fix_rule
                                  and not skip_other }}
                         then:
+                          - variables:
+                              lbw_ts: "{{ as_timestamp(now()) }}"
                           - action: light.turn_on
                             target:
                               entity_id: "{{ target_light }}"
                             data:
                               brightness_pct: "{{ normal_pct_now | int }}"
                               transition: "{{ transition_s }}"
+                            # A failed write must not stop the run; the end-of-run verify re-sends it.
                             continue_on_error: true
+                          - variables:
+                              lbw_sent: >-
+                                {{ lbw_sent + [{'e': target_light, 'k': 'light', 't': normal_pct_now | int, 'pct': normal_pct_now | int,
+                                                'side': 'normal', 'defer': false, 'ts': lbw_ts, 'n': 1}] }}
 
           # ---- Apply window brightness to all on lights (deferred while occupied) ----
           - conditions:
@@ -998,7 +1080,8 @@ actions:
                              'override_off',
                              'blocker_released',
                              'window_brightness_helper_changed'
-                           ])
+                           ]
+                           and (not boundaries_only or trigger.id == 'occupancy_empty'))
                      ) }}
             sequence:
               - repeat:
@@ -1047,13 +1130,20 @@ actions:
                                and not at_target
                                and not skip_other }}
                       then:
+                        - variables:
+                            lbw_ts: "{{ as_timestamp(now()) }}"
                         - action: light.turn_on
                           target:
                             entity_id: "{{ light_id }}"
                           data:
                             brightness_pct: "{{ y_pct_now | int }}"
                             transition: "{{ transition_s }}"
+                          # A failed write must not stop the run; the end-of-run verify re-sends it.
                           continue_on_error: true
+                        - variables:
+                            lbw_sent: >-
+                              {{ lbw_sent + [{'e': light_id, 'k': 'light', 't': y_pct_now | int, 'pct': y_pct_now | int,
+                                              'side': 'y', 'defer': true, 'ts': lbw_ts, 'n': 1}] }}
 
           # ---- Outside-window restore / reconcile (deferred while occupied) ----
           - conditions:
@@ -1070,7 +1160,8 @@ actions:
                              'override_off',
                              'blocker_released',
                              'normal_brightness_helper_changed'
-                           ])
+                           ]
+                           and (not boundaries_only or trigger.id == 'occupancy_empty'))
                      ) }}
             sequence:
               - repeat:
@@ -1080,7 +1171,7 @@ actions:
                         light_id: "{{ repeat.item }}"
                         scene_id: "lbw_{{ auto_id_slug }}_{{ light_id.split('.', 1)[-1] }}"
                         scene_entity: "scene.{{ scene_id }}"
-                        has_snapshot: "{{ states[scene_entity] is not none }}"
+                        has_snapshot: "{{ not boundaries_only and states[scene_entity] is not none }}"
                         modes: "{{ state_attr(light_id, 'supported_color_modes') }}"
                         br: "{{ state_attr(light_id, 'brightness') }}"
                         supports_brightness: >-
@@ -1161,13 +1252,20 @@ actions:
                                 - condition: template
                                   value_template: "{{ is_state(light_id, 'on') and not at_normal }}"
                               then:
+                                - variables:
+                                    lbw_ts: "{{ as_timestamp(now()) }}"
                                 - action: light.turn_on
                                   target:
                                     entity_id: "{{ light_id }}"
                                   data:
                                     brightness_pct: "{{ normal_pct_now | int }}"
                                     transition: "{{ transition_s }}"
+                                  # A failed write must not stop the run; the end-of-run verify re-sends it.
                                   continue_on_error: true
+                                - variables:
+                                    lbw_sent: >-
+                                      {{ lbw_sent + [{'e': light_id, 'k': 'light', 't': normal_pct_now | int, 'pct': normal_pct_now | int,
+                                                      'side': 'normal', 'defer': true, 'ts': lbw_ts, 'n': 1}] }}
                     # Re-check override, blockers, occupancy, and scene existence after awaited restore.
                     - variables:
                         override_ok_del: "{{ override_e == '' or is_state(override_e, 'off') }}"
@@ -1176,7 +1274,7 @@ actions:
                              | selectattr('state', 'eq', 'on') | list | count == 0 }}
                         is_occupied_del: >-
                           {{ occupancy_enabled_now and is_state(occupancy_entity_e, 'on') }}
-                        has_snapshot_del: "{{ states[scene_entity] is not none }}"
+                        has_snapshot_del: "{{ not boundaries_only and states[scene_entity] is not none }}"
                     - if:
                         - condition: template
                           value_template: >-
@@ -1191,3 +1289,252 @@ actions:
                             entity_id: "{{ scene_entity }}"
                           continue_on_error: true
         default: []
+
+  # 4. Verify the recorded writes and re-send only what did not take. Top level, after the
+  # early `stop`s, so an override, disabled window or helper no-op never reaches this.
+  - if:
+      - condition: template
+        alias: Some writes were recorded
+        value_template: "{{ lbw_sent | count > 0 }}"
+    then:
+      - repeat:
+          sequence:
+            # Early exit: a run whose writes all took does not wait out the settle.
+            - wait_template: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for x in lbw_sent -%}
+                  {%- set cur = states(x.e) -%}
+                  {%- set st = states[x.e] -%}
+                  {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                    {%- if x.k == 'number' -%}
+                      {%- if is_number(cur) and ((cur | float) | round) != (x.t | int) -%}
+                        {%- set ns.out = ns.out + [x] -%}
+                      {%- endif -%}
+                    {%- else -%}
+                      {%- set br = state_attr(x.e, 'brightness') -%}
+                      {%- if cur == 'on' and is_number(br) and not (br is boolean)
+                            and ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                        {%- set ns.out = ns.out + [x] -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out | count == 0 }}
+              timeout:
+                seconds: "{{ verify_settle_s }}"
+              continue_on_timeout: true
+            - variables:
+                lbw_resent: 0
+                lbw_still: []
+                lbw_pass: "{{ repeat.index }}"
+                lbw_pending: >-
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for x in lbw_sent -%}
+                    {%- set cur = states(x.e) -%}
+                    {%- set st = states[x.e] -%}
+                    {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                      {%- if x.k == 'number' -%}
+                        {%- if is_number(cur) and ((cur | float) | round) != (x.t | int) -%}
+                          {%- set ns.out = ns.out + [x] -%}
+                        {%- endif -%}
+                      {%- else -%}
+                        {%- set br = state_attr(x.e, 'brightness') -%}
+                        {%- if cur == 'on' and is_number(br) and not (br is boolean)
+                              and ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                          {%- set ns.out = ns.out + [x] -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+            - if:
+                - condition: template
+                  alias: Something is still off target
+                  value_template: "{{ lbw_pending | count > 0 }}"
+              then:
+                # The last pass only re-checks (no send), so the warning never lists an entry that no longer applies.
+                - if:
+                    - condition: template
+                      value_template: "{{ lbw_pass < verify_max_sends }}"
+                  then:
+                    - delay:
+                        seconds: "{{ verify_interval_s - verify_settle_s }}"
+                - repeat:
+                    for_each: "{{ lbw_pending }}"
+                    sequence:
+                      # Re-read everything live before EACH send (the previous send may have changed this
+                      # entity, e.g. a group or on-level write turning a light off); never fight or turn on.
+                      - variables:
+                          lbw_item: "{{ repeat.item }}"
+                          lbw_start_hm: >-
+                            {%- set sh = window_start_helper_e -%}
+                            {%- set ss = window_start_static | default('00:00:00', true) | string | trim -%}
+                            {%- if sh | length > 0 -%}
+                              {%- if has_value(sh) -%}
+                                {%- set hr = state_attr(sh, 'hour') -%}
+                                {%- set mn = state_attr(sh, 'minute') -%}
+                                {%- if is_number(hr) and is_number(mn) -%}
+                                  {{ '%02d:%02d' | format(hr | int, mn | int) }}
+                                {%- elif ':' in (states(sh) | string) -%}
+                                  {%- set p = (states(sh) | string | trim).split(' ')[-1].split(':') -%}
+                                  {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' }}
+                                {%- else -%}
+                                  {{ '' }}
+                                {%- endif -%}
+                              {%- else -%}
+                                {{ '' }}
+                              {%- endif -%}
+                            {%- else -%}
+                              {%- set p = ss.split(':') -%}
+                              {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '00:00' }}
+                            {%- endif -%}
+                          lbw_end_hm: >-
+                            {%- set eh = window_end_helper_e -%}
+                            {%- set es = window_end_static | default('06:00:00', true) | string | trim -%}
+                            {%- if eh | length > 0 -%}
+                              {%- if has_value(eh) -%}
+                                {%- set hr = state_attr(eh, 'hour') -%}
+                                {%- set mn = state_attr(eh, 'minute') -%}
+                                {%- if is_number(hr) and is_number(mn) -%}
+                                  {{ '%02d:%02d' | format(hr | int, mn | int) }}
+                                {%- elif ':' in (states(eh) | string) -%}
+                                  {%- set p = (states(eh) | string | trim).split(' ')[-1].split(':') -%}
+                                  {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '' }}
+                                {%- else -%}
+                                  {{ '' }}
+                                {%- endif -%}
+                              {%- else -%}
+                                {{ '' }}
+                              {%- endif -%}
+                            {%- else -%}
+                              {%- set p = es.split(':') -%}
+                              {{ ('%02d:%02d' | format(p[0] | int(0), p[1] | int(0))) if p | length >= 2 else '06:00' }}
+                            {%- endif -%}
+                          lbw_window_enabled: >-
+                            {{ lbw_start_hm != '' and lbw_end_hm != '' and lbw_start_hm != lbw_end_hm }}
+                          lbw_in_window: >-
+                            {{ lbw_window_enabled
+                               and (
+                                 (lbw_start_hm < lbw_end_hm and lbw_start_hm <= now().strftime('%H:%M') < lbw_end_hm)
+                                 or (lbw_start_hm > lbw_end_hm
+                                     and (now().strftime('%H:%M') >= lbw_start_hm or now().strftime('%H:%M') < lbw_end_hm))
+                               ) }}
+                          lbw_y_pct: >-
+                            {%- set wh = window_brightness_helper_e -%}
+                            {%- if wh | length > 0 and has_value(wh) and is_number(states(wh)) -%}
+                              {%- set raw = states(wh) | float -%}
+                            {%- else -%}
+                              {%- set raw = window_brightness_static | float(20) -%}
+                            {%- endif -%}
+                            {{ [[raw | round, 1] | max, 100] | min }}
+                          lbw_normal_pct: >-
+                            {%- set nh = normal_brightness_helper_e -%}
+                            {%- if nh | length > 0 and has_value(nh) and is_number(states(nh)) -%}
+                              {%- set raw = states(nh) | float -%}
+                            {%- else -%}
+                              {%- set raw = normal_brightness_static | float(100) -%}
+                            {%- endif -%}
+                            {{ [[raw | round, 1] | max, 100] | min }}
+                          lbw_override_ok: "{{ override_e == '' or is_state(override_e, 'off') }}"
+                          lbw_blockers_clear: >-
+                            {{ (blocking_entities | default([], true) | expand)
+                               | selectattr('state', 'eq', 'on') | list | count == 0 }}
+                          lbw_occupied: "{{ occupancy_enabled_now and is_state(occupancy_entity_e, 'on') }}"
+                          lbw_ok: >-
+                            {%- set x = lbw_item -%}
+                            {%- set cur = states(x.e) -%}
+                            {%- set st = states[x.e] -%}
+                            {%- set br = state_attr(x.e, 'brightness') -%}
+                            {%- set unchanged = has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                            {%- if x.k == 'number' -%}
+                              {%- set off_target = is_number(cur) and ((cur | float) | round) != (x.t | int) -%}
+                            {%- else -%}
+                              {%- set off_target = cur == 'on' and is_number(br) and not (br is boolean)
+                                    and ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                            {%- endif -%}
+                            {%- set side_ok = lbw_window_enabled and ((x.side == 'y' and lbw_in_window) or (x.side == 'normal' and not lbw_in_window)) -%}
+                            {%- set live_pct = (lbw_y_pct | int) if x.side == 'y' else (lbw_normal_pct | int) -%}
+                            {%- set light_ok = x.k != 'light' or (lbw_blockers_clear and not (x.defer and lbw_occupied)) -%}
+                            {{ unchanged and off_target and lbw_override_ok and side_ok and live_pct == (x.pct | int) and light_ok }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ lbw_ok }}"
+                        then:
+                          - if:
+                              - condition: template
+                                value_template: "{{ lbw_pass < verify_max_sends }}"
+                            then:
+                              - variables:
+                                  lbw_ts: "{{ as_timestamp(now()) }}"
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ lbw_item.k == 'number' }}"
+                                then:
+                                  - action: number.set_value
+                                    target:
+                                      entity_id: "{{ lbw_item.e }}"
+                                    data:
+                                      value: "{{ lbw_item.t | int }}"
+                                    # A failed re-send is checked again by the next pass.
+                                    continue_on_error: true
+                                else:
+                                  - action: light.turn_on
+                                    target:
+                                      entity_id: "{{ lbw_item.e }}"
+                                    data:
+                                      brightness_pct: "{{ lbw_item.pct | int }}"
+                                      transition: "{{ transition_s }}"
+                                    # A failed re-send is checked again by the next pass.
+                                    continue_on_error: true
+                              # Refresh the send time and count so the next check compares against this send.
+                              - variables:
+                                  lbw_resent: "{{ lbw_resent + 1 }}"
+                                  lbw_sent: >-
+                                    {%- set ns = namespace(out=[]) -%}
+                                    {%- for x in lbw_sent -%}
+                                      {%- if x.e == lbw_item.e and x.k == lbw_item.k -%}
+                                        {%- set ns.out = ns.out + [dict(x, ts=lbw_ts, n=x.n + 1)] -%}
+                                      {%- else -%}
+                                        {%- set ns.out = ns.out + [x] -%}
+                                      {%- endif -%}
+                                    {%- endfor -%}
+                                    {{ ns.out }}
+                            else:
+                              - variables:
+                                  lbw_still: "{{ lbw_still + [lbw_item] }}"
+                        else:
+                          # No longer applies: drop it for good (not just for this pass).
+                          - variables:
+                              lbw_sent: >-
+                                {%- set ns = namespace(out=[]) -%}
+                                {%- for x in lbw_sent -%}
+                                  {%- if not (x.e == lbw_item.e and x.k == lbw_item.k) -%}
+                                    {%- set ns.out = ns.out + [x] -%}
+                                  {%- endif -%}
+                                {%- endfor -%}
+                                {{ ns.out }}
+                # Nothing was re-sent: everything left was dropped, so there is nothing to warn about.
+                - variables:
+                    lbw_pending: "{{ lbw_still if lbw_pass >= verify_max_sends else ([] if lbw_resent == 0 else lbw_pending) }}"
+          until: "{{ lbw_pending | count == 0 or repeat.index >= verify_max_sends }}"
+      - if:
+          - condition: template
+            alias: Still off target after the last send
+            value_template: "{{ lbw_pending | count > 0 }}"
+        then:
+          - action: system_log.write
+            # Logging failure is non-fatal (assumes the system_log integration is loaded).
+            continue_on_error: true
+            data:
+              level: warning
+              logger: blueprints.light_brightness_window
+              message: >-
+                {%- set who = this.entity_id if (this is defined and this.entity_id is defined) else 'automation' -%}
+                Light Brightness Window ({{ who }}) still not at target after the last send:
+                {% for x in lbw_pending -%}
+                  {{ x.e }} is {{ states(x.e) }}
+                  {%- if x.k == 'light' %} at brightness {{ state_attr(x.e, 'brightness') }}/255, target {{ x.pct }}%
+                  {%- else %}, target {{ x.t }}
+                  {%- endif %} ({{ x.n }} {{ 'send' if x.n == 1 else 'sends' }})
+                  {{- '; ' if not loop.last }}
+                {%- endfor %}
