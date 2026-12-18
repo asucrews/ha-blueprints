@@ -1,5 +1,13 @@
 # CHANGELOG — Light Brightness Window
 
+## v1.2.0 — 2026-12-17 — Verify and retry writes (#87)
+
+- **Verify and retry (#87):** On-level `number.set_value` writes and `light.turn_on` brightness writes are now recorded and checked at the end of the run. Only entities that did not take the write (state unchanged since the send and still off target) are re-sent, up to 4 sends per entity, 60 s apart. A failed device write (for example a Zigbee "device did not respond") left the entity at its old value and nothing retried it; the retry is the only change for a working setup. Why: bursts of simultaneous writes at a window boundary could drop some of them silently.
+- The retry never turns a light on and drops an entry instead of re-sending when the override or a blocker is on, the room is occupied (for deferred writes), the window side or target level changed, the light turned off, or someone changed the entity after the send. Entities that were unavailable at the first pass are not verified. Snapshot restores (`scene.turn_on`) are not verified because the snapshot level cannot be read back.
+- If an entity is still off target after the last send, one `warning` is written to the system log (logger `blueprints.light_brightness_window`) naming the automation, the entity, its current value and the target. No notification and no new input.
+- **New input `boundaries_only` (default off):** when on, lights change only at window start (to window brightness) and window end (to normal brightness). No snapshots are taken, and a light turning on, a restart or reload, an override or blocker release or a helper change never changes a light; on-level entities are still synced. `outside_fix` is ignored. Existing instances are unchanged.
+- Added `tests/light_brightness_window_runtime.py` (parity with 1.1.1 for successful writes, retry paths, `boundaries_only`).
+
 ## v1.1.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
