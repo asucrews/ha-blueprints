@@ -767,6 +767,41 @@ async def main():
     assert calls == [], calls
     ok("thresholds: unavailable/unknown reconnects, low_battery interaction, missing sensors, conditions/manual")
 
+    # 16. Threshold queued behind waiting recheck keeps trigger-time reason on recovery.
+    delayed_charge = bp(text, {**FULL, "power_out_delay": 1, "low_charge_threshold": 30, "low_runtime_threshold": 0})
+    calls = await run(
+        delayed_charge,
+        initial({**safe, CHARGE: "31"}, **{ON: "on"}),
+        [("start",), ("sleep", 0.1), (CHARGE, "30", None, 0), ("sleep", 0.1), (CHARGE, "31", None, 0), ("sleep", 1.1)],
+        wait=False,
+    )
+    threshold_calls = [c for c in calls if c["title"] == "Test UPS battery low"]
+    assert len(threshold_calls) == 1, calls
+    assert [c["title"] for c in calls] == ["Power out (Test UPS)", "Test UPS battery low"], calls
+    assert "Test UPS battery is low (charge at or below 30%)." in threshold_calls[0]["message"], calls
+    assert "runtime at or below" not in threshold_calls[0]["message"], calls
+    assert " 0 min" not in threshold_calls[0]["message"], calls
+    assert "Charge: 31%, runtime left: 30 min." in threshold_calls[0]["message"], calls
+
+    delayed_runtime = bp(text, {**FULL, "power_out_delay": 1, "low_charge_threshold": 0, "low_runtime_threshold": 10})
+    calls = await run(
+        delayed_runtime,
+        initial({**safe, RUNTIME: "601"}, **{ON: "on"}),
+        [
+            ("event", "automation_reloaded"), ("sleep", 0.1),
+            (RUNTIME, "600", None, 0), ("sleep", 0.1), (RUNTIME, "660", None, 0), ("sleep", 1.1),
+        ],
+        wait=False,
+    )
+    threshold_calls = [c for c in calls if c["title"] == "Test UPS battery low"]
+    assert len(threshold_calls) == 1, calls
+    assert [c["title"] for c in calls] == ["Power out (Test UPS)", "Test UPS battery low"], calls
+    assert "Test UPS battery is low (runtime at or below 10 min)." in threshold_calls[0]["message"], calls
+    assert "charge at or below" not in threshold_calls[0]["message"], calls
+    assert " 0%" not in threshold_calls[0]["message"], calls
+    assert "Charge: 80%, runtime left: 11 min." in threshold_calls[0]["message"], calls
+    ok("threshold queued behind waiting recheck keeps trigger-time reason on recovery")
+
     print(f"{count} scenario groups passed")
 
 

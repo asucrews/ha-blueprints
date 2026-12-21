@@ -370,6 +370,38 @@ triggers:
                and charge | float(0) <= low_charge_threshold_tv | float(0))
               or (low_runtime_threshold_tv | float(0) > 0 and is_number(runtime)
                   and runtime | float(0) / 60 <= low_runtime_threshold_tv | float(0))) }}
+    # Decide the reason at trigger time so queued runs (e.g. behind recheck) keep it if the reading recovers.
+    variables:
+      _charge_entity: !input battery_charge_entity
+      _runtime_entity: !input battery_runtime_entity
+      _charge_threshold: !input low_charge_threshold
+      _runtime_threshold: !input low_runtime_threshold
+      low_threshold_reason: >-
+        {% set charge_enabled = _charge_threshold | float(0) > 0
+           and _charge_entity is string
+           and (_charge_entity | trim | length > 0) %}
+        {% set runtime_enabled = _runtime_threshold | float(0) > 0
+           and _runtime_entity is string
+           and (_runtime_entity | trim | length > 0) %}
+        {% set charge_val = states(_charge_entity) if charge_enabled else '' %}
+        {% set runtime_val = states(_runtime_entity) if runtime_enabled else '' %}
+        {% set charge_hit = charge_enabled and is_number(charge_val)
+           and charge_val | float(0) <= _charge_threshold | float(0) %}
+        {% set runtime_hit = runtime_enabled and is_number(runtime_val)
+           and runtime_val | float(0) / 60 <= _runtime_threshold | float(0) %}
+        {% if charge_hit %}
+          {{ 'charge at or below ' ~ (_charge_threshold | int) ~ '%' }}
+        {% elif runtime_hit %}
+          {{ 'runtime at or below ' ~ (_runtime_threshold | int) ~ ' min' }}
+        {% elif trigger is defined and trigger.entity_id == _runtime_entity and runtime_enabled %}
+          {{ 'runtime at or below ' ~ (_runtime_threshold | int) ~ ' min' }}
+        {% elif charge_enabled %}
+          {{ 'charge at or below ' ~ (_charge_threshold | int) ~ '%' }}
+        {% elif runtime_enabled %}
+          {{ 'runtime at or below ' ~ (_runtime_threshold | int) ~ ' min' }}
+        {% else %}
+          threshold reached
+        {% endif %}
 
 conditions: !input extra_conditions
 
@@ -492,19 +524,11 @@ actions:
             data:
               title: "{{ ups_name }} battery low"
               message: >-
-                {% set charge_val = states(battery_charge_entity) %}
-                {% set runtime_val = states(battery_runtime_entity) %}
-                {% set charge_hit = low_charge_threshold | float(0) > 0
-                   and battery_charge_entity | string | trim | length > 0
-                   and is_number(charge_val)
-                   and charge_val | float(0) <= low_charge_threshold | float(0) %}
-                {% set reason = ('charge at or below ' ~ (low_charge_threshold | int) ~ '%')
-                   if charge_hit else ('runtime at or below ' ~ (low_runtime_threshold | int) ~ ' min') %}
-                {% set charge = (charge_val | float(0) | round(0) | int) ~ '%'
+                {% set charge = (states(battery_charge_entity) | float(0) | round(0) | int) ~ '%'
                    if has_value(battery_charge_entity) else 'unknown' %}
-                {% set runtime_min = ((runtime_val | float(0) / 60) | round(0) | int) ~ ' min'
+                {% set runtime_min = ((states(battery_runtime_entity) | float(0) / 60) | round(0) | int) ~ ' min'
                    if has_value(battery_runtime_entity) else 'unknown' %}
-                {{ ups_name }} battery is low ({{ reason }}).
+                {{ ups_name }} battery is low ({{ low_threshold_reason | default('threshold reached') }}).
                 Charge: {{ charge }}, runtime left: {{ runtime_min }}.
               data:
                 priority: high
