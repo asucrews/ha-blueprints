@@ -4,54 +4,90 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/ups_alerts/v1/ups_alerts.yaml
   author: asucrews
-  name: UPS Alerts (NUT) (1.0.0)
+  name: UPS Alerts (NUT) (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_ups_alerts.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_ups_alerts.md for full version history.
 
     Sends phone notifications for one UPS: power out, power restored, low
     battery and replace battery. Add one automation per UPS. It reads three
     binary sensors (on battery, low battery, replace battery) and optional
-    sensors for load, charge and runtime that only fill in the message text.
+    sensors for load, charge and runtime that fill in the message text and can
+    drive an optional early low-battery threshold alert.
     `ups_status_package_template.yaml` ships template binary sensors that build
     the three triggers from a NUT `status_data` sensor.
 
     HOW IT WORKS
-      • Triggers (state, `from`/`to` set, so startup and `unavailable`/`unknown`
-        changes never fire):
-          - `outage`: on battery sensor `off` → `on`.
-          - `restored`: on battery sensor `on` → `off`.
+      • Triggers (switched off with `enabled:` when an optional input is empty
+        or 0):
+          - `outage` (`power_out_delay` = 0): on battery sensor `off` → `on`
+            (startup and `unavailable`/`unknown` hops never fire).
+          - `outage` (`power_out_delay` > 0): on battery sensor transitions to
+            `on` (`not_from: "on"`) and stays `on` for `power_out_delay`
+            seconds.
+          - `recheck` (`power_out_delay` > 0): `homeassistant` `start` and
+            `automation_reloaded` events. If on battery is `on` for less than
+            `power_out_delay`, waits for the remaining delay and sends Power out
+            if it is still `on`.
+          - `restored`: on battery sensor `on` → `off`. When `power_out_delay`
+            > 0, sends Power restored only if the sensor was `on` for at least
+            `power_out_delay` seconds.
           - `low_battery`: low battery sensor `off` → `on` (optional).
+          - `low_threshold`: template trigger while on battery (`on`) when
+            numeric charge ≤ `low_charge_threshold` (%) or numeric runtime ≤
+            `low_runtime_threshold` (min). Skipped on reconnect from
+            `unavailable`/`unknown` and when `low_battery_entity` is `on`.
           - `replace_battery`: replace battery sensor `off` → `on` (optional).
-        A trigger for an optional sensor is switched off with `enabled:` when
-        its input is left empty.
       • Power out and power restored share the notification tag
         `<prefix>-power`, so the restored message replaces the outage message.
         Restored shows how long the sensor was on (`from_state.last_changed`)
-        and the battery charge. Low battery uses `<prefix>-low-battery` with
-        `priority: high` and `ttl: 0`; replace battery uses
-        `<prefix>-replace-battery`.
+        and the battery charge. Low battery and threshold alerts share
+        `<prefix>-low-battery` with `priority: high` and `ttl: 0` (the
+        threshold message names which limit was reached, naming charge if both
+        are met); replace battery uses `<prefix>-replace-battery`.
       • Titles: `Power out (<name>)`, `Power restored (<name>)`,
         `<name> battery low`, `<name> replace battery`.
-      • Readings (load, charge, runtime) are optional and only used in the
-        text; an empty, `unavailable` or `unknown` reading shows `unknown`.
-        Runtime is read in seconds (NUT `battery.runtime`).
+      • Readings (load, charge, runtime) are optional and shown in the text;
+        an empty, `unavailable` or `unknown` reading shows `unknown`. Runtime
+        is read in seconds (NUT `battery.runtime`).
       • Actions are one `choose` on the trigger id with no default branch, so
         a manual Run sends nothing.
       • `queued` mode (`max: 10`) handles every event in order; a dropped
         alert is worth a log line, so `max_exceeded` keeps its default warning.
 
-    KNOWN LIMITS (v1.0.0)
+    KNOWN LIMITS (v1.1.0)
       • `notification_tag_prefix` must be unique per automation instance,
         because a shared tag lets one UPS replace another UPS's notification.
       • The restored message measures time from the sensor's last change. After
         a Home Assistant restart during an outage that is the restart time, so
-        the duration is understated. An outage that starts while Home Assistant
-        is down sends no power out message (the sensor goes `unavailable` →
-        `on`).
-      • Low battery and replace battery alert once per `off` → `on`; they do
-        not repeat while the sensor stays `on`.
-      • Low battery means whatever the low battery sensor says; there is no
-        charge or runtime threshold and no delay (see the README).
+        the duration is understated. With `power_out_delay` at 0, an outage that
+        starts while Home Assistant is down sends no power out message (the
+        sensor goes `unavailable` → `on`).
+      • Low battery and replace battery sensors alert once per `off` → `on`;
+        they do not repeat while the sensor stays `on`.
+      • When `power_out_delay` is set:
+          - Set it longer than the UPS polling interval, or it filters almost
+            nothing.
+          - Power out arrives later by the delay, plus up to one polling
+            interval.
+          - If the sensor hops through `unavailable` after Power out and power
+            returns within the delay after that hop, Power restored is not
+            sent and the Power out notification stays (at delay 0, `on` →
+            `unavailable` → `off` also misses it).
+          - Power out can be sent again for the same outage after a hop
+            through `unavailable`, a Home Assistant restart, or an automation
+            reload during the delay (the same tag replaces the first one).
+          - Turning the automation off and on during the delay loses that Power
+            out alert.
+      • When charge/runtime thresholds are set:
+          - Runtime estimates jitter, so `low_runtime_threshold` can alert more
+            than once per outage (`low_charge_threshold` is steadier).
+          - A reconnect from `unavailable` or `unknown` cannot raise a
+            threshold alert.
+          - If both a threshold and `low_battery_entity` fire in one outage
+            (threshold first), up to two notifications are sent with the same
+            tag.
+      • `extra_conditions` are checked per notification, so they can block
+        Power out and still let Power restored through.
       • Notify actions without `data.tag` and `priority`/`ttl` support (non
         Companion App targets) may ignore those fields.
   input:
@@ -165,6 +201,59 @@ blueprint:
           selector:
             text: {}
 
+    delay_and_thresholds:
+      name: Delay and thresholds (optional)
+      icon: mdi:timer-cog-outline
+      description: Optional power-out debounce delay and early low-battery thresholds. Set any to 0 to leave it off.
+      collapsed: true
+      input:
+        power_out_delay:
+          name: Power out delay (optional)
+          description: >
+            Seconds the on-battery sensor must stay on before sending the power
+            out alert (0 disables the delay). Set longer than the UPS polling
+            interval so brief blips are filtered. Restored alerts are also
+            suppressed for outages shorter than this delay.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 300
+              step: 1
+              mode: box
+              unit_of_measurement: s
+
+        low_charge_threshold:
+          name: Low charge threshold (optional)
+          description: >
+            Battery charge percentage at or below which an extra low battery
+            alert is sent while on battery (0 disables). Uses the battery
+            charge sensor above and does nothing if that sensor is empty.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              mode: box
+              unit_of_measurement: "%"
+
+        low_runtime_threshold:
+          name: Low runtime threshold (optional)
+          description: >
+            Estimated runtime in minutes at or below which an extra low battery
+            alert is sent while on battery (0 disables). Uses the battery
+            runtime sensor above (read in seconds) and does nothing if that
+            sensor is empty.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 1
+              mode: box
+              unit_of_measurement: min
+
     optional_conditions:
       name: Optional conditions
       icon: mdi:filter-outline
@@ -187,6 +276,12 @@ max: 10
 trigger_variables:
   low_battery_entity_tv: !input low_battery_entity
   replace_battery_entity_tv: !input replace_battery_entity
+  on_battery_entity_tv: !input on_battery_entity
+  battery_charge_entity_tv: !input battery_charge_entity
+  battery_runtime_entity_tv: !input battery_runtime_entity
+  power_out_delay_tv: !input power_out_delay
+  low_charge_threshold_tv: !input low_charge_threshold
+  low_runtime_threshold_tv: !input low_runtime_threshold
 
 variables:
   ups_name: !input ups_name
@@ -196,6 +291,9 @@ variables:
   load_power_entity: !input load_power_entity
   battery_charge_entity: !input battery_charge_entity
   battery_runtime_entity: !input battery_runtime_entity
+  power_out_delay: !input power_out_delay
+  low_charge_threshold: !input low_charge_threshold
+  low_runtime_threshold: !input low_runtime_threshold
   notify_action_input: !input notify_action
   tag_prefix: !input notification_tag_prefix
   notify_service: "{{ notify_action_input | default('', true) | trim }}"
@@ -203,6 +301,7 @@ variables:
 triggers:
   - trigger: state
     id: outage
+    enabled: "{{ power_out_delay_tv | float(0) <= 0 }}"
     entity_id: !input on_battery_entity
     from: "off"
     to: "on"
@@ -239,6 +338,39 @@ triggers:
     from: "off"
     to: "on"
 
+  - trigger: state
+    id: outage
+    enabled: "{{ power_out_delay_tv | float(0) > 0 }}"
+    entity_id: !input on_battery_entity
+    not_from: "on"
+    to: "on"
+    for:
+      seconds: !input power_out_delay
+
+  - trigger: homeassistant
+    id: recheck
+    enabled: "{{ power_out_delay_tv | float(0) > 0 }}"
+    event: start
+
+  - trigger: event
+    id: recheck
+    enabled: "{{ power_out_delay_tv | float(0) > 0 }}"
+    event_type: automation_reloaded
+
+  - trigger: template
+    id: low_threshold
+    enabled: >-
+      {{ (low_charge_threshold_tv | float(0) > 0 and battery_charge_entity_tv | string | trim | length > 0)
+         or (low_runtime_threshold_tv | float(0) > 0 and battery_runtime_entity_tv | string | trim | length > 0) }}
+    value_template: >-
+      {% set charge = states(battery_charge_entity_tv) %}
+      {% set runtime = states(battery_runtime_entity_tv) %}
+      {{ is_state(on_battery_entity_tv, 'on')
+         and ((low_charge_threshold_tv | float(0) > 0 and is_number(charge)
+               and charge | float(0) <= low_charge_threshold_tv | float(0))
+              or (low_runtime_threshold_tv | float(0) > 0 and is_number(runtime)
+                  and runtime | float(0) / 60 <= low_runtime_threshold_tv | float(0))) }}
+
 conditions: !input extra_conditions
 
 actions:
@@ -248,7 +380,8 @@ actions:
           - condition: trigger
             id: outage
         sequence:
-          - action: "{{ notify_service }}"
+          - &power_out_notify
+            action: "{{ notify_service }}"
             data:
               title: "Power out ({{ ups_name }})"
               message: >-
@@ -264,6 +397,11 @@ actions:
       - conditions:
           - condition: trigger
             id: restored
+          - condition: template
+            value_template: >-
+              {{ power_out_delay | float(0) <= 0
+                 or (trigger.to_state.last_changed - trigger.from_state.last_changed).total_seconds()
+                    >= power_out_delay | float(0) }}
         sequence:
           - action: "{{ notify_service }}"
             data:
@@ -321,3 +459,54 @@ actions:
                 ({{ replace_battery_entity }}).
               data:
                 tag: "{{ tag_prefix }}-replace-battery"
+
+      - conditions:
+          - condition: trigger
+            id: recheck
+          - condition: template
+            value_template: >-
+              {{ is_state(on_battery_entity, 'on')
+                 and (now() - states[on_battery_entity].last_changed).total_seconds() < power_out_delay | float(0) }}
+        sequence:
+          - wait_template: "{{ not is_state(on_battery_entity, 'on') }}"
+            timeout:
+              seconds: >-
+                {{ [power_out_delay | float(0)
+                    - (now() - states[on_battery_entity].last_changed).total_seconds(), 0] | max }}
+            continue_on_timeout: true
+          - condition: template
+            value_template: "{{ is_state(on_battery_entity, 'on') }}"
+          - *power_out_notify
+
+      - conditions:
+          - condition: trigger
+            id: low_threshold
+          - condition: template
+            value_template: >-
+              {{ trigger.from_state is not none and trigger.from_state.state not in ['unavailable', 'unknown'] }}
+          - condition: template
+            value_template: >-
+              {{ not (low_battery_entity is string and is_state(low_battery_entity, 'on')) }}
+        sequence:
+          - action: "{{ notify_service }}"
+            data:
+              title: "{{ ups_name }} battery low"
+              message: >-
+                {% set charge_val = states(battery_charge_entity) %}
+                {% set runtime_val = states(battery_runtime_entity) %}
+                {% set charge_hit = low_charge_threshold | float(0) > 0
+                   and battery_charge_entity | string | trim | length > 0
+                   and is_number(charge_val)
+                   and charge_val | float(0) <= low_charge_threshold | float(0) %}
+                {% set reason = ('charge at or below ' ~ (low_charge_threshold | int) ~ '%')
+                   if charge_hit else ('runtime at or below ' ~ (low_runtime_threshold | int) ~ ' min') %}
+                {% set charge = (charge_val | float(0) | round(0) | int) ~ '%'
+                   if has_value(battery_charge_entity) else 'unknown' %}
+                {% set runtime_min = ((runtime_val | float(0) / 60) | round(0) | int) ~ ' min'
+                   if has_value(battery_runtime_entity) else 'unknown' %}
+                {{ ups_name }} battery is low ({{ reason }}).
+                Charge: {{ charge }}, runtime left: {{ runtime_min }}.
+              data:
+                priority: high
+                ttl: 0
+                tag: "{{ tag_prefix }}-low-battery"
