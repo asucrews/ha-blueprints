@@ -15,5 +15,9 @@
       load_power_entity: sensor.example_ups_load
       battery_charge_entity: sensor.example_ups_battery_charge
       battery_runtime_entity: sensor.example_ups_battery_runtime
+      # Optional delay and early low-battery thresholds (0 = off by default):
+      # power_out_delay: 90
+      # low_charge_threshold: 40
+      # low_runtime_threshold: 10
       notify_action: notify.mobile_app_example_phone
       notification_tag_prefix: example-ups
