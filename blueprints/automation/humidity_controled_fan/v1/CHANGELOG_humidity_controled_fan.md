@@ -8,6 +8,46 @@ see the sections at the bottom of this file.
 
 ---
 
+## [1.2.0] — 2026-12-21 — Manual-On Ownership Tracking & Manual Runtime Cap (#98)
+
+### Added
+- **Optional ownership tracking (`owner_tag`, `claim_if_already_on`):**
+  - `owner_tag` (`input_boolean`, default `""`): tracks whether this
+    automation turned the fan ON. Set **before** `homeassistant.turn_on` in
+    both the `turn_on` and `ha_start` turn-on paths so the subsequent `fan_on`
+    transition sees an owned fan under `mode: restart`.
+  - When `owner_tag` is set, `turn_off`, `failsafe`, and `ha_start` turn-OFF
+    correction only run when `owner_tag` is `on` — keeping manually started
+    fans running through humidity drops and template reloads.
+  - A new `fan_off` trigger clears `owner_tag` and cancels `manual_cap_timer`
+    whenever the fan turns `off`.
+  - `claim_if_already_on` (`boolean`, default `false`): when `false`, a fan
+    that is already `on` when `turn_on` fires remains manual (`owner_tag`
+    stays `off`). When `true`, `turn_on` sets `owner_tag` without calling
+    `homeassistant.turn_on` again.
+- **Optional manual runtime cap (`manual_max_run_minutes`, `manual_cap_timer`):**
+  - `manual_max_run_minutes` (`number` `0`–`1440`, default `0` = disabled):
+    maximum runtime in minutes for a manually started fan.
+  - `manual_cap_timer` (`timer` with `restore: true`, default `""`): survives
+    HA restarts and automation reloads.
+  - New `fan_on` trigger starts `manual_cap_timer` for
+    `manual_max_run_minutes` when the fan turns `on` while `owner_tag` is not
+    `on`.
+  - New `manual_cap_done` (`timer.finished`) trigger turns the fan `off` if it
+    is still `on` and `owner_tag` is not `on`.
+  - `ha_start` (after the 30-second settling delay) starts `manual_cap_timer`
+    for the full cap when the fan is `on`, `owner_tag` is not `on`, and the
+    timer is `idle` (recovering from a missed `timer.finished` during startup
+    or an already-on fan); an `active` restored timer is left running.
+
+### Backward compatibility
+- Leaving `owner_tag` empty (`""`) preserves exact `1.1.3` behaviour; the new
+  `fan_on`, `fan_off`, and `manual_cap_done` triggers are disabled and
+  `manual_max_run_minutes` / `manual_cap_timer` / `claim_if_already_on` have no
+  effect.
+
+---
+
 ## [1.1.3] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.
