@@ -67,7 +67,7 @@ Keeps one display device's LED ring (`ring_light`) and screen backlight (`screen
 - **Mode:** `restart` (latest wins). Every run recomputes desired state from `now()`, so a newer event replacing an older run (for example during `boot_settle` or verify retries) always reconciles to the latest schedule state.
 - **Triggers:**
   - `off_start` / `off_end`: `time` triggers at `off_start` and `off_end`. If `off_start == off_end`, the off window is disabled (`off_start`/`off_end` stops as a logged no-op; other triggers reconcile day/dim).
-  - `dim_change`: `sun.sun` restricted to `to: [below_horizon, above_horizon]` (ignoring elevation/azimuth attribute updates) when `dim_entity` is empty, or `dim_entity` `to: [on, off]` when set; enabled only when `dim_enabled` is `true`.
+  - `dim_change`: `sun.sun` restricted to `to: [below_horizon, above_horizon]` (ignoring elevation/azimuth attribute updates) when `dim_entity` is empty, or `dim_entity` `to: [on, off]` when set; includes recovery from `unavailable`/`unknown`; enabled only when `dim_enabled` is `true`.
   - `ha_start`: `homeassistant` `start` and `automation_reloaded` events.
   - `device_back`: optional `online_entity` `to: "on"`, plus either light transitioning from `[unavailable, unknown]` to a known state.
   - `manual_change`: either light changing state (`not_from`/`not_to` `[unavailable, unknown]`) or `brightness` attribute (`not_from`/`not_to` `[unavailable, unknown, null]`), held `for: manual_grace`. `rgb_color` and `effect` changes never trigger.
@@ -75,8 +75,9 @@ Keeps one display device's LED ring (`ring_light`) and screen backlight (`screen
   - Manual runs (`Run actions` with no trigger) reconcile desired state while still honoring `automation_override`, `blocking_entities`, and availability guards inside `actions:`.
 - **Loop avoidance:** The top-level condition blocks `manual_change` unless the triggering light is still off target, so the blueprint's own writes never trigger a follow-up run.
 - **Boot/connect settle:** Computes remaining wait as `max(0, boot_settle - (now - last_changed))` from `online_entity` (or the newest `last_changed` of `ring_light` and `screen_light` when `online_entity` is empty), so restarted runs do not extend the settle window. Any `unavailable`/`unknown` light or `off`/`unavailable`/`unknown` `online_entity` stops immediately as a no-op, and controls/availability/desired state are re-evaluated fresh after the delay.
+- **Dim-source guard:** Outside the off window when `dim_enabled` is `true` and the active dim source (`dim_entity` `on`/`off`, or `sun.sun` `above_horizon`/`below_horizon` when empty) is invalid or unavailable, runs stop with `"Dim source unavailable; no-op."` and hold current levels (and `manual_change` stays blocked); inside the off window, both lights still turn `off`.
 - **Night mode select & light reconciliation:** If `night_mode_select` is configured, has an `"Off"` option, and is not `"Off"`, calls `select.select_option` (`Off`); otherwise skips it cleanly. Then reconciles `ring_light` and `screen_light` independently, calling `light.turn_off` or `light.turn_on` (`brightness_pct` only) for whichever light is off target.
-- **Verify and retry:** Records every sent call with timestamp `ts`. If any write was sent, waits up to `verify_settle_s` (`5 s`, exiting early if all writes took), then retries only entities whose `last_updated < ts` and whose state/brightness is still off target, up to `verify_max_sends` (`4`) sends `verify_interval_s` (`60 s`) apart. Live guards (override, blockers, availability, and live target match) are re-checked before each retry; entries whose conditions no longer hold are dropped. If any entity remains off target after the final check, logs one `system_log.write` `warning` (`logger: blueprints.halo_display_sync`).
+- **Verify and retry:** Records every sent call with its pre-write power state (`ps`) and brightness (`pb`, `none` when off; option `ps` for select). If any write was sent, waits up to `verify_settle_s` (`5 s`, exiting early if all writes took), then retries only entities whose current power state and brightness still match (`ps`, `pb`) — ignoring colour/effect updates — and are still off target, up to `verify_max_sends` (`4`) sends `verify_interval_s` (`60 s`) apart. Live guards (override, blockers, availability, dim source validity outside the off window, and live target match) are re-checked before each retry; entries whose conditions no longer hold are dropped. If any entity remains off target after the final check, logs one `system_log.write` `warning` (`logger: blueprints.halo_display_sync`).
 
 ## Controls Priority
 
@@ -97,7 +98,8 @@ Keeps one display device's LED ring (`ring_light`) and screen backlight (`screen
 - Schedule times and brightness percentages are static inputs (`v1.0.0`); helper overrides are not included.
 - `respect_others` is intentionally omitted because correcting manual or external changes back to the schedule is the blueprint's purpose.
 - `manual_change` ignores `unavailable`/`unknown` transitions so device reconnects route through `device_back` and `boot_settle`.
-- If a device refreshes an unrelated attribute without changing state/brightness after a failed write, verification treats the entity as changed and stops retrying.
+- If a write half-takes (for example, turns on at the wrong brightness), verification treats the entity as changed externally and stops retrying; the next `manual_change` corrects it.
+- Outside the off window with `dim_enabled` `true`, an unavailable/unknown dim source holds current levels (no writes) until the source recovers.
 
 ## Troubleshooting
 
