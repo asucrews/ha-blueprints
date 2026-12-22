@@ -5,6 +5,22 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.7.1] — 2026-12-21 — Apply `fan_claim_if_already_on` to `fan_switches` (#99)
+
+### Fixed
+- **`witb_plus_actions_lights_fan.yaml` 3.7.1:** Added
+  `{{ fan_claim_if_already_on or (not any_fan_switch_on) }}` to both
+  `fan_switches` turn-on branches (`occupied_on` and `fan_on_delay_done`),
+  matching the `fan_entity` branch. Previously, `fan_claim_if_already_on: false`
+  only gated `fan_entity` and still turned on and tagged `fan_switches` when a
+  switch was already `on`, causing vacancy run-off to turn off a manually
+  started fan.
+- Updated `fan_claim_if_already_on` input description and documentation to note
+  that it applies to both `fan_entity` and `fan_switches`. Default remains
+  `true` (existing automations that omit it are unchanged).
+
+---
+
 ## [3.7.0] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`) in both blueprints.
