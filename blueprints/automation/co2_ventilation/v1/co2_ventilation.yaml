@@ -4,13 +4,14 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
   author: asucrews
-  name: CO2 Ventilation (1.1.0)
+  name: CO2 Ventilation (1.2.0)
   description: |
-    Version: 1.1.0 — see CHANGELOG_co2_ventilation.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_co2_ventilation.md for full version history.
 
     Runs one or more exhaust fans and/or thermostat / HVAC fans when room CO2
-    rises above a threshold during a sleep window, and on an optional daily
-    scheduled flush. Tracks per-entity ownership in an input_text helper so it
+    rises above a threshold during a sleep window, on an optional daily
+    scheduled flush, or while configured open sensors (for example windows or
+    doors) stay open. Tracks per-entity ownership in an input_text helper so it
     only ever turns off or resets devices it started itself.
 
     HOW IT WORKS
@@ -37,23 +38,25 @@ blueprint:
         the entity is available), it is dropped from `h`/`ho`. Stop resets only
         owned thermostats still at `hvac_fan_on_mode` back to `hvac_fan_off_mode`.
       • Persistent run state (`run_state` input_text): stores compact JSON
-        `{"f":[...],"o":[...],"h":[...],"ho":[...],"r":"co2"|"sched","s":<start>,"a":<last_actuation>,"u":<end_by>,"n":<cooldown_until>}`
+        `{"f":[...],"o":[...],"h":[...],"ho":[...],"r":"co2"|"sched"|"open","s":<start>,"a":<last_actuation>,"u":<end_by>,"n":<cooldown_until>,"x":0|1}`
         (`h` and `ho` are omitted when `hvac_fans` is empty and no HVAC keys
-        are stored) so active runs (`f` or `h` non-empty), pending-off fans
-        (`o`), pending-reset HVAC fans (`ho`), actuation anchor (`a`),
-        deadlines, and cooldowns survive Home Assistant restarts and automation
-        reloads. Every stored ID in `f`/`o` and `h`/`ho` is validated against
-        the configured `fans` and `hvac_fans` lists (stale, foreign, or
-        malformed entries are discarded with a `system_log` warning and never
-        commanded). Projected JSON length (including `o`, `h`, and `ho`) is
-        checked against `min(255, helper max)` before any write/start (over-limit
-        new starts turn nothing on and log a warning; extends only add devices
-        that fit). Start/extend writes and verifies `run_state` (with one
-        retry) BEFORE any device command: if the write fails, nothing is turned
-        on; every device sent a start command stays in `f`/`h` (confirmed or
-        not) so late confirmations are still turned off/reset at stop and
-        unstarted devices are skipped. If both `fans` and `hvac_fans` are empty,
-        the automation does nothing and writes one `system_log` warning.
+        are stored; `x` is omitted when `open_sensors` is empty, keeping 1.0.0
+        and 1.1.0 records unchanged) so active runs (`f` or `h` non-empty),
+        pending-off fans (`o`), pending-reset HVAC fans (`ho`), actuation
+        anchor (`a`), deadlines, cooldowns, and open-sensor max-run lock (`x`)
+        survive Home Assistant restarts and automation reloads. Every stored ID
+        in `f`/`o` and `h`/`ho` is validated against the configured `fans` and
+        `hvac_fans` lists (stale, foreign, or malformed entries are discarded
+        with a `system_log` warning and never commanded). Projected JSON length
+        (including `o`, `h`, `ho`, and `x` when active) is checked against
+        `min(255, helper max)` before any write/start (over-limit new starts
+        turn nothing on and log a warning; extends only add devices that fit).
+        Start/extend writes and verifies `run_state` (with one retry) BEFORE any
+        device command: if the write fails, nothing is turned on; every device
+        sent a start command stays in `f`/`h` (confirmed or not) so late
+        confirmations are still turned off/reset at stop and unstarted devices
+        are skipped. If both `fans` and `hvac_fans` are empty, the automation
+        does nothing and writes one `system_log` warning.
       • Pending-off (`o`) and pending-reset (`ho`) tracking: at stop, any owned
         fan in `f` that is `unavailable`/`unknown` or still "on" after stop
         verify + one re-send moves to `o`, and any owned thermostat in `h` that
@@ -67,26 +70,53 @@ blueprint:
         in `ho` showing `hvac_fan_on_mode` on `hvac_fan_change` / `ha_start` /
         `automation_reloaded` / manual run gets `hvac_fan_off_mode` (verify +
         one re-send), and leaves `ho` when seen available at any non-on mode.
-      • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON,
-        current time is inside `window_start`..`window_end` (`start == end`
-        means all day; `start > end` crosses midnight), CO2 is above
-        `co2_on_threshold` (held for `co2_on_for` on `co2_high`, or already
-        above at `window_start` / reconcile), not in `cooldown`, and no run is
-        active, starts eligible fans and thermostats until `now + max_run`.
+      • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON and
+        `co2_sensor` is configured, current time is inside
+        `window_start`..`window_end` (`start == end` means all day; `start > end`
+        crosses midnight), CO2 is above `co2_on_threshold` (held for
+        `co2_on_for` on `co2_high`, or already above at `window_start` /
+        reconcile), not in `cooldown`, and no run is active, starts eligible
+        fans and thermostats until `now + max_run`. If `co2_enabled` is ON with
+        no `co2_sensor` configured, logs one `system_log` warning per trigger
+        and skips the CO2 path while still allowing scheduled and open-sensor
+        runs.
       • Scheduled run (`schedule`): when `schedule_enabled` is ON, fires at
         `schedule_time` for `schedule_duration` regardless of sleep window or
-        cooldown. If a CO2 run is already active, extends `end_by` to
+        cooldown. If a run is already active, extends `end_by` to
         `max(end_by, now + schedule_duration)`, changes reason to `"sched"`,
         and adds any newly started fans/thermostats that fit within `run_state`.
+      • Open sensors (`opened` / `all_closed` / `co2_floor_low` /
+        `co2_floor_high`): when `open_sensors` is configured, any sensor in
+        state `"on"` counts as open (`unavailable`/`unknown` counts as not open).
+        When an open sensor stays `"on"` for `open_for` (or on `override_off` /
+        `blocker_released` / `ha_start` / `automation_reloaded` / manual /
+        `co2_floor_high` when a sensor has been `"on"` for `>= open_for`), if
+        not spent (`x == 0`), override is off, no blocker is active, and the
+        optional CO2 floor (`open_co2_floor`) passes (`co2_sensor >= floor`,
+        fail-open if `unavailable`/`unknown`), ignores both sleep window and
+        `cooldown`: idle starts an `"open"` run until `now + open_max_run`; an
+        active `"co2"` or `"sched"` run (except on `co2_floor_high`) extends
+        `end_by` to `max(end_by, now + open_max_run)`, switches reason to
+        `"open"`, and adds eligible newly started devices. If
+        `open_co2_floor > 0` with no `co2_sensor` configured, logs one
+        `system_log` warning per trigger and ignores the floor.
       • Stop paths: `run_end` (`now >= end_by` or missing/`<= 0` `end_by`,
-        ~1 minute template resolution) always stops; `co2_low` (`co2_sensor <
-        co2_off_threshold` for `co2_off_for`) stops only `"co2"` runs after
+        ~1 minute template resolution) always stops (and if an `"open"` run hits
+        `run_end` while any open sensor is still `"on"`, sets `x = 1` "spent" so
+        no new `"open"` run starts until `all_closed`); `co2_low` (`co2_sensor
+        < co2_off_threshold` for `co2_off_for`) stops only `"co2"` runs after
         `min_run`; `window_end` stops only `"co2"` runs (when `window_start !=
-        window_end`); scheduled runs always finish their full duration. Stopping
-        turns off owned fans still "on" (within `a + 120 s` or own context),
-        resets owned thermostats still at `hvac_fan_on_mode` to
-        `hvac_fan_off_mode`, moves unresolved devices to `o`/`ho`, clears
-        `f`/`h`, and writes cooldown `n = now + cooldown`.
+        window_end`); `all_closed` (all `open_sensors` not `"on"` for
+        `closed_for`, or `ha_start` / `automation_reloaded` / manual when every
+        open sensor is currently not `"on"`) stops `"open"` runs and clears
+        `x` without stopping `"co2"`/`"sched"` runs; `co2_floor_low` (`co2_sensor <
+        open_co2_floor` for `open_co2_floor_for`) stops only `"open"` runs and
+        does not set `x` (`co2_floor_high` restarts when CO2 returns
+        `>= open_co2_floor` for `open_co2_floor_for`). Scheduled runs always
+        finish their full duration. Stopping turns off owned fans still "on"
+        (within `a + 120 s` or own context), resets owned thermostats still at
+        `hvac_fan_on_mode` to `hvac_fan_off_mode`, moves unresolved devices to
+        `o`/`ho`, clears `f`/`h`, and writes cooldown `n = now + cooldown`.
       • Verify and retry: exhaust fan commands use `homeassistant.turn_on` /
         `turn_off` and thermostat commands use `climate.set_fan_mode` per
         entity with `continue_on_error: true`, a 5 s verify wait (exiting early
@@ -108,7 +138,8 @@ blueprint:
         dropped without commanding. Persistent failures are logged to
         `system_log` with actual post-retry states.
       • Logbook entries (`logbook.log`) are written on start and stop naming
-        the reason, CO2 reading, fans, and thermostats/modes acted on.
+        the reason (including `"open: <sensor(s)>"`), CO2 reading (when
+        configured), fans, and thermostats/modes acted on.
       • `mode: queued` (`max: 10`, `max_exceeded: silent`): serializes
         read-modify-write updates to `run_state` so concurrent fan/HVAC changes,
         boundary triggers, and schedule/CO2 events never overwrite each other.
@@ -132,15 +163,34 @@ blueprint:
          runs still finish normally. Reconciles when the last blocker clears.
       3. Extra Conditions → optional user conditions checked before starting.
 
-    KNOWN LIMITS (v1.1.0)
+    KNOWN LIMITS (v1.2.0)
       • Home Assistant `input_text` helpers are limited to 255 characters (or
         the helper's `max` attribute, whichever is smaller), which holds roughly
         4 entity IDs depending on entity ID length (less when pending-off `o` /
-        pending-reset `ho` entries are also present). The blueprint checks
-        projected JSON length (including `o`, `h`, and `ho`) before turning any
+        pending-reset `ho` entries or the open-sensor spent flag `x` are also
+        present). The blueprint checks projected JSON length (including `o`,
+        `h`, `ho`, and `x` when `open_sensors` is set) before turning any
         device on and fails safe: over-limit new starts start nothing and log a
-        `system_log` warning; scheduled extends only add devices that fit and log
-        any skipped devices.
+        `system_log` warning; scheduled/open extends only add devices that fit
+        and log any skipped devices.
+      • Open-sensor max-run lock (`x`, "spent"): if an `"open"` run stops at
+        `run_end` (`open_max_run`) while any configured open sensor is still
+        `"on"`, `x` is set to `1` and blocks any new `"open"` start/extend until
+        `all_closed` fires (`x` survives restarts/reloads). Because template
+        triggers do not fire when already true at setup and a cold restart resets
+        `last_changed` to boot time, on `ha_start` / `automation_reloaded` /
+        manual run, if every open sensor is currently not `"on"`, `x` is cleared
+        immediately and any active `"open"` run is stopped right away (without
+        waiting for `closed_for`); if any open sensor is `"on"`, both `x` and
+        any active `"open"` run stay as they are.
+      • Open-sensor CO2 floor fail-open: when `open_co2_floor > 0` and
+        `co2_sensor` is `unavailable`/`unknown` (or not numeric), open-sensor
+        starts are allowed (fail-open) so a missing sensor reading never blocks
+        ventilation; `co2_floor_low` requires a numeric reading `< floor` for
+        `open_co2_floor_for` before stopping an `"open"` run.
+      • `unavailable`/`unknown` open sensors count as not open: they cannot
+        start an `"open"` run, do not block `all_closed`, and do not set `x` on
+        `run_end`.
       • HVAC fan verify window: if a person sets a thermostat's `fan_mode` to
         `hvac_fan_off_mode` and back to `hvac_fan_on_mode` (or sets it to
         `hvac_fan_off_mode` and leaves it there, indistinguishable from a lost
@@ -219,10 +269,15 @@ blueprint:
       collapsed: false
       input:
         co2_sensor:
-          name: CO2 sensor
+          name: CO2 sensor (optional)
           description: >
-            Carbon dioxide sensor entity (ppm). Used for CO2 start/stop triggers
-            and logbook entries.
+            Optional carbon dioxide sensor entity (ppm). Used for CO2
+            start/stop triggers, the optional open-sensor CO2 floor, and Logbook
+            entries. Leave empty for open-sensor or scheduled-only setups; if
+            co2_enabled is ON or open_co2_floor > 0 with no sensor configured,
+            the automation logs one warning per trigger and skips that CO2
+            check.
+          default: []
           selector:
             entity:
               domain: sensor
@@ -441,6 +496,91 @@ blueprint:
           selector:
             duration: {}
 
+    open_sensor_trigger:
+      name: Open sensors
+      icon: mdi:window-open-variant
+      description: >
+        Optional binary_sensors (for example window or door contacts) that
+        ventilate while open, ignoring sleep window and cooldown.
+      collapsed: true
+      input:
+        open_sensors:
+          name: Open sensors (optional)
+          description: >
+            Optional binary_sensor entities. Any sensor in state "on" counts as
+            open; unavailable/unknown sensors count as not open. Leave empty to
+            keep 1.1.0 CO2/schedule-only behaviour.
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: true
+
+        open_for:
+          name: Open hold duration (optional)
+          description: >
+            How long an open sensor must stay "on" before starting or extending
+            an open-sensor ventilation run.
+          default:
+            hours: 0
+            minutes: 2
+            seconds: 0
+          selector:
+            duration: {}
+
+        closed_for:
+          name: All-closed hold duration (optional)
+          description: >
+            How long all open sensors must remain not "on" before stopping an
+            open-sensor run and clearing any max-run spent lock.
+          default:
+            hours: 0
+            minutes: 5
+            seconds: 0
+          selector:
+            duration: {}
+
+        open_max_run:
+          name: Maximum open-sensor run duration (optional)
+          description: >
+            Maximum duration for an open-sensor run. Reaching this cap while
+            any open sensor is still "on" stops the run and locks open starts
+            until all sensors close for closed_for.
+          default:
+            hours: 2
+            minutes: 0
+            seconds: 0
+          selector:
+            duration: {}
+
+        open_co2_floor:
+          name: Open-sensor CO2 floor (ppm) (optional)
+          description: >
+            Minimum CO2 level (ppm) required for open-sensor runs. Set to 0 to
+            disable. When > 0, open starts require co2_sensor >= floor
+            (fail-open if co2_sensor is unavailable/unknown), and active open
+            runs stop if CO2 stays below floor for open_co2_floor_for.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 5000
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
+        open_co2_floor_for:
+          name: Open-sensor CO2 floor hold duration (optional)
+          description: >
+            How long CO2 must stay below open_co2_floor (to stop an open run) or
+            at/above open_co2_floor (to restart when idle and still open).
+          default:
+            hours: 0
+            minutes: 5
+            seconds: 0
+          selector:
+            duration: {}
+
     spacing:
       name: Spacing & Cooldown (optional)
       icon: mdi:timer-sand
@@ -502,14 +642,23 @@ max: 10
 max_exceeded: silent
 
 trigger_variables:
+  co2_sensor_tv: !input co2_sensor
   fans_tv: !input fans
   hvac_fans_tv: !input hvac_fans
   co2_enabled_tv: !input co2_enabled
   schedule_enabled_tv: !input schedule_enabled
+  open_sensors_tv: !input open_sensors
+  open_co2_floor_tv: !input open_co2_floor
   run_state_tv: !input run_state
   override_tv: !input automation_override
   blocking_entities_tv: !input blocking_entities
 
+  co2_sensor_e_tv: >-
+    {%- set x = co2_sensor_tv | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  has_co2_sensor_tv: "{{ co2_sensor_e_tv != '' }}"
   has_fans_tv: >-
     {{ (fans_tv is string and (fans_tv | trim | length > 0))
        or (fans_tv is iterable and fans_tv is not string
@@ -518,6 +667,17 @@ trigger_variables:
     {{ (hvac_fans_tv is string and (hvac_fans_tv | trim | length > 0))
        or (hvac_fans_tv is iterable and hvac_fans_tv is not string
            and (hvac_fans_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+  open_sensors_tv_list: >-
+    {%- set x = open_sensors_tv | default([], true) -%}
+    {%- if x is string -%}
+      {{ [x | trim] if (x | trim | length > 0) else [] }}
+    {%- elif x is iterable -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+  has_open_sensors_tv: "{{ open_sensors_tv_list | count > 0 }}"
+  open_floor_enabled_tv: "{{ (open_co2_floor_tv | float(0)) > 0 }}"
   has_override_tv: >-
     {{ (override_tv is string and (override_tv | trim | length > 0))
        or (override_tv is iterable and override_tv is not string
@@ -533,7 +693,7 @@ triggers:
     above: !input co2_on_threshold
     for: !input co2_on_for
     id: co2_high
-    enabled: "{{ co2_enabled_tv | bool(true) }}"
+    enabled: "{{ (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
 
   - trigger: time
     at: !input window_start
@@ -550,7 +710,7 @@ triggers:
     below: !input co2_off_threshold
     for: !input co2_off_for
     id: co2_low
-    enabled: "{{ co2_enabled_tv | bool(true) }}"
+    enabled: "{{ (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
 
   # Minute-resolution deadline trigger driven by run_state end-by timestamp `u`.
   - trigger: template
@@ -567,6 +727,40 @@ triggers:
   - trigger: time
     at: !input window_end
     id: window_end
+
+  - trigger: state
+    entity_id: !input open_sensors
+    to: "on"
+    for: !input open_for
+    id: opened
+    enabled: "{{ has_open_sensors_tv }}"
+
+  # Unavailable/unknown sensors count as not "on" and do not block all_closed.
+  - trigger: template
+    value_template: >-
+      {{ (open_sensors_tv_list | expand)
+         | selectattr('state', 'eq', 'on') | list | count == 0 }}
+    for: !input closed_for
+    id: all_closed
+    enabled: "{{ has_open_sensors_tv }}"
+
+  - trigger: numeric_state
+    entity_id: !input co2_sensor
+    below: !input open_co2_floor
+    for: !input open_co2_floor_for
+    id: co2_floor_low
+    enabled: "{{ has_open_sensors_tv and open_floor_enabled_tv and has_co2_sensor_tv }}"
+
+  # Template trigger enforces >= floor directly (numeric_state `above` rejects Jinja expressions and fails on unavailable init).
+  - trigger: template
+    value_template: >-
+      {{ has_value(co2_sensor_e_tv)
+         and is_number(states(co2_sensor_e_tv))
+         and not (states(co2_sensor_e_tv) is boolean)
+         and (states(co2_sensor_e_tv) | float(0)) >= (open_co2_floor_tv | float(0)) }}
+    for: !input open_co2_floor_for
+    id: co2_floor_high
+    enabled: "{{ has_open_sensors_tv and open_floor_enabled_tv and has_co2_sensor_tv }}"
 
   # not_to ignores attribute-only updates (e.g. power meter) and unavailable/unknown dropouts.
   - trigger: state
@@ -609,7 +803,7 @@ triggers:
     id: ha_start
 
 variables:
-  co2_sensor_e: !input co2_sensor
+  co2_sensor_raw: !input co2_sensor
   fans_raw: !input fans
   hvac_fans_raw: !input hvac_fans
   hvac_fan_on_mode_in: !input hvac_fan_on_mode
@@ -627,6 +821,10 @@ variables:
 
   schedule_enabled_in: !input schedule_enabled
   schedule_dur_in: !input schedule_duration
+  open_sensors_raw: !input open_sensors
+  open_for_in: !input open_for
+  open_max_run_in: !input open_max_run
+  open_co2_floor_in: !input open_co2_floor
   cooldown_in: !input cooldown
 
   override_raw: !input automation_override
@@ -634,6 +832,13 @@ variables:
 
   # Verify settle wait (constant, not input, so runtime tests can shorten it).
   verify_settle_s: 5
+
+  co2_sensor_e: >-
+    {%- set x = co2_sensor_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+  co2_configured: "{{ co2_sensor_e != '' }}"
 
   fans_list: >-
     {%- set x = fans_raw | default([], true) -%}
@@ -723,6 +928,53 @@ variables:
       1800
     {%- endif -%}
 
+  open_sensors_list: >-
+    {%- set x = open_sensors_raw | default([], true) -%}
+    {%- if x is string -%}
+      {{ [x | trim] if (x | trim | length > 0) else [] }}
+    {%- elif x is iterable -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | unique | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+  has_open_sensors: "{{ open_sensors_list | count > 0 }}"
+
+  open_for_s: >-
+    {%- set d = open_for_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | float }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | float }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | float }}
+    {%- else -%}
+      120.0
+    {%- endif -%}
+
+  open_max_run_s: >-
+    {%- set d = open_max_run_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      7200
+    {%- endif -%}
+
+  open_floor_val: >-
+    {%- set raw = open_co2_floor_in -%}
+    {%- if raw is number and not (raw is boolean) -%}
+      {{ [raw | float(0), 0] | max }}
+    {%- elif raw is string and is_number(raw) -%}
+      {{ [raw | float(0), 0] | max }}
+    {%- else -%}
+      0
+    {%- endif -%}
+
   cooldown_s: >-
     {%- set d = cooldown_in -%}
     {%- if d is mapping -%}
@@ -772,7 +1024,7 @@ variables:
     {{ (blocking_entities | default([], true) | expand)
        | selectattr('state', 'eq', 'on') | list | count == 0 }}
 
-  is_start_trigger: "{{ trig_id in ['co2_high', 'window_start', 'schedule', 'override_off', 'blocker_released'] }}"
+  is_start_trigger: "{{ trig_id in ['co2_high', 'window_start', 'schedule', 'opened', 'co2_floor_high', 'override_off', 'blocker_released'] }}"
 
 conditions:
   - condition: template
@@ -831,14 +1083,17 @@ actions:
       - stop: Run state helper is unavailable; no-op.
 
   - variables:
-      now_ts: "{{ as_timestamp(now()) | int }}"
+      now_f: "{{ as_timestamp(now()) | float }}"
+      now_ts: "{{ now_f | int }}"
       this_entity_id: "{{ this.entity_id if (this is defined and this.entity_id is defined) else '' }}"
       this_id: "{{ this.context.id if (this is defined and this is not none and this.context is defined and this.context is not none) else '' }}"
       run_ctx_id: "{{ context.id if (context is defined and context is not none and context.id is defined) else '' }}"
-      co2_raw: "{{ states(co2_sensor_e) }}"
-      co2_ok: "{{ has_value(co2_sensor_e) and is_number(co2_raw) and not (co2_raw is boolean) }}"
+      co2_raw: "{{ states(co2_sensor_e) if co2_configured else 'unknown' }}"
+      co2_ok: "{{ co2_configured and has_value(co2_sensor_e) and is_number(co2_raw) and not (co2_raw is boolean) }}"
       co2_num: "{{ co2_raw | float(0) if co2_ok else 0 }}"
-      co2_display: "{{ (co2_num | round(0) | int ~ ' ppm') if co2_ok else co2_raw }}"
+      co2_display: "{{ (co2_num | round(0) | int ~ ' ppm') if co2_ok else (co2_raw if co2_configured else 'not configured') }}"
+      co2_log_part: "{{ (', CO2 ' ~ co2_display) if co2_configured else '' }}"
+      logbook_entity: "{{ this_entity_id if this_entity_id != '' else (co2_sensor_e if co2_configured else run_state_e) }}"
 
       run_state_max: >-
         {%- set raw_max = state_attr(run_state_e, 'max') -%}
@@ -963,9 +1218,39 @@ actions:
         {%- endif -%}
       rec_u: "{{ rec_parsed.get('u', 0) | float(0) if rec_valid else 0 }}"
       rec_n: "{{ rec_parsed.get('n', 0) | float(0) if rec_valid else 0 }}"
+      rec_x: >-
+        {%- if has_open_sensors and rec_valid -%}
+          {%- set raw_x = rec_parsed.get('x', 0) -%}
+          {{ 1 if (raw_x in [1, true, '1', 'true'] or (not (raw_x is boolean) and is_number(raw_x) and (raw_x | int(0)) == 1)) else 0 }}
+        {%- else -%}
+          0
+        {%- endif -%}
       rec_active: "{{ (rec_f | count > 0) or (rec_h | count > 0) }}"
       has_hvac_keys: "{{ (hvac_fans_list | count > 0) or (rec_h | count > 0) or (rec_ho | count > 0) }}"
+      has_open_keys: "{{ has_open_sensors }}"
       in_cooldown: "{{ rec_n > 0 and now_ts < rec_n }}"
+
+      open_sensors_open: >-
+        {%- set ns = namespace(out=[]) -%}
+        {%- for e in open_sensors_list -%}
+          {%- if states(e) == 'on' -%}
+            {%- set ns.out = ns.out + [e] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.out }}
+      open_sensors_held: >-
+        {%- set ns = namespace(out=[]) -%}
+        {%- for e in open_sensors_list -%}
+          {%- if states(e) == 'on' -%}
+            {%- set st = states[e] -%}
+            {%- set lc = as_timestamp(st.last_changed, 0) if (st is not none and st.last_changed is defined) else 0 -%}
+            {%- if (open_for_s == 0) or (lc > 0 and ((now_f | float) - lc) >= open_for_s) -%}
+              {%- set ns.out = ns.out + [e] -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.out }}
+      open_sensors_all_closed: "{{ has_open_sensors and (open_sensors_open | count == 0) }}"
 
       override_ok_now: "{{ override_e == '' or is_state(override_e, 'off') }}"
       blockers_clear_now: >-
@@ -997,7 +1282,8 @@ actions:
           clean_rec: >-
             {{ ({'f': rec_f, 'o': rec_o}
                 | combine({'h': rec_h, 'ho': rec_ho} if has_hvac_keys else {})
-                | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})) }}
+                | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})
+                | combine({'x': rec_x | int} if has_open_keys else {})) }}
       - if:
           - condition: template
             alias: Sanitized record fits helper limit
@@ -1061,7 +1347,8 @@ actions:
               fc_rec: >-
                 {{ ({'f': fc_new_f, 'o': fc_new_o}
                     | combine({'h': rec_h, 'ho': rec_ho} if has_hvac_keys else {})
-                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': fc_new_n | int})) }}
+                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': fc_new_n | int})
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
@@ -1105,8 +1392,8 @@ actions:
                 data:
                   name: CO2 Ventilation
                   message: >-
-                    Stopped (external fan off, CO2 {{ co2_display }}): dropped {{ trig_entity }}
-                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+                    Stopped (external fan off{{ co2_log_part }}): dropped {{ trig_entity }}
+                  entity_id: "{{ logbook_entity }}"
               - stop: Last owned fan turned off externally; dropped ownership and set cooldown.
             else:
               - stop: Owned fan turned off externally; dropped from record.
@@ -1121,7 +1408,8 @@ actions:
               fc_recov_rec: >-
                 {{ ({'f': rec_f, 'o': rec_o}
                     | combine({'h': rec_h, 'ho': rec_ho} if has_hvac_keys else {})
-                    | combine({'r': rec_r, 's': rec_s | int, 'a': fc_recov_a | int, 'u': rec_u | int, 'n': rec_n | int})) }}
+                    | combine({'r': rec_r, 's': rec_s | int, 'a': fc_recov_a | int, 'u': rec_u | int, 'n': rec_n | int})
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - if:
               - condition: template
                 alias: Recovery record exceeds helper limit
@@ -1235,7 +1523,8 @@ actions:
               po_fc_rec: >-
                 {{ ({'f': rec_f, 'o': po_fc_new_o}
                     | combine({'h': rec_h, 'ho': rec_ho} if has_hvac_keys else {})
-                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})) }}
+                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - if:
               - condition: template
                 alias: Recovered pending-off fan failed to turn off after retry
@@ -1257,8 +1546,8 @@ actions:
                 data:
                   name: CO2 Ventilation
                   message: >-
-                    {{ 'Stopped pending-off fan (recovered on' if po_fc_ok else 'Dropped pending-off fan (external turn-on' }}, CO2 {{ co2_display }}): {{ trig_entity }}
-                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+                    {{ 'Stopped pending-off fan (recovered on' if po_fc_ok else 'Dropped pending-off fan (external turn-on' }}{{ co2_log_part }}): {{ trig_entity }}
+                  entity_id: "{{ logbook_entity }}"
           - if:
               - condition: template
                 alias: Recovered pending-off fan reversed externally during verify; warn that it was left on
@@ -1329,7 +1618,8 @@ actions:
               po_drop_rec: >-
                 {{ ({'f': rec_f, 'o': po_drop_o}
                     | combine({'h': rec_h, 'ho': rec_ho} if has_hvac_keys else {})
-                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})) }}
+                    | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
@@ -1393,7 +1683,8 @@ actions:
               hfc_new_n: "{{ (now_ts + cooldown_s) | int if hfc_all_dropped else (rec_n | int) }}"
               hfc_rec: >-
                 {{ ({'f': rec_f, 'o': rec_o, 'h': hfc_new_h, 'ho': hfc_new_ho,
-                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': hfc_new_n | int}) }}
+                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': hfc_new_n | int}
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
@@ -1436,8 +1727,8 @@ actions:
                 data:
                   name: CO2 Ventilation
                   message: >-
-                    Stopped (external HVAC fan change to fan_mode={{ hfc_cur_mode }}, CO2 {{ co2_display }}): dropped {{ trig_entity }}
-                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+                    Stopped (external HVAC fan change to fan_mode={{ hfc_cur_mode }}{{ co2_log_part }}): dropped {{ trig_entity }}
+                  entity_id: "{{ logbook_entity }}"
               - stop: Last owned HVAC fan changed externally; dropped ownership and set cooldown.
             else:
               - stop: Owned HVAC fan changed externally; dropped from record.
@@ -1498,7 +1789,8 @@ actions:
                 {{ ns.out }}
               po_hfc_rec: >-
                 {{ ({'f': rec_f, 'o': rec_o, 'h': rec_h, 'ho': po_hfc_new_ho,
-                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int}) }}
+                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int}
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - if:
               - condition: template
                 alias: Pending-reset HVAC fan failed to reset after retry
@@ -1520,11 +1812,11 @@ actions:
                   name: CO2 Ventilation
                   message: >-
                     {%- if po_hfc_reset_ok -%}
-                      Reset pending HVAC fan (fan_mode={{ hvac_off_mode }}, {{ trig_id }}, CO2 {{ co2_display }}): {{ trig_entity }}
+                      Reset pending HVAC fan (fan_mode={{ hvac_off_mode }}, {{ trig_id }}{{ co2_log_part }}): {{ trig_entity }}
                     {%- else -%}
-                      Dropped pending HVAC fan (external fan_mode={{ po_hfc_mode }}, {{ trig_id }}, CO2 {{ co2_display }}): {{ trig_entity }}
+                      Dropped pending HVAC fan (external fan_mode={{ po_hfc_mode }}, {{ trig_id }}{{ co2_log_part }}): {{ trig_entity }}
                     {%- endif -%}
-                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+                  entity_id: "{{ logbook_entity }}"
           - if:
               - condition: template
                 alias: Pending-reset HVAC list changed; persist update
@@ -1581,7 +1873,8 @@ actions:
                 {{ ns.out }}
               po_hvac_drop_rec: >-
                 {{ ({'f': rec_f, 'o': rec_o, 'h': rec_h, 'ho': po_hvac_drop_ho,
-                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int}) }}
+                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int}
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
@@ -1617,13 +1910,39 @@ actions:
 
       - stop: HVAC fan change ignored (not owned or not actionable).
 
-  # 2. Decide stop vs start/extend vs no-op for all other triggers (and manual runs).
+  # 2. Warn if CO2 trigger or CO2 floor is configured without co2_sensor, then decide stop vs start/extend vs no-op.
+  - if:
+      - condition: template
+        alias: CO2 trigger or CO2 floor enabled without co2_sensor
+        value_template: "{{ (not co2_configured) and (co2_enabled_val or (open_floor_val > 0)) }}"
+    then:
+      - action: system_log.write
+        # Logging failure is non-fatal (assumes system_log is loaded).
+        continue_on_error: true
+        data:
+          level: warning
+          logger: blueprints.co2_ventilation
+          message: >-
+            {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+            {%- if co2_enabled_val and (open_floor_val > 0) -%}
+              CO2 Ventilation ({{ who }}) has no co2_sensor configured; skipping CO2 path and ignoring open_co2_floor ({{ open_floor_val | round(0) | int }} ppm).
+            {%- elif co2_enabled_val -%}
+              CO2 Ventilation ({{ who }}) has co2_enabled enabled with no co2_sensor configured; CO2 path skipped.
+            {%- else -%}
+              CO2 Ventilation ({{ who }}) has open_co2_floor ({{ open_floor_val | round(0) | int }} ppm) set with no co2_sensor configured; floor ignored.
+            {%- endif -%}
+
   - variables:
       stop_reason: >-
         {%- if not rec_active -%}
           {{ '' }}
         {%- elif trig_id == 'run_end' and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
+        {%- elif trig_id == 'all_closed' and rec_r == 'open' and open_sensors_all_closed -%}
+          all_closed
+        {%- elif trig_id == 'co2_floor_low' and rec_r == 'open' and has_open_sensors and (open_floor_val > 0)
+                 and co2_configured and co2_ok and co2_num < open_floor_val -%}
+          co2_floor_low
         {%- elif trig_id == 'co2_low' and rec_r == 'co2' and co2_enabled_val and co2_ok
                  and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
           co2_low
@@ -1631,16 +1950,55 @@ actions:
           window_end
         {%- elif trig_id in ['ha_start', 'manual'] and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and open_sensors_all_closed -%}
+          all_closed
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
           window_end
         {%- else -%}
           {{ '' }}
         {%- endif -%}
 
+      clear_x_now: >-
+        {{ (rec_x == 1)
+           and (stop_reason == '')
+           and open_sensors_all_closed
+           and trig_id in ['all_closed', 'ha_start', 'manual'] }}
+      effective_x: "{{ 0 if clear_x_now else rec_x }}"
+
+      open_floor_ok: >-
+        {{ (open_floor_val <= 0)
+           or (not co2_configured)
+           or (not co2_ok)
+           or (co2_num >= open_floor_val) }}
+
+      open_sensor_ready: >-
+        {%- if not has_open_sensors -%}
+          {{ false }}
+        {%- elif trig_id == 'opened' -%}
+          {{ (trig_entity != '' and states(trig_entity) == 'on') or ((open_sensors_held | count) > 0) }}
+        {%- elif trig_id in ['co2_floor_high', 'override_off', 'blocker_released', 'ha_start', 'manual'] -%}
+          {{ (open_sensors_held | count) > 0 }}
+        {%- else -%}
+          {{ false }}
+        {%- endif -%}
+
+      open_can_start_or_extend: >-
+        {{ (not rec_active)
+           or (trig_id != 'co2_floor_high' and rec_r in ['co2', 'sched']) }}
+
+      wants_open_start: >-
+        {{ stop_reason == ''
+           and has_open_sensors
+           and (rec_x == 0)
+           and open_floor_ok
+           and open_sensor_ready
+           and open_can_start_or_extend }}
+
       wants_co2_start: >-
         {{ trig_id in ['co2_high', 'window_start', 'override_off', 'blocker_released', 'ha_start', 'manual']
            and stop_reason == ''
            and not rec_active
+           and co2_configured
            and co2_enabled_val
            and in_window
            and co2_ok
@@ -1648,7 +2006,10 @@ actions:
            and not in_cooldown }}
 
       wants_sched_start: "{{ trig_id == 'schedule' and schedule_enabled_val }}"
-      start_reason: "{{ 'sched' if wants_sched_start else ('co2' if wants_co2_start else '') }}"
+      start_reason: >-
+        {{ 'sched' if wants_sched_start
+           else ('open' if wants_open_start
+           else ('co2' if wants_co2_start else '')) }}
 
   # 2b. On ha_start/manual when not stopping an active run, resolve any pending-off ('o') fans and pending-reset ('ho') HVAC fans.
   - if:
@@ -1914,7 +2275,8 @@ actions:
           po_rec: >-
             {{ ({'f': rec_f, 'o': po_new_o}
                 | combine({'h': rec_h, 'ho': po_hvac_new_ho} if (has_hvac_keys or (po_hvac_new_ho | count > 0)) else {})
-                | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})) }}
+                | combine({'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int})
+                | combine({'x': effective_x | int} if has_open_keys else {})) }}
       - if:
           - condition: template
             alias: Unresolved pending-off fans remain
@@ -2009,9 +2371,9 @@ actions:
               message: >-
                 {%- if (po_hvac_reset | count == 0) and (po_hvac_dropped_other | count == 0) -%}
                   {%- if (po_turned_off | count > 0) -%}
-                    Stopped pending-off fan(s) ({{ trig_id }}, CO2 {{ co2_display }}): {{ po_turned_off | join(', ') }}{{ ('; dropped (external): ' ~ (po_reversed | join(', '))) if (po_reversed | count > 0) else '' }}
+                    Stopped pending-off fan(s) ({{ trig_id }}{{ co2_log_part }}): {{ po_turned_off | join(', ') }}{{ ('; dropped (external): ' ~ (po_reversed | join(', '))) if (po_reversed | count > 0) else '' }}
                   {%- else -%}
-                    Dropped pending-off fan(s) (external turn-on, {{ trig_id }}, CO2 {{ co2_display }}): {{ po_reversed | join(', ') }}
+                    Dropped pending-off fan(s) (external turn-on, {{ trig_id }}{{ co2_log_part }}): {{ po_reversed | join(', ') }}
                   {%- endif -%}
                 {%- else -%}
                   {%- set ns = namespace(parts=[]) -%}
@@ -2019,9 +2381,9 @@ actions:
                   {%- if po_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (po_reversed | join(', '))] -%}{%- endif -%}
                   {%- if po_hvac_reset | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_off_mode ~ ': ' ~ (po_hvac_reset | join(', '))] -%}{%- endif -%}
                   {%- if po_hvac_dropped_other | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (po_hvac_dropped_other | join(', '))] -%}{%- endif -%}
-                  Resolved pending devices ({{ trig_id }}, CO2 {{ co2_display }}): {{ ns.parts | join('; ') }}
+                  Resolved pending devices ({{ trig_id }}{{ co2_log_part }}): {{ ns.parts | join('; ') }}
                 {%- endif -%}
-              entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+              entity_id: "{{ logbook_entity }}"
 
   # 2c. On ha_start / automation_reloaded with active exhaust fans (f non-empty, expired or not),
   #     refresh `a` = now so HA's state recreation (resetting last_changed with empty context) does not trip the stop guard.
@@ -2090,7 +2452,8 @@ actions:
           ha_rec: >-
             {{ ({'f': ha_f, 'o': ha_o}
                 | combine({'h': ha_h, 'ho': ha_ho} if ((hvac_fans_list | count > 0) or (ha_h | count > 0) or (ha_ho | count > 0)) else {})
-                | combine({'r': ha_r, 's': ha_s | int, 'a': ha_now_ts | int, 'u': ha_u | int, 'n': ha_n | int})) }}
+                | combine({'r': ha_r, 's': ha_s | int, 'a': ha_now_ts | int, 'u': ha_u | int, 'n': ha_n | int})
+                | combine({'x': effective_x | int} if has_open_keys else {})) }}
       - if:
           - condition: template
             alias: Fresh record has active owned fans
@@ -2141,6 +2504,132 @@ actions:
                       message: >-
                         {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
                         CO2 Ventilation ({{ who }}) failed to persist actuation timestamp refresh on {{ trig_id }} for {{ run_state_e }} after retry
+                        (state={{ states(run_state_e) }}).
+
+  # 2d. Clear open-sensor spent flag `x` when all_closed (or ha_start/manual with all sensors not "on") runs without stopping an open run.
+  - if:
+      - condition: template
+        alias: Clear open-sensor spent flag x
+        value_template: "{{ clear_x_now }}"
+    then:
+      - variables:
+          cx_parsed: "{{ states(run_state_e) | from_json({}) }}"
+          cx_valid: "{{ cx_parsed is mapping }}"
+          cx_raw_x: "{{ cx_parsed.get('x', 0) if cx_valid else 0 }}"
+          cx_cur_x: "{{ 1 if (cx_raw_x in [1, true, '1', 'true'] or (not (cx_raw_x is boolean) and is_number(cx_raw_x) and (cx_raw_x | int(0)) == 1)) else 0 }}"
+          cx_f: >-
+            {%- if cx_valid and cx_parsed.get('f') is iterable and cx_parsed.get('f') is not string and cx_parsed.get('f') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in cx_parsed.get('f', []) -%}
+                {%- if x is string and x in fans_list and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          cx_o: >-
+            {%- if cx_valid and cx_parsed.get('o') is iterable and cx_parsed.get('o') is not string and cx_parsed.get('o') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in cx_parsed.get('o', []) -%}
+                {%- if x is string and x in fans_list and x not in cx_f and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          cx_h: >-
+            {%- if cx_valid and cx_parsed.get('h') is iterable and cx_parsed.get('h') is not string and cx_parsed.get('h') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in cx_parsed.get('h', []) -%}
+                {%- if x is string and x in hvac_fans_list and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          cx_ho: >-
+            {%- if cx_valid and cx_parsed.get('ho') is iterable and cx_parsed.get('ho') is not string and cx_parsed.get('ho') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in cx_parsed.get('ho', []) -%}
+                {%- if x is string and x in hvac_fans_list and x not in cx_h and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          cx_r: "{{ cx_parsed.get('r', '') | string if cx_valid else '' }}"
+          cx_s: "{{ cx_parsed.get('s', 0) | float(0) if cx_valid else 0 }}"
+          cx_a: >-
+            {%- set raw_a = cx_parsed.get('a') if cx_valid else none -%}
+            {%- if raw_a is not none and not (raw_a is boolean) and is_number(raw_a) and (raw_a | float(0)) > 0 -%}
+              {{ raw_a | float(0) }}
+            {%- else -%}
+              {{ cx_s | float(0) }}
+            {%- endif -%}
+          cx_u: "{{ cx_parsed.get('u', 0) | float(0) if cx_valid else 0 }}"
+          cx_n: "{{ cx_parsed.get('n', 0) | float(0) if cx_valid else 0 }}"
+          cx_rec: >-
+            {{ ({'f': cx_f, 'o': cx_o}
+                | combine({'h': cx_h, 'ho': cx_ho} if ((hvac_fans_list | count > 0) or (cx_h | count > 0) or (cx_ho | count > 0)) else {})
+                | combine({'r': cx_r, 's': cx_s | int, 'a': cx_a | int, 'u': cx_u | int, 'n': cx_n | int, 'x': 0})) }}
+      - if:
+          - condition: template
+            alias: Spent flag still set in run_state
+            value_template: "{{ cx_cur_x == 1 }}"
+        then:
+          - if:
+              - condition: template
+                alias: Clear-spent record exceeds helper limit
+                value_template: "{{ ((cx_rec | to_json) | length) > (run_state_max | int) }}"
+            then:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) cannot persist spent-flag clear on {{ run_state_e }}
+                    ({{ (cx_rec | to_json) | length }} chars exceeds {{ run_state_max }}-char limit).
+            else:
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ cx_rec | to_json }}"
+                continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Clear-spent write mismatch; retry once
+                    value_template: "{{ states(run_state_e) != (cx_rec | to_json) }}"
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "{{ run_state_e }}"
+                    data:
+                      value: "{{ cx_rec | to_json }}"
+                    continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Clear-spent write still failed after retry
+                    value_template: "{{ states(run_state_e) != (cx_rec | to_json) }}"
+                then:
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      logger: blueprints.co2_ventilation
+                      message: >-
+                        {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                        CO2 Ventilation ({{ who }}) failed to persist spent-flag clear on {{ run_state_e }} after retry
                         (state={{ states(run_state_e) }}).
 
   # 3. Stop path: turn off owned fans still "on" (guarding manual restarts after a + 120 s) and reset owned HVAC fans still at on_mode,
@@ -2465,10 +2954,21 @@ actions:
             {%- endfor -%}
             {{ ns.out }}
           stop_ts: "{{ as_timestamp(now()) | int }}"
+          stop_new_x: >-
+            {%- if not has_open_keys -%}
+              0
+            {%- elif stop_reason == 'all_closed' or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed) -%}
+              0
+            {%- elif stop_reason == 'run_end' and rec_r == 'open' and (open_sensors_open | count > 0) -%}
+              1
+            {%- else -%}
+              {{ rec_x | int }}
+            {%- endif -%}
           stop_rec: >-
             {{ ({'f': [], 'o': stop_new_o}
                 | combine({'h': [], 'ho': stop_new_ho} if (has_hvac_keys or (stop_new_ho | count > 0)) else {})
-                | combine({'r': rec_r, 's': rec_s | int, 'a': stop_a | int, 'u': rec_u | int, 'n': (stop_ts + cooldown_s) | int})) }}
+                | combine({'r': rec_r, 's': rec_s | int, 'a': stop_a | int, 'u': rec_u | int, 'n': (stop_ts + cooldown_s) | int})
+                | combine({'x': stop_new_x | int} if has_open_keys else {})) }}
       - if:
           - condition: template
             alias: Unresolved fans remain after stop
@@ -2559,7 +3059,7 @@ actions:
           name: CO2 Ventilation
           message: >-
             {%- if (hvac_stop_targets | count == 0) and (stop_new_ho | count == 0) and (hvac_stop_changed_other | count == 0) -%}
-              Stopped ({{ stop_reason }}, CO2 {{ co2_display }}): {{ (stop_turned_off | join(', ')) if (stop_turned_off | count > 0) else ('none' if (stop_reversed | count > 0 and stop_new_o | count == 0) else 'none (already off or unresolved)') }}{{ ('; pending off: ' ~ (stop_new_o | join(', '))) if (stop_new_o | count > 0) else '' }}{{ ('; dropped (external): ' ~ (stop_reversed | join(', '))) if (stop_reversed | count > 0) else '' }}
+              Stopped ({{ stop_reason }}{{ co2_log_part }}): {{ (stop_turned_off | join(', ')) if (stop_turned_off | count > 0) else ('none' if (stop_reversed | count > 0 and stop_new_o | count == 0) else 'none (already off or unresolved)') }}{{ ('; pending off: ' ~ (stop_new_o | join(', '))) if (stop_new_o | count > 0) else '' }}{{ ('; dropped (external): ' ~ (stop_reversed | join(', '))) if (stop_reversed | count > 0) else '' }}
             {%- else -%}
               {%- set ns = namespace(parts=[]) -%}
               {%- if stop_turned_off | count > 0 -%}{%- set ns.parts = ns.parts + [stop_turned_off | join(', ')] -%}{%- endif -%}
@@ -2568,9 +3068,9 @@ actions:
               {%- if hvac_stop_reset | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_off_mode ~ ': ' ~ (hvac_stop_reset | join(', '))] -%}{%- endif -%}
               {%- if stop_new_ho | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC pending reset (target fan_mode=' ~ hvac_off_mode ~ '): ' ~ (stop_new_ho | join(', '))] -%}{%- endif -%}
               {%- if hvac_stop_changed_other | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC already non-on: ' ~ (hvac_stop_changed_other | join(', '))] -%}{%- endif -%}
-              Stopped ({{ stop_reason }}, CO2 {{ co2_display }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
+              Stopped ({{ stop_reason }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
             {%- endif -%}
-          entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+          entity_id: "{{ logbook_entity }}"
       - stop: "Stopped ventilation ({{ stop_reason }})."
 
   # 4. Start / extend path: check controls, pre-check length (incl. `o`, `h`, `ho`), write & verify record BEFORE any device call.
@@ -2638,7 +3138,10 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
-              dur_s: "{{ sched_dur_s if start_reason == 'sched' else max_run_s }}"
+              dur_s: "{{ open_max_run_s if start_reason == 'open' else (sched_dur_s if start_reason == 'sched' else max_run_s) }}"
+              new_x: "{{ effective_x | int }}"
+              start_open_names: "{{ open_sensors_open | join(', ') }}"
+              start_reason_label: "{{ ('open: ' ~ start_open_names) if (start_reason == 'open' and start_open_names != '') else start_reason }}"
               new_s: "{{ rec_s | int if rec_active else start_ts }}"
               projected_a: "{{ start_a_ts if (not rec_active or (raw_start_targets | count > 0)) else (rec_a | int) }}"
               target_u: "{{ start_ts + dur_s }}"
@@ -2667,7 +3170,8 @@ actions:
               projected_rec: >-
                 {{ ({'f': projected_fans, 'o': projected_o}
                     | combine({'h': projected_hvac, 'ho': projected_ho} if projected_has_hvac else {})
-                    | combine({'r': start_reason, 's': new_s | int, 'a': projected_a | int, 'u': new_u | int, 'n': rec_n | int})) }}
+                    | combine({'r': start_reason, 's': new_s | int, 'a': projected_a | int, 'u': new_u | int, 'n': rec_n | int})
+                    | combine({'x': new_x | int} if has_open_keys else {})) }}
               projected_len: "{{ (projected_rec | to_json) | length }}"
               projected_over_limit: "{{ (projected_len | int) > (run_state_max | int) }}"
               base_extend_o: >-
@@ -2692,7 +3196,8 @@ actions:
               base_extend_rec: >-
                 {{ ({'f': rec_f, 'o': base_extend_o}
                     | combine({'h': rec_h, 'ho': base_extend_ho} if base_has_hvac else {})
-                    | combine({'r': start_reason, 's': new_s | int, 'a': rec_a | int, 'u': new_u | int, 'n': rec_n | int})) }}
+                    | combine({'r': start_reason, 's': new_s | int, 'a': rec_a | int, 'u': new_u | int, 'n': rec_n | int})
+                    | combine({'x': new_x | int} if has_open_keys else {})) }}
               base_extend_len: "{{ (base_extend_rec | to_json) | length }}"
               base_extend_over_limit: "{{ rec_active and ((base_extend_len | int) > (run_state_max | int)) }}"
               fit_extend_targets: >-
@@ -2713,7 +3218,8 @@ actions:
                     {%- endfor -%}
                     {%- set cand_base = {'f': cand_f, 'o': cand_o_ns.out} -%}
                     {%- set cand_hvac = {'h': rec_h, 'ho': base_extend_ho} if base_has_hvac else {} -%}
-                    {%- set cand_p = (cand_base | combine(cand_hvac) | combine({'r': start_reason, 's': new_s | int, 'a': start_a_ts | int, 'u': new_u | int, 'n': rec_n | int})) | to_json -%}
+                    {%- set cand_open = {'x': new_x | int} if has_open_keys else {} -%}
+                    {%- set cand_p = (cand_base | combine(cand_hvac) | combine({'r': start_reason, 's': new_s | int, 'a': start_a_ts | int, 'u': new_u | int, 'n': rec_n | int}) | combine(cand_open)) | to_json -%}
                     {%- if (cand_p | length) <= limit -%}
                       {%- set ns.keep = ns.keep + [e] -%}
                     {%- endif -%}
@@ -2746,8 +3252,10 @@ actions:
                         {%- set cand_ho_ns.out = cand_ho_ns.out + [hoe] -%}
                       {%- endif -%}
                     {%- endfor -%}
+                    {%- set cand_open = {'x': new_x | int} if has_open_keys else {} -%}
                     {%- set cand_p = ({'f': cand_f, 'o': cand_o_ns.out, 'h': cand_h, 'ho': cand_ho_ns.out,
-                                       'r': start_reason, 's': new_s | int, 'a': cand_a | int, 'u': new_u | int, 'n': rec_n | int}) | to_json -%}
+                                       'r': start_reason, 's': new_s | int, 'a': cand_a | int, 'u': new_u | int, 'n': rec_n | int}
+                                      | combine(cand_open)) | to_json -%}
                     {%- if (cand_p | length) <= limit -%}
                       {%- set ns.keep = ns.keep + [e] -%}
                     {%- endif -%}
@@ -2831,7 +3339,8 @@ actions:
                   start_rec: >-
                     {{ ({'f': new_f, 'o': new_o}
                         | combine({'h': new_h, 'ho': new_ho} if start_has_hvac else {})
-                        | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': rec_n | int})) }}
+                        | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': rec_n | int})
+                        | combine({'x': new_x | int} if has_open_keys else {})) }}
               - action: input_text.set_value
                 target:
                   entity_id: "{{ run_state_e }}"
@@ -2978,7 +3487,8 @@ actions:
                           drop_pre_rec: >-
                             {{ ({'f': rem_f_pre, 'o': new_o}
                                 | combine({'h': rem_h_pre, 'ho': new_ho} if start_has_hvac else {})
-                                | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': drop_pre_n | int})) }}
+                                | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': drop_pre_n | int})
+                                | combine({'x': new_x | int} if has_open_keys else {})) }}
                       - action: input_text.set_value
                         target:
                           entity_id: "{{ run_state_e }}"
@@ -3146,7 +3656,8 @@ actions:
                           drop_post_rec: >-
                             {{ ({'f': final_f, 'o': new_o}
                                 | combine({'h': final_h, 'ho': new_ho} if start_has_hvac else {})
-                                | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': drop_post_n | int})) }}
+                                | combine({'r': start_reason, 's': new_s | int, 'a': new_a | int, 'u': new_u | int, 'n': drop_post_n | int})
+                                | combine({'x': new_x | int} if has_open_keys else {})) }}
                       - action: input_text.set_value
                         target:
                           entity_id: "{{ run_state_e }}"
@@ -3233,9 +3744,9 @@ actions:
                   message: >-
                     {%- if (final_h | count == 0) and (all_hvac_start_reversed | count == 0) -%}
                       {%- if (final_f | count > 0) -%}
-                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason }}, CO2 {{ co2_display }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
+                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
                       {%- else -%}
-                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason }}, CO2 {{ co2_display }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
+                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
                       {%- endif -%}
                     {%- else -%}
                       {%- set ns = namespace(parts=[]) -%}
@@ -3243,9 +3754,9 @@ actions:
                       {%- if all_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (all_start_reversed | join(', '))] -%}{%- endif -%}
                       {%- if final_h | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_on_mode ~ ': ' ~ (final_h | join(', '))] -%}{%- endif -%}
                       {%- if all_hvac_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (all_hvac_start_reversed | join(', '))] -%}{%- endif -%}
-                      {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason }}, CO2 {{ co2_display }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
+                      {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
                     {%- endif -%}
-                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+                  entity_id: "{{ logbook_entity }}"
               - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
             else:
               - stop: No eligible fans or HVAC fans started; no-op.

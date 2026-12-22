@@ -1,5 +1,14 @@
 # CHANGELOG — CO2 Ventilation
 
+## v1.2.0
+
+- Make `co2_sensor` optional (`default: []`) so open-sensor or scheduled-only instances do not require a CO2 sensor; log one `system_log.write` warning per trigger and skip the CO2 path (or ignore `open_co2_floor`) when `co2_enabled` is ON or `open_co2_floor > 0` without a sensor.
+- Add optional `Open sensors` section (`open_sensors`, `open_for` 2 min, `closed_for` 5 min, `open_max_run` 2 h, `open_co2_floor` 0 ppm, `open_co2_floor_for` 5 min). All `v1.1.0` behavior and `run_state` JSON bytes stay identical when `open_sensors` is empty and `open_co2_floor` is `0`.
+- Support `"open"` runs triggered by `opened` (`to: "on"` for `open_for`) or reconciled on `override_off`, `blocker_released`, `ha_start`/`automation_reloaded`, manual runs, and `co2_floor_high` when any open sensor has been `"on"` for `>= open_for`: ignores sleep window and `cooldown`, starts idle runs until `now + open_max_run`, extends active `"co2"`/`"sched"` runs (to `max(end_by, now + open_max_run)`, switching reason to `"open"`), and names open sensors in Logbook (`"open: <names>"`).
+- Add `all_closed` stop (all `open_sensors` not `"on"` for `closed_for`; `unavailable`/`unknown` counts as not open and never starts or blocks `all_closed`); `co2_low` and `window_end` do not stop `"open"` runs.
+- Add spent lock flag `x` (`"x": 0|1`, omitted from JSON when `open_sensors` is empty and included in all 255-char payload checks when configured): set to `1` when an `"open"` run stops at `run_end` while any open sensor is still `"on"`, cleared by any `all_closed` (even while idle or during a `"co2"`/`"sched"` run), and on `ha_start` / `automation_reloaded` / manual runs cleared immediately (while stopping any active `"open"` run without waiting for `closed_for`) if every open sensor is currently not `"on"`, preserving both if any open sensor is `"on"`.
+- Add optional CO2 floor (`open_co2_floor` > 0): gates open starts (`co2_sensor >= floor`, failing open if `co2_sensor` is `unavailable`/`unknown` so missing readings never block ventilation), stops `"open"` runs (without setting `x`) via `co2_floor_low` (`< floor` for `open_co2_floor_for`), and restarts via `co2_floor_high` (`>= floor` for `open_co2_floor_for`).
+
 ## v1.1.0
 
 - Make `fans` optional (`default: []`) so instances can control exhaust fans, thermostat HVAC fans, or both.

@@ -1,0 +1,40 @@
+- id: example_window_ventilation
+  alias: Example Window Ventilation
+  description: >-
+    Run exhaust fans while one or more windows are open (turning off after
+    all windows close or after the 2-hour cap), gated by a 500 ppm CO2 floor
+    and turning off only fans this automation started.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/co2_ventilation.yaml
+    input:
+      # Optional when open_co2_floor is 0; required here for the 500 ppm floor:
+      co2_sensor: sensor.example_max_co2
+      fans:
+        - switch.example_exhaust_fan_1
+        - switch.example_exhaust_fan_2
+      run_state: input_text.example_window_ventilation_state
+      co2_enabled: false
+      schedule_enabled: false
+      open_sensors:
+        - binary_sensor.example_window_1
+        - binary_sensor.example_window_2
+      open_for:
+        hours: 0
+        minutes: 2
+        seconds: 0
+      closed_for:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      open_max_run:
+        hours: 2
+        minutes: 0
+        seconds: 0
+      open_co2_floor: 500
+      open_co2_floor_for:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      automation_override: input_boolean.example_window_override
