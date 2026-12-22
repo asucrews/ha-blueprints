@@ -290,15 +290,16 @@ triggers:
 
   - trigger: state
     entity_id: !input fan_entity
+    from: "off"
     to: "on"
     id: fan_on
-    enabled: >
-      {{ (_tv_owner_tag | default('', true)) != '' and
-         (_tv_manual_max_run_minutes | int(0) > 0) and
-         (_tv_manual_cap_timer | default('', true)) != '' }}
+    enabled: "{{ (_tv_owner_tag | default('', true)) != '' }}"
 
   - trigger: state
     entity_id: !input fan_entity
+    not_from:
+      - unknown
+      - unavailable
     to: "off"
     id: fan_off
     enabled: "{{ (_tv_owner_tag | default('', true)) != '' }}"
@@ -360,16 +361,39 @@ actions:
             then:
               # Set tag BEFORE turn_on so the fan -> on event (under mode: restart)
               # sees an owned fan and does not start the manual cap timer.
+              # Cycle a stale on tag off first so last_changed updates.
               - if:
                   - condition: template
                     value_template: "{{ _has_owner_tag }}"
                 then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state(_owner_tag, 'on') }}"
+                    then:
+                      - action: input_boolean.turn_off
+                        target:
+                          entity_id: "{{ _owner_tag }}"
                   - action: input_boolean.turn_on
                     target:
                       entity_id: "{{ _owner_tag }}"
               - action: homeassistant.turn_on
                 target:
                   entity_id: !input fan_entity
+              - if:
+                  - condition: template
+                    value_template: "{{ _has_owner_tag }}"
+                then:
+                  - wait_template: "{{ is_state(_fan_entity, 'on') }}"
+                    timeout:
+                      seconds: 30
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ not is_state(_fan_entity, 'on') }}"
+                    then:
+                      - action: input_boolean.turn_off
+                        target:
+                          entity_id: "{{ _owner_tag }}"
             else:
               - action: input_boolean.turn_on
                 target:
@@ -402,18 +426,36 @@ actions:
             target:
               entity_id: !input fan_entity
 
-      # ── Manual fan ON -> start cap timer ──────────────────────────────
+      # ── Fan turned ON -> clear stale tag and/or start manual cap ──────
       - conditions:
           - condition: trigger
             id: fan_on
           - condition: template
-            value_template: "{{ _cap_enabled and not is_state(_owner_tag, 'on') }}"
+            value_template: "{{ _has_owner_tag }}"
         sequence:
-          - action: timer.start
-            target:
-              entity_id: "{{ _manual_cap_timer }}"
-            data:
-              duration: "{{ (_manual_max_run_minutes | int(0)) * 60 }}"
+          - variables:
+              _owned_start: >
+                {% set st = states[_owner_tag] %}
+                {{ st is not none and
+                   st.state == 'on' and
+                   st.last_changed is not none and
+                   (now() - st.last_changed).total_seconds() <= 30 }}
+          - if:
+              - condition: template
+                value_template: "{{ is_state(_owner_tag, 'on') and not _owned_start }}"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ _owner_tag }}"
+          - if:
+              - condition: template
+                value_template: "{{ (not _owned_start) and _cap_enabled }}"
+            then:
+              - action: timer.start
+                target:
+                  entity_id: "{{ _manual_cap_timer }}"
+                data:
+                  duration: "{{ (_manual_max_run_minutes | int(0)) * 60 }}"
 
       # ── Fan turned OFF -> clear ownership tag & cancel manual cap ─────
       - conditions:
@@ -459,6 +501,31 @@ actions:
           - delay:
               seconds: 30
 
+          # Reconcile stale ownership or an active cap timer if the fan settled off
+          # (e.g. an on -> unavailable -> off transition bypassed fan_off).
+          - if:
+              - condition: template
+                value_template: "{{ _has_owner_tag and is_state(_owner_tag, 'on') }}"
+              - condition: state
+                entity_id: !input fan_entity
+                state: "off"
+            then:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: "{{ _owner_tag }}"
+          - if:
+              - condition: template
+                value_template: >
+                  {{ (_manual_cap_timer | default('', true)) != '' and
+                     is_state(_manual_cap_timer, 'active') }}
+              - condition: state
+                entity_id: !input fan_entity
+                state: "off"
+            then:
+              - action: timer.cancel
+                target:
+                  entity_id: "{{ _manual_cap_timer }}"
+
           # After the settling delay, attempt a turn-ON if permitted.
           # The night-window check is re-evaluated here (inline) so it
           # reflects the actual time after the 30-second wait rather than
@@ -491,12 +558,34 @@ actions:
                   - condition: template
                     value_template: "{{ _has_owner_tag }}"
                 then:
+                  - if:
+                      - condition: template
+                        value_template: "{{ is_state(_owner_tag, 'on') }}"
+                    then:
+                      - action: input_boolean.turn_off
+                        target:
+                          entity_id: "{{ _owner_tag }}"
                   - action: input_boolean.turn_on
                     target:
                       entity_id: "{{ _owner_tag }}"
               - action: homeassistant.turn_on
                 target:
                   entity_id: !input fan_entity
+              - if:
+                  - condition: template
+                    value_template: "{{ _has_owner_tag }}"
+                then:
+                  - wait_template: "{{ is_state(_fan_entity, 'on') }}"
+                    timeout:
+                      seconds: 30
+                    continue_on_timeout: true
+                  - if:
+                      - condition: template
+                        value_template: "{{ not is_state(_fan_entity, 'on') }}"
+                    then:
+                      - action: input_boolean.turn_off
+                        target:
+                          entity_id: "{{ _owner_tag }}"
             else:
               # Always attempt a turn-OFF correction for untracked or owned fans;
               # for an already-on manual fan whose cap timer is idle (e.g. finished

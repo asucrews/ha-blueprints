@@ -17,13 +17,16 @@ invariants the blueprint enforces regardless of which trigger fires.
 4. **HA Start trigger** — fires once on `homeassistant: start`. Initiates
    startup state correction and manual-cap recovery after a 30-second settling
    delay.
-5. **Fan ON trigger (`fan_on`)** — enabled only when `owner_tag`,
-   `manual_cap_timer`, and `manual_max_run_minutes > 0` are all configured.
-   Fires when `fan_entity` transitions to `on` and starts `manual_cap_timer`
-   if `owner_tag` is not `on`.
+5. **Fan ON trigger (`fan_on`)** — enabled whenever `owner_tag` is configured.
+   Fires only when `fan_entity` transitions `from: "off"` to `"on"`. Treats the
+   start as owned only when `owner_tag` is `on` and its `last_changed` is at
+   most 30 seconds ago; otherwise clears any stale `owner_tag` and, when
+   `manual_cap_timer` and `manual_max_run_minutes > 0` are configured, starts
+   (or restarts) `manual_cap_timer` for the full cap.
 6. **Fan OFF trigger (`fan_off`)** — enabled when `owner_tag` is configured.
-   Fires when `fan_entity` transitions to `off`; clears `owner_tag` and cancels
-   `manual_cap_timer` (if configured).
+   Fires when `fan_entity` transitions to `off` with `not_from: [unknown,
+   unavailable]`; clears `owner_tag` and cancels `manual_cap_timer` (if
+   configured).
 7. **Manual cap finished trigger (`manual_cap_done`)** — enabled when
    `owner_tag`, `manual_cap_timer`, and `manual_max_run_minutes > 0` are all
    configured. Fires on `timer.finished` for `manual_cap_timer` and turns the
@@ -39,9 +42,13 @@ invariants the blueprint enforces regardless of which trigger fires.
    - Sensor restore suppression passes (see rule 8)
    - Either `fan_entity` is currently `off`, or (`owner_tag` is set AND
      `claim_if_already_on` is `true` AND `fan_entity` is `on`)
-6. If `fan_entity` is `off` and `owner_tag` is set, `owner_tag` is turned `on`
-   **before** calling `homeassistant.turn_on` on `fan_entity`, so the
-   resulting `fan_on` trigger sees an owned fan under `mode: restart`.
+6. If `fan_entity` is `off` and `owner_tag` is set, any stale `on` state on
+   `owner_tag` is turned `off` first so `last_changed` updates, then
+   `owner_tag` is turned `on` **before** calling `homeassistant.turn_on` on
+   `fan_entity` (so the resulting `fan_on` trigger sees a fresh owned start
+   under `mode: restart`). The automation then waits up to 30 seconds
+   (`wait_template`, `continue_on_timeout: true`) for `fan_entity` to report
+   `on`; if `fan_entity` is still not `on`, `owner_tag` is rolled back `off`.
    If `fan_entity` is already `on`:
    - When `owner_tag` is empty or `claim_if_already_on` is `false`, the branch
      exits silently — no service call is made.
@@ -109,15 +116,19 @@ invariants the blueprint enforces regardless of which trigger fires.
 
 18. On HA restart, the automation waits **30 seconds** (hardcoded) for sensors
     and integrations to finish restoring before reading any state.
-19. **Turn-OFF correction** — after the settling delay, if `delta_sensor` is
+19. **Startup reconciliation** — after the settling delay, if `fan_entity` is
+    `off`, an `on` `owner_tag` (when set) is turned `off` and an `active`
+    `manual_cap_timer` (when set) is cancelled.
+20. **Turn-OFF correction** — after the settling delay, if `delta_sensor` is
     below `off_threshold`, `fan_entity` is `on`, and (`owner_tag` is empty or
     `owner_tag` is `on`), the fan is turned off. This path is always active
     regardless of `ha_start_allow_turn_on`.
-20. **Turn-ON correction** — after the settling delay, if `delta_sensor` is
-    above `on_threshold` AND `fan_entity` is `off`, `owner_tag` (when set) is
-    turned `on` and then the fan is turned on. This path is only active when
-    `ha_start_allow_turn_on: true`.
-21. **Manual cap recovery** — after the settling delay, if `owner_tag` and
+21. **Turn-ON correction** — after the settling delay, if `delta_sensor` is
+    above `on_threshold` AND `fan_entity` is `off`, when
+    `ha_start_allow_turn_on: true`, `owner_tag` (when set) is cycled `off` if
+    already `on` and turned `on` before `homeassistant.turn_on`, followed by
+    the 30-second confirmation wait and rollback if `fan_entity` is not `on`.
+22. **Manual cap recovery** — after the settling delay, if `owner_tag` and
     `manual_cap_timer` are set with `manual_max_run_minutes > 0`, `fan_entity`
     is `on`, `owner_tag` is not `on`, and `manual_cap_timer` is `idle`, the
     cap timer is started for `manual_max_run_minutes`. Active restored timers

@@ -81,7 +81,11 @@ async def run(
     fake_now = start_time or datetime(2026, 6, 15, 14, 0, 0, tzinfo=timezone.utc)
     scheduled = []
     delays = []
+    waits = []
     calls = []
+    triggered = []
+    active_wait_entries = {}
+    pending_soon = 0
 
     def utcnow():
         return fake_now
@@ -119,6 +123,41 @@ async def run(
             for _ in range(5):
                 await asyncio.sleep(0)
 
+    orig_wait_template = script_mod._ScriptRun._async_step_wait_template
+
+    async def fake_wait_template(self):
+        waits.append(self._get_timeout_seconds_from_action())
+        try:
+            return await orig_wait_template(self)
+        finally:
+            active_wait_entries.pop(id(self), None)
+
+    def fake_futures_with_timeout(self, timeout):
+        timeout_handle = None
+        timeout_future = None
+        futures = [self._stop]
+        if timeout:
+            timeout_future = self._hass.loop.create_future()
+            deadline_ts = fake_now.timestamp() + timeout
+            @core.callback
+            def _on_timeout(_now):
+                if not timeout_future.done():
+                    timeout_future.set_result(None)
+
+            cancel_fn = fake_call_later(self._hass, timeout, _on_timeout)
+
+            class _FakeTimerHandle:
+                def cancel(self_h):
+                    cancel_fn()
+
+                def when(self_h):
+                    return self._hass.loop.time() + max(0.0, deadline_ts - fake_now.timestamp())
+
+            timeout_handle = _FakeTimerHandle()
+            futures.append(timeout_future)
+        active_wait_entries[id(self)] = (timeout_future, self._stop)
+        return futures, timeout_handle, timeout_future
+
     with (
         tempfile.TemporaryDirectory(prefix="humidity-fan-runtime-") as config,
         patch.object(dt_util, "utcnow", utcnow),
@@ -129,6 +168,8 @@ async def run(
         patch.object(event_helper, "async_track_point_in_utc_time", fake_track_point_in_utc_time),
         patch.object(event_helper, "async_call_later", fake_call_later),
         patch.object(script_mod._ScriptRun, "_async_step_delay", fake_step_delay),
+        patch.object(script_mod._ScriptRun, "_async_step_wait_template", fake_wait_template),
+        patch.object(script_mod._ScriptRun, "_async_futures_with_timeout", fake_futures_with_timeout),
     ):
         hass = core.HomeAssistant(config)
         core._hass.hass = hass
@@ -140,23 +181,30 @@ async def run(
             e = call.data.get("entity_id")
             return [e] if isinstance(e, str) else list(e or [])
 
+        def _schedule_fan_state(ent, state):
+            nonlocal pending_soon
+            pending_soon += 1
+
+            def _apply():
+                nonlocal pending_soon
+                pending_soon -= 1
+                hass.states.async_set(ent, state, context=contextvars.Context())
+
+            hass.loop.call_soon(_apply, context=contextvars.Context())
+
         @core.callback
         def svc_ha_turn_on(call):
             for ent in _extract_entities(call):
                 calls.append(("homeassistant.turn_on", ent, {}))
                 if apply_fan_state:
-                    hass.loop.call_soon(
-                        hass.states.async_set, ent, "on", context=contextvars.Context()
-                    )
+                    _schedule_fan_state(ent, "on")
 
         @core.callback
         def svc_ha_turn_off(call):
             for ent in _extract_entities(call):
                 calls.append(("homeassistant.turn_off", ent, {}))
                 if apply_fan_state:
-                    hass.loop.call_soon(
-                        hass.states.async_set, ent, "off", context=contextvars.Context()
-                    )
+                    _schedule_fan_state(ent, "off")
 
         @core.callback
         def svc_bool_turn_on(call):
@@ -173,15 +221,17 @@ async def run(
         @core.callback
         def svc_timer_start(call):
             data = {k: v for k, v in call.data.items() if k != "entity_id"}
+            dur = int(data.get("duration", 0) or 0)
+            attrs = {"finishes_at": (fake_now + timedelta(seconds=dur)).isoformat()} if dur else {}
             for ent in _extract_entities(call):
                 calls.append(("timer.start", ent, data))
-                hass.states.async_set(ent, "active")
+                hass.states.async_set(ent, "active", attrs)
 
         @core.callback
         def svc_timer_cancel(call):
             for ent in _extract_entities(call):
                 calls.append(("timer.cancel", ent, {}))
-                hass.states.async_set(ent, "idle")
+                hass.states.async_set(ent, "idle", {})
 
         hass.services.async_register("homeassistant", "turn_on", svc_ha_turn_on)
         hass.services.async_register("homeassistant", "turn_off", svc_ha_turn_off)
@@ -192,12 +242,16 @@ async def run(
 
         for entity_id, value in initial.items():
             if isinstance(value, tuple):
-                state, age = value
-                hass.states.async_set(entity_id, state, timestamp=fake_now.timestamp() - age)
+                if len(value) == 3:
+                    state, age, attrs = value
+                else:
+                    state, age = value
+                    attrs = {}
+                hass.states.async_set(entity_id, state, attrs, timestamp=fake_now.timestamp() - age)
             else:
                 hass.states.async_set(entity_id, value)
 
-        pending = []
+        inflight = []
         unsubs = []
         scripts = []
 
@@ -225,11 +279,15 @@ async def run(
                     else {**trigger_vars, **run_variables}
                 )
                 if cond_fn(variables):
+                    trig_id = variables.get("trigger", {}).get("id")
+                    triggered.append(trig_id)
                     await script.async_run(variables, core.Context())
 
             @core.callback
             def action(run_variables, context=None, run_actions=run_actions):
-                pending.append(hass.async_create_task(run_actions(run_variables)))
+                inflight.append(
+                    hass.async_create_background_task(run_actions(run_variables), name="bp_action")
+                )
 
             unsub = await async_initialize_triggers(
                 hass, triggers, action, "automation", name, lambda level, msg, **kw: None, variables=trigger_vars,
@@ -237,17 +295,35 @@ async def run(
             if unsub:
                 unsubs.append(unsub)
 
+        def has_parked_wait():
+            return any(
+                (tf is None or not tf.done()) and not stop_f.done()
+                for tf, stop_f in active_wait_entries.values()
+            )
+
         async def drain():
             while True:
-                await hass.async_block_till_done()
-                if not pending:
+                for _ in range(5):
+                    await asyncio.sleep(0)
+                done_tasks = [t for t in inflight if t.done()]
+                for t in done_tasks:
+                    inflight.remove(t)
+                    if not t.cancelled():
+                        exc = t.exception()
+                        if exc is not None:
+                            raise exc
+                if pending_soon > 0:
+                    continue
+                if not has_parked_wait():
+                    if hass._tasks or inflight:
+                        await hass.async_block_till_done()
+                        continue
                     break
-                batch = list(pending)
-                pending.clear()
-                results = await asyncio.gather(*batch, return_exceptions=True)
-                for res in results:
-                    if isinstance(res, Exception):
-                        raise res
+                prev = (len(calls), len(inflight), len(active_wait_entries))
+                await asyncio.sleep(0)
+                if (len(calls), len(inflight), len(active_wait_entries)) != prev:
+                    continue
+                break
 
         try:
             for step in steps:
@@ -291,7 +367,10 @@ async def run(
             return {
                 "calls": calls,
                 "delays": delays,
+                "waits": waits,
+                "triggered": triggered,
                 "states": {eid: s.state for eid in initial if (s := hass.states.get(eid)) is not None},
+                "attrs": {eid: dict(s.attributes) for eid in initial if (s := hass.states.get(eid)) is not None},
             }
         finally:
             for unsub in unsubs:
@@ -626,6 +705,232 @@ async def main():
     )
     assert r["calls"] == [("timer.start", CAP_TIMER, {"duration": 7200})], r["calls"]
     ok("(d) manual cap starts/cancels/finishes, skips owned fans, and recovers on ha_start")
+
+    # ── (e) Round 2 regressions (HM-D7..HM-D10) ─────────────────────────────
+    async def test_p1_dropped_turn_on_then_manual_start():
+        """Codex P1 repro: dropped turn_on rolls back tag within 30s; later manual start gets cap and stays on."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+            [
+                ("state", DELTA, "9.5"),
+                ("advance", 120),   # turn_on: tag on, turn_on(fan) dropped (apply_fan_state=False)
+                ("advance", 29),    # wait_template not yet timed out
+                ("advance", 1),     # 30s timeout -> rollback tag off
+                ("advance", 300),   # 5 min later: manual start
+                ("state", FAN, "on"),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),   # low delta for 600s -> must NOT turn off
+            ],
+            apply_fan_state=False,
+        )
+        assert r["waits"] == [30.0], r["waits"]
+        assert r["calls"] == [
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.start", CAP_TIMER, {"duration": 7200}),
+        ], r["calls"]
+        assert r["states"][FAN] == "on" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active", r["states"]
+
+        # ha_start dropped turn_on also rolls back tag within 30s
+        r = await run(
+            bp(text, {
+                **BASE_INPUTS,
+                "owner_tag": TAG,
+                "manual_max_run_minutes": 120,
+                "manual_cap_timer": CAP_TIMER,
+                "ha_start_allow_turn_on": True,
+            }),
+            {DELTA: "10.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+            [
+                ("start",),
+                ("advance", 30),
+            ],
+            apply_fan_state=False,
+        )
+        assert r["waits"] == [30.0], r["waits"]
+        assert r["calls"] == [
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+            ("input_boolean.turn_off", TAG, {}),
+        ], r["calls"]
+        assert r["states"][TAG] == "off", r["states"]
+
+    async def test_stale_tag_manual_start():
+        """Stale tag forced on (>30s old) + manual start -> tag cleared and cap started."""
+        # With cap enabled
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 60), CAP_TIMER: "idle"},
+            [
+                ("state", FAN, "on"),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.start", CAP_TIMER, {"duration": 7200}),
+        ], r["calls"]
+        assert r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active" and r["states"][FAN] == "on", r["states"]
+
+        # Without cap (owner_tag only): fan_on still clears stale tag
+        r = await run(
+            owned,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 31)},
+            [("state", FAN, "on")],
+        )
+        assert r["calls"] == [("input_boolean.turn_off", TAG, {})], r["calls"]
+        assert r["states"][TAG] == "off", r["states"]
+
+        # Boundary: exactly 30s old is still considered fresh (owned)
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 30), CAP_TIMER: "idle"},
+            [("state", FAN, "on")],
+        )
+        assert r["calls"] == [], r["calls"]
+        assert r["states"][TAG] == "on" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    async def test_auto_start_with_stale_tag():
+        """Automatic start with stale tag already on -> tag off->on, fan_on sees fresh tag, no cap."""
+        # turn_on path
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 120), CAP_TIMER: "idle"},
+            [("state", DELTA, "9.5"), ("advance", 120)],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+        ], r["calls"]
+        assert r["states"][TAG] == "on" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+        # ha_start turn-on path
+        r = await run(
+            bp(text, {
+                **BASE_INPUTS,
+                "owner_tag": TAG,
+                "manual_max_run_minutes": 120,
+                "manual_cap_timer": CAP_TIMER,
+                "ha_start_allow_turn_on": True,
+            }),
+            {DELTA: "10.0", FAN: "off", TAG: ("on", 120), CAP_TIMER: "idle"},
+            [("start",)],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+        ], r["calls"]
+        assert r["states"][TAG] == "on" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    async def test_p2_reconnect_preserves_active_timer():
+        """Codex P2 repro: unavailable/unknown -> on with active timer (remaining R) -> no run, R intact."""
+        start_dt = datetime(2026, 6, 15, 14, 0, 0, tzinfo=timezone.utc)
+        remaining_s = 1800
+        expected_finishes_at = (start_dt + timedelta(seconds=remaining_s)).isoformat()
+        for bad_state in ("unavailable", "unknown"):
+            r = await run(
+                capped,
+                {
+                    DELTA: "5.0",
+                    FAN: bad_state,
+                    TAG: "off",
+                    CAP_TIMER: ("active", 5400, {"finishes_at": expected_finishes_at}),
+                },
+                [("state", FAN, "on")],
+                start_time=start_dt,
+            )
+            assert r["triggered"] == [], (bad_state, r["triggered"])
+            assert r["calls"] == [], (bad_state, r["calls"])
+            assert r["states"][CAP_TIMER] == "active", r["states"]
+            assert r["attrs"][CAP_TIMER]["finishes_at"] == expected_finishes_at, r["attrs"][CAP_TIMER]
+
+    async def test_off_to_on_restarts_leftover_active_timer():
+        """Real off -> on with a leftover active timer starts full 7200s cap."""
+        r = await run(
+            capped,
+            {DELTA: "5.0", FAN: "off", TAG: "off", CAP_TIMER: "active"},
+            [("state", FAN, "on")],
+        )
+        assert r["calls"] == [("timer.start", CAP_TIMER, {"duration": 7200})], r["calls"]
+        assert r["states"][CAP_TIMER] == "active", r["states"]
+
+    async def test_unavailable_to_off_does_not_abort_ha_start():
+        """unavailable/unknown -> off does not trigger fan_off and does not abort ha_start."""
+        for bad_state in ("unavailable", "unknown"):
+            r = await run(
+                capped,
+                {DELTA: "5.0", FAN: bad_state, TAG: "on", CAP_TIMER: "active"},
+                [("state", FAN, "off")],
+            )
+            assert r["triggered"] == [], (bad_state, r["triggered"])
+            assert r["calls"] == [], (bad_state, r["calls"])
+
+        # During ha_start 30s delay, unavailable -> off does not abort ha_start; reconciliation runs
+        r = await run(
+            bp(text, {
+                **BASE_INPUTS,
+                "owner_tag": TAG,
+                "manual_max_run_minutes": 120,
+                "manual_cap_timer": CAP_TIMER,
+                "ha_start_allow_turn_on": True,
+            }),
+            {DELTA: "10.0", FAN: "unavailable", TAG: "on", CAP_TIMER: "active"},
+            [("start",)],
+            on_delay=lambda h: h.states.async_set(FAN, "off"),
+        )
+        assert r["triggered"] == ["ha_start", "fan_on"], r["triggered"]
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.cancel", CAP_TIMER, {}),
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+        ], r["calls"]
+        assert r["states"][FAN] == "on" and r["states"][TAG] == "on" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    async def test_ha_start_reconciles_off_fan():
+        """ha_start with fan off, tag on, timer active -> clears tag and cancels timer."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: "on", CAP_TIMER: "active"},
+            [("start",)],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.cancel", CAP_TIMER, {}),
+        ], r["calls"]
+        assert r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    async def test_legacy_parity_round2():
+        """Legacy (no owner_tag) still has no wait_template and matches 1.1.3."""
+        r = await run(
+            bp(text, {**BASE_INPUTS, "ha_start_allow_turn_on": True}),
+            {DELTA: "10.0", FAN: "off"},
+            [
+                ("start",),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["waits"] == [], r["waits"]
+        assert r["calls"] == [
+            ("homeassistant.turn_on", FAN, {}),
+            ("homeassistant.turn_off", FAN, {}),
+        ], r["calls"]
+
+    await test_p1_dropped_turn_on_then_manual_start()
+    await test_stale_tag_manual_start()
+    await test_auto_start_with_stale_tag()
+    await test_p2_reconnect_preserves_active_timer()
+    await test_off_to_on_restarts_leftover_active_timer()
+    await test_unavailable_to_off_does_not_abort_ha_start()
+    await test_ha_start_reconciles_off_fan()
+    await test_legacy_parity_round2()
+    ok("(e) round 2 regressions (dropped turn_on P1, stale tag, reconnect P2, ha_start reconcile, legacy)")
 
     print(f"{count} scenario groups passed")
 

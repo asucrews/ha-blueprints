@@ -320,3 +320,40 @@ manually (`owner_tag` is `off`).
   - If `manual_cap_timer` is `idle` (e.g., `timer.finished` fired during boot
     before automations listened), `ha_start` calls `timer.start` for the full
     `manual_max_run_minutes` (7200 s).
+
+---
+
+## UC-23 — Dropped automatic `turn_on` and stale `owner_tag` recovery
+
+**Setup:** `owner_tag` is configured (with or without `manual_cap_timer`).
+Automatic `turn_on` (or `ha_start` turn-on) sets `owner_tag` to `on` and calls
+`homeassistant.turn_on`, but the switch/device drops the command so
+`fan_entity` remains `off`. Later, a user turns the fan `on` manually.
+
+**Expected:**
+- The 30-second `wait_template` times out, sees `fan_entity` is not `on`, and
+  rolls `owner_tag` back to `off`.
+- If `owner_tag` was still `on` and older than 30 seconds (stale) when a real
+  `off` → `on` manual transition occurs, `fan_on` treats `_owned_start` as
+  `false`, turns `owner_tag` `off`, and starts `manual_cap_timer` (if configured).
+- If an automatic start runs while a stale `owner_tag` is already `on`, it
+  cycles `owner_tag` `off` → `on` before `homeassistant.turn_on` so `fan_on`
+  sees a fresh `last_changed` (`<= 30 s`) and does not start `manual_cap_timer`.
+
+---
+
+## UC-24 — Device reconnect and startup reconciliation (`unavailable` / `unknown`)
+
+**Setup:** `owner_tag` and `manual_cap_timer` are configured. A manual fan has
+an `active` restored `manual_cap_timer` with remaining time R, and `fan_entity`
+transitions `unavailable` → `on` (or `unavailable` → `off` during `ha_start`).
+
+**Expected:**
+- `unavailable` → `on` does not match `fan_on` (`from: "off"`): no automation
+  run occurs and `manual_cap_timer` keeps its remaining time R.
+- A real `off` → `on` while a leftover `manual_cap_timer` is `active` restarts
+  the timer for the full `manual_max_run_minutes`.
+- `unavailable` → `off` does not match `fan_off` (`not_from: [unknown,
+  unavailable]`): an in-progress `ha_start` settling delay is not aborted.
+- After the 30-second `ha_start` delay, if `fan_entity` is `off`, `ha_start`
+  clears any `on` `owner_tag` and cancels any `active` `manual_cap_timer`.

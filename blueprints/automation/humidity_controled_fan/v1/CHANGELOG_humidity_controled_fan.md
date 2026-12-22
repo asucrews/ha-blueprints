@@ -16,11 +16,20 @@ see the sections at the bottom of this file.
     automation turned the fan ON. Set **before** `homeassistant.turn_on` in
     both the `turn_on` and `ha_start` turn-on paths so the subsequent `fan_on`
     transition sees an owned fan under `mode: restart`.
+  - **Confirmation wait & ownership rollback:** When `owner_tag` is set, both
+    automatic turn-on paths cycle a stale `on` tag `off` → `on` first (so
+    `last_changed` updates), call `homeassistant.turn_on`, and wait up to 30 s
+    (`wait_template`, `continue_on_timeout: true`) for `fan_entity` to report
+    `on`, rolling `owner_tag` back `off` if it does not.
+  - **Stale-tag handling (`fan_on`):** `fan_on` is enabled whenever
+    `owner_tag` is set (requires `from: "off"` → `"on"`). An owned start
+    requires `owner_tag` to be `on` with `last_changed` within 30 s; an older
+    `on` tag is treated as stale, cleared `off`, and handled as a manual start.
   - When `owner_tag` is set, `turn_off`, `failsafe`, and `ha_start` turn-OFF
     correction only run when `owner_tag` is `on` — keeping manually started
     fans running through humidity drops and template reloads.
-  - A new `fan_off` trigger clears `owner_tag` and cancels `manual_cap_timer`
-    whenever the fan turns `off`.
+  - A `fan_off` trigger (`not_from: [unknown, unavailable]` → `"off"`) clears
+    `owner_tag` and cancels `manual_cap_timer` when the fan turns `off`.
   - `claim_if_already_on` (`boolean`, default `false`): when `false`, a fan
     that is already `on` when `turn_on` fires remains manual (`owner_tag`
     stays `off`). When `true`, `turn_on` sets `owner_tag` without calling
@@ -30,15 +39,17 @@ see the sections at the bottom of this file.
     maximum runtime in minutes for a manually started fan.
   - `manual_cap_timer` (`timer` with `restore: true`, default `""`): survives
     HA restarts and automation reloads.
-  - New `fan_on` trigger starts `manual_cap_timer` for
-    `manual_max_run_minutes` when the fan turns `on` while `owner_tag` is not
-    `on`.
-  - New `manual_cap_done` (`timer.finished`) trigger turns the fan `off` if it
-    is still `on` and `owner_tag` is not `on`.
-  - `ha_start` (after the 30-second settling delay) starts `manual_cap_timer`
-    for the full cap when the fan is `on`, `owner_tag` is not `on`, and the
-    timer is `idle` (recovering from a missed `timer.finished` during startup
-    or an already-on fan); an `active` restored timer is left running.
+  - `fan_on` starts (or restarts) `manual_cap_timer` for
+    `manual_max_run_minutes` only on a real `off` → `on` transition that is not
+    an owned start (`unavailable`/`unknown` → `on` reconnects do not trigger
+    `fan_on` and preserve any active restored timer).
+  - `manual_cap_done` (`timer.finished`) turns the fan `off` if it is still
+    `on` and `owner_tag` is not `on`.
+  - `ha_start` (after the 30-second settling delay) reconciles stale state if
+    the fan settled `off` (clears an `on` `owner_tag` and cancels an `active`
+    `manual_cap_timer`), and starts `manual_cap_timer` for the full cap when
+    the fan is `on`, `owner_tag` is not `on`, and the timer is `idle` (an
+    `active` restored timer is left running).
 
 ### Backward compatibility
 - Leaving `owner_tag` empty (`""`) preserves exact `1.1.3` behaviour; the new
