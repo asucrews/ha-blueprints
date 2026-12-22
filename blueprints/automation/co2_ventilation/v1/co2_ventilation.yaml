@@ -1988,8 +1988,16 @@ actions:
           run_end
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and open_sensors_all_closed -%}
           all_closed
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and (open_floor_val | float(0) > 0)
+                 and co2_configured and co2_ok and (co2_num | float(0)) < (open_floor_val | float(0)) -%}
+          co2_floor_low
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
           window_end
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and co2_enabled_val and co2_ok
+                 and (co2_off_val | float(0)) < (co2_on_val | float(0))
+                 and (co2_num | float(0)) < (co2_off_val | float(0))
+                 and (now_ts - rec_s) >= min_run_s -%}
+          co2_low
         {%- else -%}
           {{ '' }}
         {%- endif -%}
