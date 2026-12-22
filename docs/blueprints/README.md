@@ -45,7 +45,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `ups_alerts.yaml` | automation | `v1.1.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
 | `door_open_light.yaml` | automation | `v1.0.0` | `2026.12.1` | [`door_open_light.md`](./door_open_light.md) |
 | `halo_display_sync.yaml` | automation | `v1.0.0` | `2026.12.1` | [`halo_display_sync.md`](./halo_display_sync.md) |
-| `co2_ventilation.yaml` | automation | `v1.0.0` | `2026.12.1` | [`co2_ventilation.md`](./co2_ventilation.md) |
+| `co2_ventilation.yaml` | automation | `v1.1.0` | `2026.12.1` | [`co2_ventilation.md`](./co2_ventilation.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |

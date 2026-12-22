@@ -1,5 +1,12 @@
 # CHANGELOG — CO2 Ventilation
 
+## v1.1.0
+
+- Make `fans` optional (`default: []`) so instances can control exhaust fans, thermostat HVAC fans, or both.
+- Add `HVAC fan` inputs (`hvac_fans`, `hvac_fan_on_mode` defaulting to `on`, `hvac_fan_off_mode` defaulting to `auto`) using `climate.set_fan_mode` without modifying `hvac_mode` or temperature set points.
+- Add `fan_mode` value-based ownership (`h` / `ho` keys in `run_state` JSON) with record-before-actuate, 5 s verification with one re-send, third-mode reversal drops, `hvac_fan_change` tracking, and `ho` pending-reset retry across `hvac_fan_change`, startup/reload, and stop.
+- Log one `system_log.write` warning and no-op safely when both `fans` and `hvac_fans` are empty.
+
 ## v1.0.0
 
 Initial release.
