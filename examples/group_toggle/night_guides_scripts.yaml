@@ -1,0 +1,30 @@
+script:
+  night_guides:
+    alias: Night guides
+    icon: mdi:weather-night
+    description: Toggles night guide lights together (any on turns all off, else all on at warm white 30%).
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/group_toggle.yaml
+      input:
+        lights:
+          - light.living_room_night_light
+          - light.kitchen_night_light
+          - light.hallway_night_light
+        brightness_pct: 30
+        color_temp_kelvin: 2200
+
+  exterior_lights_toggle:
+    alias: Exterior lights toggle
+    icon: mdi:home-lightbulb-outline
+    description: Toggles exterior lights together without overriding brightness or color temperature.
+    use_blueprint:
+      path: YOUR_NAMESPACE/group_toggle.yaml
+      input:
+        lights:
+          - light.front_porch
+          - light.driveway_flood
+          - light.back_patio
+        brightness_pct: 0
+        color_temp_kelvin: 0

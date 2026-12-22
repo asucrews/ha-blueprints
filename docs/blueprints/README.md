@@ -51,6 +51,9 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
 | `witb_lights_off_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
 | `hair_ceiling_fan_send.yaml` | script | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
+| `group_set_state.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_set_state.md`](./group_set_state.md) |
+| `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
+| `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
 
 ## Automation Blueprints
 
@@ -222,6 +225,18 @@ This folder contains implementation-focused documentation for the active bluepri
 6. [HAIR Ceiling Fan Send](./hair_ceiling_fan_send.md)
    - Source: `blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml`
    - Examples: `examples/hair_ceiling_fan_send/living_room_scripts.yaml`, `examples/hair_ceiling_fan_send/per_speed_scripts.yaml`
+
+7. [Set group state](./group_set_state.md)
+   - Source: `blueprints/script/group_set_state/v1/group_set_state.yaml`
+   - Example: `examples/group_set_state/room_group_scripts.yaml`
+
+8. [Group toggle](./group_toggle.md)
+   - Source: `blueprints/script/group_toggle/v1/group_toggle.yaml`
+   - Example: `examples/group_toggle/night_guides_scripts.yaml`
+
+9. [Leave and arm with checks](./away_arm_check.md)
+   - Source: `blueprints/script/away_arm_check/v1/away_arm_check.yaml`
+   - Example: `examples/away_arm_check/leave_home_scripts.yaml`
 
 ## Relationship
 

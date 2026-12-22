@@ -51,6 +51,10 @@ Every example targets the current blueprint except the ones marked legacy; their
   - HAIR handheld remote state-sync automation example (HAIR Ceiling Fan Remote Sync v1 blueprint).
 - `co2_ventilation/`
   - Bedroom CO2 ventilation automation and `input_text` run-state helper example (CO2 Ventilation v1 blueprint).
+- `group_set_state/`
+  - Group light/fan on/off script examples with optional opposite-state filtering (Set group state v1 blueprint).
+- `group_toggle/`
+  - Synchronized light-group toggle script examples with optional brightness and color temperature (Group toggle v1 blueprint).
 
 ### Switches and remotes
 
@@ -81,6 +85,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - Door Open Light automation instance (Door Open Light v1 blueprint).
 - `halo_display_sync/`
   - Halo Display Sync automation instance (Halo Display Sync v1 blueprint).
+- `away_arm_check/`
+  - Leave and arm script example with pre-arm scripts, lock/cover verification, and failure alerts (Leave and arm with checks v1 blueprint).
 
 Blueprints with no example folder: Air Purifier, Camera Person Alert, HVAC Smart Vent by Room Temperature,
 Proximity Garage Opener and Proximity Test, and the WITB+ Actions Tag Cleanup and deprecated Lights-only variants.
