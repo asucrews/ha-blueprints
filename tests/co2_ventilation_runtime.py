@@ -112,13 +112,14 @@ def base_states(
     blocker_a="off",
     blocker_b="off",
     extra="on",
+    fan_ts=None,
     **extra_states,
 ):
     out = {
         CO2: (str(co2), {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}, None),
-        FAN_A: (fan_a, {}, None),
-        FAN_B: (fan_b, {}, None),
-        FAN_C: (fan_c, {}, None),
+        FAN_A: (fan_a, {}, None, fan_ts),
+        FAN_B: (fan_b, {}, None, fan_ts),
+        FAN_C: (fan_c, {}, None, fan_ts),
         RUN_STATE: (run_state if isinstance(run_state, str) else json.dumps(run_state, separators=(",", ":")), {}, None),
         OVERRIDE: (override, {}, None),
         BLOCKER_A: (blocker_a, {}, None),
@@ -246,8 +247,10 @@ async def run(
         rig = Rig(hass, drop or (lambda *a: False))
         rig.register()
         now_ts = fake_now().timestamp()
-        for entity_id, (state, attrs, ctx) in states.items():
-            hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=now_ts)
+        for entity_id, entry in states.items():
+            state, attrs, ctx = entry[:3]
+            ts = entry[3] if len(entry) > 3 and entry[3] is not None else now_ts
+            hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=ts)
         hass.states.async_set(THIS, "on", {"id": SLUG}, context=this_ctx, timestamp=now_ts)
         await hass.async_block_till_done()
 
@@ -299,7 +302,8 @@ async def run_triggers(text, bp_inputs, *, states, steps, offset_s=0.0):
         hass.config.time_zone = "UTC"
         loader.async_setup(hass)
         await trigger_helper.async_setup(hass)
-        for entity_id, (state, attrs, ctx) in states.items():
+        for entity_id, entry in states.items():
+            state, attrs, ctx = entry[:3]
             hass.states.async_set(entity_id, state, attrs, context=ctx)
         await hass.async_block_till_done()
 
@@ -397,10 +401,10 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("co2_low", CO2),
-        states=base_states(co2="750", fan_a="on", fan_b="on", run_state=rec_old),
+        states=base_states(co2="750", fan_a="on", fan_b="on", run_state=rec_old, fan_ts=rec_old["s"]),
     )
     assert r_low.finals[FAN_A] == "off" and r_low.finals[FAN_B] == "off", r_low.finals
-    assert r_low.record["f"] == [] and r_low.record["n"] >= now_ts + 1790, r_low.record
+    assert r_low.record["f"] == [] and r_low.record["o"] == [] and r_low.record["n"] >= now_ts + 1790, r_low.record
     assert len(r_low.logbook) == 1 and "co2_low" in r_low.logbook[0]["message"] and "750 ppm" in r_low.logbook[0]["message"], r_low.logbook
 
     # co2_low does NOT stop a scheduled run
@@ -409,7 +413,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("co2_low", CO2),
-        states=base_states(co2="700", fan_a="on", run_state=rec_sched),
+        states=base_states(co2="700", fan_a="on", run_state=rec_sched, fan_ts=rec_sched["s"]),
     )
     assert r_low_sched.calls == [] and r_low_sched.finals[FAN_A] == "on", r_low_sched.calls
     ok("co2_low: blocked before min_run, stops after min_run, never stops sched run")
@@ -420,10 +424,10 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(co2="1100", fan_a="on", fan_b="on", run_state=rec_due),
+        states=base_states(co2="1100", fan_a="on", fan_b="on", run_state=rec_due, fan_ts=rec_due["s"]),
     )
     assert r_end.finals[FAN_A] == "off" and r_end.finals[FAN_B] == "off", r_end.finals
-    assert r_end.record["f"] == [] and r_end.record["n"] >= now_ts + 1790, r_end.record
+    assert r_end.record["f"] == [] and r_end.record["o"] == [] and r_end.record["n"] >= now_ts + 1790, r_end.record
     assert "run_end" in r_end.logbook[0]["message"], r_end.logbook
     ok("max_run / run_end: stops owned fans, clears f, sets cooldown, logs entry")
 
@@ -433,7 +437,7 @@ async def main():
         text,
         full_inputs(in_window=False),
         trig("window_end"),
-        states=base_states(co2="1100", fan_a="on", run_state=rec_co2),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_co2, fan_ts=rec_co2["s"]),
     )
     assert r_we_co2.finals[FAN_A] == "off" and r_we_co2.record["f"] == [], (r_we_co2.finals, r_we_co2.record)
 
@@ -442,7 +446,7 @@ async def main():
         text,
         full_inputs(in_window=False),
         trig("window_end"),
-        states=base_states(co2="1100", fan_a="on", run_state=rec_sched2),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_sched2, fan_ts=rec_sched2["s"]),
     )
     assert r_we_sched.calls == [] and r_we_sched.finals[FAN_A] == "on", r_we_sched.calls
 
@@ -508,7 +512,7 @@ async def main():
         text,
         mixed_cfg,
         trig("run_end"),
-        states=base_states(fan_a="on", fan_b="on", fan_c="on", run_state=r_own.record),
+        states=base_states(fan_a="on", fan_b="on", fan_c="on", run_state=r_own.record, fan_ts=r_own.record["s"]),
         offset_s=1805,
     )
     assert r_own_stop.finals[FAN_A] == "off" and r_own_stop.finals[FAN_C] == "off", r_own_stop.finals
@@ -561,7 +565,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(fan_a="on", fan_b="on", run_state=r_slow_on.record),
+        states=base_states(fan_a="on", fan_b="on", run_state=r_slow_on.record, fan_ts=r_slow_on.record["s"]),
         offset_s=1705,
     )
     assert r_slow_end.finals[FAN_A] == "off" and r_slow_end.finals[FAN_B] == "off" and r_slow_end.record["f"] == [], (
@@ -587,7 +591,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("ha_start"),
-        states=base_states(fan_a="on", run_state=rec_due),
+        states=base_states(fan_a="on", run_state=rec_due, fan_ts=rec_due["s"]),
     )
     assert r_exp.finals[FAN_A] == "off" and r_exp.record["f"] == [], (r_exp.finals, r_exp.record)
 
@@ -595,7 +599,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("ha_start"),
-        states=base_states(fan_a="on", run_state=rec_two),
+        states=base_states(fan_a="on", run_state=rec_two, fan_ts=rec_two["s"]),
     )
     assert r_live.calls == [] and r_live.finals[FAN_A] == "on", r_live.calls
 
@@ -674,7 +678,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(fan_a="on", override="on", run_state=rec_due),
+        states=base_states(fan_a="on", override="on", run_state=rec_due, fan_ts=rec_due["s"]),
     )
     assert r_ov_stop.cond_passed is True and r_ov_stop.finals[FAN_A] == "off" and r_ov_stop.record["f"] == [], r_ov_stop.finals
 
@@ -683,7 +687,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("co2_low", CO2),
-        states=base_states(co2="750", fan_a="on", blocker_a="on", run_state=rec_old),
+        states=base_states(co2="750", fan_a="on", blocker_a="on", run_state=rec_old, fan_ts=rec_old["s"]),
     )
     assert r_blk_stop.cond_passed is True and r_blk_stop.finals[FAN_A] == "off", r_blk_stop.finals
 
@@ -742,7 +746,7 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(co2="unavailable", fan_a="on", run_state=rec_due),
+        states=base_states(co2="unavailable", fan_a="on", run_state=rec_due, fan_ts=rec_due["s"]),
     )
     assert r_u_end.finals[FAN_A] == "off" and "unavailable" in r_u_end.logbook[0]["message"], r_u_end.logbook
 
@@ -768,7 +772,7 @@ async def main():
     assert sends(r_retry_on, FAN_B, "homeassistant.turn_on") == 2, r_retry_on.calls
     assert set(r_retry_on.record["f"]) == {FAN_A, FAN_B} and r_retry_on.logs == [], (r_retry_on.record, r_retry_on.logs)
 
-    # Start: FAN_B drops both attempts -> NOT recorded, warning logged; FAN_A still recorded
+    # Start: FAN_B drops both attempts -> ownership RETAINED (CV-P12), warning logged
     r_fail_on = await run(
         text,
         full_inputs(in_window=True),
@@ -777,7 +781,7 @@ async def main():
         drop=dropped(FAN_B),
     )
     assert sends(r_fail_on, FAN_B, "homeassistant.turn_on") == 2, r_fail_on.calls
-    assert r_fail_on.record["f"] == [FAN_A] and len(r_fail_on.logs) == 1, (r_fail_on.record, r_fail_on.logs)
+    assert set(r_fail_on.record["f"]) == {FAN_A, FAN_B} and len(r_fail_on.logs) == 1, (r_fail_on.record, r_fail_on.logs)
     assert FAN_B in r_fail_on.logs[0]["message"] and r_fail_on.logs[0]["level"] == "warning", r_fail_on.logs
 
     # Stop: FAN_A drops first turn_off, succeeds on second -> no warning
@@ -785,24 +789,27 @@ async def main():
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(fan_a="on", fan_b="on", run_state=rec_due),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_due, fan_ts=rec_due["s"]),
         drop=dropped(FAN_A, 1),
     )
     assert sends(r_retry_off, FAN_A, "homeassistant.turn_off") == 2 and r_retry_off.logs == [], (r_retry_off.calls, r_retry_off.logs)
 
-    # Stop: FAN_A drops both attempts -> warning logged, f still cleared & n set
+    # Stop: FAN_A drops both attempts -> warning lists FAN_A (on), f cleared, FAN_A kept in pending-off `o`, n set
     r_fail_off = await run(
         text,
         full_inputs(in_window=True),
         trig("run_end"),
-        states=base_states(fan_a="on", fan_b="on", run_state=rec_due),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_due, fan_ts=rec_due["s"]),
         drop=dropped(FAN_A),
     )
     assert sends(r_fail_off, FAN_A, "homeassistant.turn_off") == 2, r_fail_off.calls
-    assert r_fail_off.record["f"] == [] and len(r_fail_off.logs) == 1 and FAN_A in r_fail_off.logs[0]["message"], (
-        r_fail_off.record, r_fail_off.logs,
+    assert r_fail_off.record["f"] == [] and r_fail_off.record["o"] == [FAN_A] and r_fail_off.record["n"] >= now_ts + 1790, (
+        r_fail_off.record,
     )
-    ok("verify & one re-send: start omits persistent failures, stop logs persistent failures")
+    assert len(r_fail_off.logs) == 1 and FAN_A in r_fail_off.logs[0]["message"] and "(on)" in r_fail_off.logs[0]["message"], (
+        r_fail_off.logs,
+    )
+    ok("verify & one re-send: start retains ownership (CV-P12), stop moves unresolved to pending-off o (CV-P13)")
 
     # 13. run_state unavailable -> warning & no-op (never runs fans untracked)
     r_rs_bad = await run(
@@ -903,8 +910,8 @@ async def main():
         fan_c="off",
         run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
     )
-    # Fits [FAN_A, FAN_B] (~99 chars) but not [FAN_A, FAN_B, FAN_C] (~116 chars)
-    ext_fit_states[RUN_STATE] = (ext_fit_states[RUN_STATE][0], {"max": 105}, None)
+    # Fits [FAN_A, FAN_B] (~106 chars with "o":[]) but not [FAN_A, FAN_B, FAN_C] (~123 chars)
+    ext_fit_states[RUN_STATE] = (ext_fit_states[RUN_STATE][0], {"max": 115}, None)
     r_ext_fit = await run(
         text,
         full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
@@ -915,7 +922,7 @@ async def main():
     assert set(r_ext_fit.record["f"]) == {FAN_A, FAN_B} and r_ext_fit.record["r"] == "sched", r_ext_fit.record
     assert len(r_ext_fit.logs) == 1 and FAN_C in r_ext_fit.logs[0]["message"] and THIS in r_ext_fit.logs[0]["message"], r_ext_fit.logs
 
-    # set_value failure after turning fans on: turns back off exactly the fans this run started and logs warning
+    # Record write failure BEFORE start (retry also fails): nothing turned on, warning logged (CV-P12)
     r_set_fail = await run(
         text,
         full_inputs(in_window=True),
@@ -923,13 +930,26 @@ async def main():
         states=base_states(co2="1100"),
         drop=dropped(RUN_STATE),
     )
-    assert sends(r_set_fail, FAN_A, "homeassistant.turn_on") == 1 and sends(r_set_fail, FAN_A, "homeassistant.turn_off") == 1, r_set_fail.calls
-    assert sends(r_set_fail, FAN_B, "homeassistant.turn_on") == 1 and sends(r_set_fail, FAN_B, "homeassistant.turn_off") == 1, r_set_fail.calls
+    assert sends(r_set_fail, RUN_STATE, "input_text.set_value") == 2, r_set_fail.calls
+    assert sends(r_set_fail, FAN_A) == 0 and sends(r_set_fail, FAN_B) == 0, r_set_fail.calls
     assert r_set_fail.finals[FAN_A] == "off" and r_set_fail.finals[FAN_B] == "off", r_set_fail.finals
     assert r_set_fail.record is None and r_set_fail.logbook == [], (r_set_fail.record, r_set_fail.logbook)
-    assert len(r_set_fail.logs) == 1 and THIS in r_set_fail.logs[0]["message"], r_set_fail.logs
+    assert len(r_set_fail.logs) == 1 and THIS in r_set_fail.logs[0]["message"] and "no fans" in r_set_fail.logs[0]["message"], r_set_fail.logs
 
-    # Extend where set_value fails: rolls back ONLY newly started FAN_B; leaves previously owned FAN_A and manual FAN_C on
+    # Start write fails on 1st attempt, succeeds on retry -> proceeds and turns fans on
+    r_set_retry = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100"),
+        drop=dropped(RUN_STATE, 1),
+    )
+    assert sends(r_set_retry, RUN_STATE, "input_text.set_value") == 2, r_set_retry.calls
+    assert r_set_retry.finals[FAN_A] == "on" and r_set_retry.finals[FAN_B] == "on" and r_set_retry.logs == [], (
+        r_set_retry.finals, r_set_retry.logs,
+    )
+
+    # Extend where set_value fails (initial + retry): turns NOTHING on; leaves FAN_A owned and manual FAN_C untouched
     r_ext_fail = await run(
         text,
         full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
@@ -939,17 +959,267 @@ async def main():
             fan_a="on",
             fan_b="off",
             fan_c="on",
-            run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
+            run_state={"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
+            fan_ts=now_ts - 600,
         ),
         drop=dropped(RUN_STATE),
     )
-    assert sends(r_ext_fail, FAN_B, "homeassistant.turn_on") == 1 and sends(r_ext_fail, FAN_B, "homeassistant.turn_off") == 1, r_ext_fail.calls
-    assert sends(r_ext_fail, FAN_A) == 0 and sends(r_ext_fail, FAN_C) == 0, r_ext_fail.calls
+    assert sends(r_ext_fail, RUN_STATE, "input_text.set_value") == 2, r_ext_fail.calls
+    assert sends(r_ext_fail, FAN_A) == 0 and sends(r_ext_fail, FAN_B) == 0 and sends(r_ext_fail, FAN_C) == 0, r_ext_fail.calls
     assert r_ext_fail.finals[FAN_A] == "on" and r_ext_fail.finals[FAN_B] == "off" and r_ext_fail.finals[FAN_C] == "on", r_ext_fail.finals
     assert r_ext_fail.record["f"] == [FAN_A] and r_ext_fail.logbook == [] and len(r_ext_fail.logs) == 1, (
         r_ext_fail.record, r_ext_fail.logbook, r_ext_fail.logs,
     )
-    ok("payload pre-check & set_value rollback: over-limit turns nothing on, extend fits safely, failed write rolls back new fans")
+
+    # Pre-check includes pending-off `o`: f=[FAN_A, FAN_C], o=[] (99 chars) fits max=110,
+    # but adding o=[FAN_B] makes 117 chars > 110 -> turns nothing on and logs warning
+    o_limit_states = base_states(
+        co2="1100",
+        fan_a="off",
+        fan_b="on",
+        fan_c="off",
+        run_state={"f": [], "o": [FAN_B], "r": "co2", "s": now_ts - 3600, "u": now_ts - 1800, "n": 0},
+    )
+    o_limit_states[RUN_STATE] = (o_limit_states[RUN_STATE][0], {"max": 110}, None)
+    r_o_limit = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
+        trig("co2_high", CO2),
+        states=o_limit_states,
+    )
+    assert r_o_limit.calls == [] and r_o_limit.finals[FAN_A] == "off" and r_o_limit.finals[FAN_C] == "off", r_o_limit.calls
+    assert len(r_o_limit.logs) == 1 and "110-char" in r_o_limit.logs[0]["message"], r_o_limit.logs
+    ok("payload pre-check (incl. o) & write-before-actuate: failed write turns nothing on, retry recovers")
+
+    # 16. CV-P12: restart/reload after record write before verify & delayed confirmation after both waits
+    rec_mid_verify = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 3, "u": now_ts + 1797, "n": 0}
+    r_mid_ha = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_mid_verify, fan_ts=now_ts - 2),
+    )
+    assert r_mid_ha.calls == [] and set(r_mid_ha.record["f"]) == {FAN_A, FAN_B}, (r_mid_ha.calls, r_mid_ha.record)
+    r_mid_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=r_mid_ha.record, fan_ts=now_ts),
+        offset_s=1805,
+    )
+    assert r_mid_end.finals[FAN_A] == "off" and r_mid_end.finals[FAN_B] == "off" and r_mid_end.record["f"] == [], (
+        r_mid_end.finals, r_mid_end.record,
+    )
+
+    # Delayed confirmation after both 5s waits (using r_fail_on where FAN_B stayed off during start) -> still owned & turned off at run_end
+    r_late_fan_chg = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="off", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", fan_b="on", run_state=r_fail_on.record, fan_ts=r_fail_on.record["s"] + 20),
+        offset_s=20,
+    )
+    assert set(r_late_fan_chg.record["f"]) == {FAN_A, FAN_B}, r_late_fan_chg.record
+    r_late_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=r_late_fan_chg.record, fan_ts=r_fail_on.record["s"] + 20),
+        offset_s=1805,
+    )
+    assert r_late_end.finals[FAN_A] == "off" and r_late_end.finals[FAN_B] == "off" and r_late_end.record["f"] == [], (
+        r_late_end.finals, r_late_end.record,
+    )
+    # Fan that never came on stays off and is skipped at stop (not moved to `o`)
+    r_never_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="off", run_state=r_fail_on.record, fan_ts=r_fail_on.record["s"]),
+        offset_s=1805,
+    )
+    assert sends(r_never_end, FAN_B) == 0 and r_never_end.finals[FAN_A] == "off", (r_never_end.calls, r_never_end.finals)
+    assert r_never_end.record["f"] == [] and r_never_end.record["o"] == [], r_never_end.record
+    ok("CV-P12: restart mid-verify keeps ownership; delayed confirmation turned off at run_end; unstarted fan skipped")
+
+    # 17. CV-P13: expired record with unavailable fan -> stays in `o` + warning; recovers on -> turned off, leaves `o`;
+    #     manual off->on on pending-off fan -> dropped, not turned off
+    rec_exp_unavail = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_exp_unav = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="unavailable", run_state=rec_exp_unavail, fan_ts=rec_exp_unavail["s"]),
+    )
+    assert sends(r_exp_unav, FAN_A, "homeassistant.turn_off") == 1 and sends(r_exp_unav, FAN_B) == 0, r_exp_unav.calls
+    assert r_exp_unav.finals[FAN_A] == "off" and r_exp_unav.record["f"] == [] and r_exp_unav.record["o"] == [FAN_B], (
+        r_exp_unav.finals, r_exp_unav.record,
+    )
+    assert len(r_exp_unav.logs) == 1 and FAN_B in r_exp_unav.logs[0]["message"] and "unavailable" in r_exp_unav.logs[0]["message"], (
+        r_exp_unav.logs,
+    )
+
+    # FAN_B recovers unavailable -> on: turned off and removed from `o`
+    r_po_recov = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=r_exp_unav.record),
+    )
+    assert sends(r_po_recov, FAN_B, "homeassistant.turn_off") == 1 and r_po_recov.finals[FAN_B] == "off", (
+        r_po_recov.calls, r_po_recov.finals,
+    )
+    assert r_po_recov.record["o"] == [] and len(r_po_recov.logbook) == 1, (r_po_recov.record, r_po_recov.logbook)
+
+    # Person turns pending-off fan on from off (foreign-context off -> on): dropped from `o`, NOT turned off
+    r_po_manual_on = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="off", to="on", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=r_exp_unav.record),
+    )
+    assert r_po_manual_on.finals[FAN_B] == "on" and sends(r_po_manual_on, FAN_B) == 0 and r_po_manual_on.record["o"] == [], (
+        r_po_manual_on.finals, r_po_manual_on.calls, r_po_manual_on.record,
+    )
+
+    # ha_start resolves an `on` pending-off fan and clears `off` pending-off fans
+    rec_po_ha = {"f": [], "o": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
+    r_po_ha = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_po_ha),
+    )
+    assert sends(r_po_ha, FAN_A, "homeassistant.turn_off") == 1 and sends(r_po_ha, FAN_B) == 0, r_po_ha.calls
+    assert r_po_ha.finals[FAN_A] == "off" and r_po_ha.record["o"] == [], (r_po_ha.finals, r_po_ha.record)
+    ok("CV-P13: unavailable fan kept in o with warning; recovery turns off; manual off->on drops from o")
+
+    # 18. CV-P14: failed drop write + retry fail + manual on + run_end -> fan NOT turned off, warning
+    rec_active_drop = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_drop_fail = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=rec_active_drop, fan_ts=rec_active_drop["s"]),
+        drop=dropped(RUN_STATE),
+    )
+    assert sends(r_drop_fail, RUN_STATE, "input_text.set_value") == 2, r_drop_fail.calls
+    assert set(r_drop_fail.record["f"]) == {FAN_A, FAN_B} and len(r_drop_fail.logs) == 1, (r_drop_fail.record, r_drop_fail.logs)
+
+    # Drop write succeeds on retry
+    r_drop_retry_ok = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=rec_active_drop, fan_ts=rec_active_drop["s"]),
+        drop=dropped(RUN_STATE, 1),
+    )
+    assert sends(r_drop_retry_ok, RUN_STATE, "input_text.set_value") == 2 and r_drop_retry_ok.record["f"] == [FAN_B], (
+        r_drop_retry_ok.calls, r_drop_retry_ok.record,
+    )
+    assert r_drop_retry_ok.logs == [], r_drop_retry_ok.logs
+
+    # Now person manually turns FAN_A back on at now_ts - 10 (> s + 120), while FAN_B has been on since s
+    manual_restart_states = base_states(fan_b="on", run_state=r_drop_fail.record, fan_ts=rec_active_drop["s"])
+    manual_restart_states[FAN_A] = ("on", {}, Context(), now_ts - 10)
+    r_manual_protected = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=manual_restart_states,
+    )
+    assert sends(r_manual_protected, FAN_A) == 0 and r_manual_protected.finals[FAN_A] == "on", (
+        r_manual_protected.calls, r_manual_protected.finals,
+    )
+    assert sends(r_manual_protected, FAN_B, "homeassistant.turn_off") == 1 and r_manual_protected.finals[FAN_B] == "off", (
+        r_manual_protected.calls, r_manual_protected.finals,
+    )
+    assert r_manual_protected.record["f"] == [] and r_manual_protected.record["o"] == [], r_manual_protected.record
+    assert len(r_manual_protected.logs) == 1 and FAN_A in r_manual_protected.logs[0]["message"], r_manual_protected.logs
+
+    # Own context after s + 120 IS turned off at stop
+    own_late_ctx = Context(id="auto-late-1")
+    own_late_states = base_states(run_state={"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0})
+    own_late_states[FAN_A] = ("on", {}, own_late_ctx, now_ts - 10)
+    r_own_late = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=own_late_states,
+        this_ctx=own_late_ctx,
+    )
+    assert sends(r_own_late, FAN_A, "homeassistant.turn_off") == 1 and r_own_late.finals[FAN_A] == "off", (
+        r_own_late.calls, r_own_late.finals,
+    )
+    ok("CV-P14: verified/retried drop writes; manual on after s+120 never turned off at stop, own context allowed")
+
+    # 19. CV-P15: stale/foreign/malformed ids in f and o -> never commanded, warning
+    foreign_rec = {
+        "f": [EXTRA_BOOL, 123, "switch.removed_stale_fan", FAN_A],
+        "o": [OVERRIDE, "", None, FAN_B],
+        "r": "co2",
+        "s": now_ts - 1805,
+        "u": now_ts - 5,
+        "n": 0,
+    }
+    r_foreign = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(
+            fan_a="on",
+            fan_b="on",
+            extra="on",
+            override="on",
+            run_state=foreign_rec,
+            fan_ts=foreign_rec["s"],
+        ),
+    )
+    assert sends(r_foreign, EXTRA_BOOL) == 0 and sends(r_foreign, OVERRIDE) == 0 and sends(r_foreign, "switch.removed_stale_fan") == 0, (
+        r_foreign.calls,
+    )
+    assert r_foreign.finals[EXTRA_BOOL] == "on" and r_foreign.finals[OVERRIDE] == "on", r_foreign.finals
+    assert r_foreign.finals[FAN_A] == "off" and r_foreign.finals[FAN_B] == "off", r_foreign.finals
+    assert r_foreign.record["f"] == [] and r_foreign.record["o"] == [], r_foreign.record
+    assert len(r_foreign.logs) == 1 and EXTRA_BOOL in r_foreign.logs[0]["message"] and OVERRIDE in r_foreign.logs[0]["message"], (
+        r_foreign.logs,
+    )
+
+    # Non-list malformed f/o on ha_start -> never commanded, sanitized, warning
+    r_malformed_type = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(co2="700", extra="on", run_state={"f": EXTRA_BOOL, "o": 42, "r": "co2", "s": 0, "u": 0, "n": 0}),
+    )
+    assert sends(r_malformed_type, EXTRA_BOOL) == 0 and r_malformed_type.finals[EXTRA_BOOL] == "on", r_malformed_type.calls
+    assert r_malformed_type.record["f"] == [] and r_malformed_type.record["o"] == [], r_malformed_type.record
+    assert len(r_malformed_type.logs) == 1 and EXTRA_BOOL in r_malformed_type.logs[0]["message"], r_malformed_type.logs
+    ok("CV-P15: stale/foreign/malformed ids in f and o discarded with warning and never commanded")
+
+    # 20. CV-P16: stop warning reports actual post-retry states and explicitly lists fans still on
+    r_stop_warn = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="unavailable", run_state=rec_due, fan_ts=rec_due["s"]),
+        drop=dropped(FAN_A),
+    )
+    assert len(r_stop_warn.logs) == 1, r_stop_warn.logs
+    stop_msg = r_stop_warn.logs[0]["message"]
+    assert f"{FAN_A} (on)" in stop_msg and f"{FAN_B} (unavailable)" in stop_msg and f"Still on: {FAN_A}" in stop_msg, stop_msg
+
+    # Stop write failure when FAN_A remains on -> warning lists FAN_A still on
+    r_stop_write_fail = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_due, fan_ts=rec_due["s"]),
+        drop=lambda e, n, k: e in (FAN_A, RUN_STATE),
+    )
+    assert len(r_stop_write_fail.logs) == 2, r_stop_write_fail.logs
+    assert any(FAN_A in m["message"] and "still on" in m["message"].lower() for m in r_stop_write_fail.logs), r_stop_write_fail.logs
+    ok("CV-P16: stop and write-failure warnings report post-retry states and list fans still on")
 
     print(f"{count} scenario groups passed")
 
