@@ -603,7 +603,7 @@ variables:
   # Drop fan_change runs caused by this automation's own fan writes (exact context.id match; child contexts are foreign).
   is_own_fan_write: >-
     {%- if trig_id != 'fan_change' -%}
-      false
+      {{ false }}
     {%- else -%}
       {%- set this_id = this.context.id if (this is defined and this is not none and this.context is defined and this.context is not none) else '' -%}
       {%- set to_ctx = trigger.to_state.context if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none and trigger.to_state.context is defined) else none -%}
@@ -1173,6 +1173,7 @@ actions:
             {%- endfor -%}
             {{ ns.out }}
           po_cmd_ts: 0
+          po_reversed_retry: []
       - if:
           - condition: template
             alias: Pending-off fans are currently on
@@ -1221,6 +1222,7 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
+              po_retried: []
           - if:
               - condition: template
                 alias: Some pending-off fans did not turn off; re-send once
@@ -1229,27 +1231,51 @@ actions:
               - repeat:
                   for_each: "{{ po_retry_list }}"
                   sequence:
-                    - action: homeassistant.turn_off
-                      target:
-                        entity_id: "{{ repeat.item }}"
-                      continue_on_error: true
-              - wait_template: >-
-                  {%- set ns = namespace(pending=0) -%}
-                  {%- for e in po_retry_list -%}
-                    {%- if states(e) != 'off' -%}
-                      {%- set ns.pending = ns.pending + 1 -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                  {{ ns.pending == 0 }}
-                timeout:
-                  seconds: "{{ verify_settle_s }}"
-                continue_on_timeout: true
+                    - variables:
+                        po_item_reversed: >-
+                          {%- if has_value(repeat.item) and states(repeat.item) != 'off' -%}
+                            {%- set st = states[repeat.item] -%}
+                            {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
+                            {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
+                            {%- set own_ctx = ctx is not none and ((run_ctx_id != '' and ctx.id == run_ctx_id) or (this_id != '' and ctx.id == this_id)) -%}
+                            {{ lc > (po_cmd_ts | float(0)) and not own_ctx }}
+                          {%- else -%}
+                            {{ false }}
+                          {%- endif -%}
+                        po_item_should_retry: "{{ has_value(repeat.item) and states(repeat.item) != 'off' and not po_item_reversed }}"
+                        po_reversed_retry: "{{ (po_reversed_retry + [repeat.item]) | unique | list if po_item_reversed else po_reversed_retry }}"
+                        po_retried: "{{ (po_retried + [repeat.item]) | unique | list if po_item_should_retry else po_retried }}"
+                    - if:
+                        - condition: template
+                          alias: Pending-off fan still not off and not externally reversed; re-send turn_off
+                          value_template: "{{ po_item_should_retry }}"
+                      then:
+                        - action: homeassistant.turn_off
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Pending-off fans were retried; wait for confirmation
+                    value_template: "{{ po_retried | count > 0 }}"
+                then:
+                  - wait_template: >-
+                      {%- set ns = namespace(pending=0) -%}
+                      {%- for e in po_retried -%}
+                        {%- if states(e) != 'off' -%}
+                          {%- set ns.pending = ns.pending + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.pending == 0 }}
+                    timeout:
+                      seconds: "{{ verify_settle_s }}"
+                    continue_on_timeout: true
       - variables:
           po_reversed: >-
-            {%- set ns = namespace(out=[]) -%}
+            {%- set ns = namespace(out=po_reversed_retry | list) -%}
             {%- if (po_cmd_ts | float(0)) > 0 -%}
               {%- for e in po_targets -%}
-                {%- if has_value(e) and states(e) != 'off' -%}
+                {%- if (e not in ns.out) and has_value(e) and states(e) != 'off' -%}
                   {%- set st = states[e] -%}
                   {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                   {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -1522,6 +1548,7 @@ actions:
             {%- endfor -%}
             {{ ns.out }}
           stop_cmd_ts: 0
+          stop_reversed_retry: []
       - if:
           - condition: template
             alias: Owned fans skipped because on state began after actuation window
@@ -1585,6 +1612,7 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
+              stop_retried: []
           - if:
               - condition: template
                 alias: Some owned fans did not turn off; re-send once
@@ -1593,28 +1621,52 @@ actions:
               - repeat:
                   for_each: "{{ stop_retry_list }}"
                   sequence:
-                    - action: homeassistant.turn_off
-                      target:
-                        entity_id: "{{ repeat.item }}"
-                      # Log any persistent failure after the verify wait rather than aborting.
-                      continue_on_error: true
-              - wait_template: >-
-                  {%- set ns = namespace(pending=0) -%}
-                  {%- for e in stop_retry_list -%}
-                    {%- if states(e) != 'off' -%}
-                      {%- set ns.pending = ns.pending + 1 -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                  {{ ns.pending == 0 }}
-                timeout:
-                  seconds: "{{ verify_settle_s }}"
-                continue_on_timeout: true
+                    - variables:
+                        stop_item_reversed: >-
+                          {%- if has_value(repeat.item) and states(repeat.item) != 'off' -%}
+                            {%- set st = states[repeat.item] -%}
+                            {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
+                            {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
+                            {%- set own_ctx = ctx is not none and ((run_ctx_id != '' and ctx.id == run_ctx_id) or (this_id != '' and ctx.id == this_id)) -%}
+                            {{ lc > (stop_cmd_ts | float(0)) and not own_ctx }}
+                          {%- else -%}
+                            {{ false }}
+                          {%- endif -%}
+                        stop_item_should_retry: "{{ has_value(repeat.item) and states(repeat.item) != 'off' and not stop_item_reversed }}"
+                        stop_reversed_retry: "{{ (stop_reversed_retry + [repeat.item]) | unique | list if stop_item_reversed else stop_reversed_retry }}"
+                        stop_retried: "{{ (stop_retried + [repeat.item]) | unique | list if stop_item_should_retry else stop_retried }}"
+                    - if:
+                        - condition: template
+                          alias: Owned fan still not off and not externally reversed; re-send turn_off
+                          value_template: "{{ stop_item_should_retry }}"
+                      then:
+                        - action: homeassistant.turn_off
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          # Log any persistent failure after the verify wait rather than aborting.
+                          continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Owned fans were retried; wait for confirmation
+                    value_template: "{{ stop_retried | count > 0 }}"
+                then:
+                  - wait_template: >-
+                      {%- set ns = namespace(pending=0) -%}
+                      {%- for e in stop_retried -%}
+                        {%- if states(e) != 'off' -%}
+                          {%- set ns.pending = ns.pending + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.pending == 0 }}
+                    timeout:
+                      seconds: "{{ verify_settle_s }}"
+                    continue_on_timeout: true
       - variables:
           stop_reversed: >-
-            {%- set ns = namespace(out=[]) -%}
+            {%- set ns = namespace(out=stop_reversed_retry | list) -%}
             {%- if (stop_cmd_ts | float(0)) > 0 -%}
               {%- for e in stop_targets -%}
-                {%- if has_value(e) and states(e) != 'off' -%}
+                {%- if (e not in ns.out) and has_value(e) and states(e) != 'off' -%}
                   {%- set st = states[e] -%}
                   {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                   {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -1971,6 +2023,8 @@ actions:
                           {%- endfor -%}
                         {%- endif -%}
                         {{ ns.out }}
+                      start_reversed_retry: []
+                      start_retried: []
                       rem_f_pre: "{{ new_f | reject('in', start_reversed_pre) | list }}"
                   - if:
                       - condition: template
@@ -2020,27 +2074,58 @@ actions:
                       - repeat:
                           for_each: "{{ start_retry_list }}"
                           sequence:
-                            - action: homeassistant.turn_on
-                              target:
-                                entity_id: "{{ repeat.item }}"
-                              # Ownership is retained for all non-reversed start_targets even if confirmation is delayed or fails.
-                              continue_on_error: true
-                      - wait_template: >-
-                          {%- set ns = namespace(pending=0) -%}
-                          {%- for e in start_retry_list -%}
-                            {%- if states(e) != 'on' -%}
-                              {%- set ns.pending = ns.pending + 1 -%}
-                            {%- endif -%}
-                          {%- endfor -%}
-                          {{ ns.pending == 0 }}
-                        timeout:
-                          seconds: "{{ verify_settle_s }}"
-                        continue_on_timeout: true
+                            - variables:
+                                start_item_ov_ok: "{{ override_e == '' or is_state(override_e, 'off') }}"
+                                start_item_blk_ok: >-
+                                  {{ (blocking_entities | default([], true) | expand)
+                                     | selectattr('state', 'eq', 'on') | list | count == 0 }}
+                                start_item_reversed: >-
+                                  {%- if has_value(repeat.item) and states(repeat.item) != 'on' -%}
+                                    {%- set st = states[repeat.item] -%}
+                                    {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
+                                    {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
+                                    {%- set own_ctx = ctx is not none and ((run_ctx_id != '' and ctx.id == run_ctx_id) or (this_id != '' and ctx.id == this_id)) -%}
+                                    {{ lc > (start_cmd_ts | float(0)) and not own_ctx }}
+                                  {%- else -%}
+                                    {{ false }}
+                                  {%- endif -%}
+                                start_item_should_retry: >-
+                                  {{ start_item_ov_ok and start_item_blk_ok
+                                     and has_value(repeat.item) and states(repeat.item) != 'on'
+                                     and not start_item_reversed }}
+                                start_reversed_retry: "{{ (start_reversed_retry + [repeat.item]) | unique | list if start_item_reversed else start_reversed_retry }}"
+                                start_retried: "{{ (start_retried + [repeat.item]) | unique | list if start_item_should_retry else start_retried }}"
+                            - if:
+                                - condition: template
+                                  alias: Fan still needs retry turn_on after fresh check
+                                  value_template: "{{ start_item_should_retry }}"
+                              then:
+                                - action: homeassistant.turn_on
+                                  target:
+                                    entity_id: "{{ repeat.item }}"
+                                  # Ownership is retained for all non-reversed start_targets even if confirmation is delayed or fails.
+                                  continue_on_error: true
+                      - if:
+                          - condition: template
+                            alias: Fans were retried; wait for confirmation
+                            value_template: "{{ start_retried | count > 0 }}"
+                        then:
+                          - wait_template: >-
+                              {%- set ns = namespace(pending=0) -%}
+                              {%- for e in start_retried -%}
+                                {%- if states(e) != 'on' -%}
+                                  {%- set ns.pending = ns.pending + 1 -%}
+                                {%- endif -%}
+                              {%- endfor -%}
+                              {{ ns.pending == 0 }}
+                            timeout:
+                              seconds: "{{ verify_settle_s }}"
+                            continue_on_timeout: true
                   - variables:
                       start_reversed_post: >-
-                        {%- set ns = namespace(out=[]) -%}
+                        {%- set ns = namespace(out=start_reversed_retry | list) -%}
                         {%- for e in start_targets -%}
-                          {%- if (e not in start_reversed_pre) and has_value(e) and states(e) != 'on' -%}
+                          {%- if (e not in start_reversed_pre) and (e not in ns.out) and has_value(e) and states(e) != 'on' -%}
                             {%- set st = states[e] -%}
                             {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                             {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}

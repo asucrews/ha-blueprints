@@ -1962,6 +1962,93 @@ async def main():
     )
     ok("CV-P20b: exact context.id match across fan_change/stop guard/reversals; child parent_id treated as foreign; own writes still ours")
 
+    # 25. CV-P20a: fresh check per retry immediately before each re-send (start, stop, pending-off)
+    def late_confirm_and_flip_during_a_retry(target_confirm, target_flip=None):
+        async def _hook(service, target_e, cnt, hass, call):
+            if target_e == FAN_A and cnt == 2:
+                # While FAN_A retries, FAN_B confirms late with our own context, optionally followed by person flip
+                hass.states.async_set(FAN_B, target_confirm, {}, context=call.context, timestamp=fake_now().timestamp())
+                if target_flip is not None:
+                    hass.states.async_set(FAN_B, target_flip, {}, context=Context(), timestamp=fake_now().timestamp() + 0.001)
+        return _hook
+
+    both_fail_first = lambda e, n, k: e in (FAN_A, FAN_B) and n == 1
+
+    # 25a. Stop: both fail initial turn_off; during A's retry, B confirms off late then person turns B back on -> B not retried, dropped, warns
+    r_p20a_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=both_fail_first,
+        on_call=late_confirm_and_flip_during_a_retry("off", "on"),
+    )
+    assert sends(r_p20a_stop, FAN_A, "homeassistant.turn_off") == 2, r_p20a_stop.calls
+    assert sends(r_p20a_stop, FAN_B, "homeassistant.turn_off") == 1, r_p20a_stop.calls
+    assert r_p20a_stop.finals[FAN_A] == "off" and r_p20a_stop.finals[FAN_B] == "on", r_p20a_stop.finals
+    assert r_p20a_stop.record["o"] == [] and len(r_p20a_stop.logs) == 1, (r_p20a_stop.record, r_p20a_stop.logs)
+    assert FAN_B in r_p20a_stop.logs[0]["message"] and "left on: changed outside this automation during stop" in r_p20a_stop.logs[0]["message"], (
+        r_p20a_stop.logs,
+    )
+
+    # Stop late confirm stays off during A's retry -> B not retried, no warning
+    r_p20a_stop_ok = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=both_fail_first,
+        on_call=late_confirm_and_flip_during_a_retry("off", None),
+    )
+    assert sends(r_p20a_stop_ok, FAN_B, "homeassistant.turn_off") == 1 and r_p20a_stop_ok.logs == [], (
+        r_p20a_stop_ok.calls, r_p20a_stop_ok.logs,
+    )
+
+    # 25b. Start: both fail initial turn_on; during A's retry, B confirms on late then person turns B back off -> B not retried, dropped from f
+    r_p20a_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=both_fail_first,
+        on_call=late_confirm_and_flip_during_a_retry("on", "off"),
+    )
+    assert sends(r_p20a_start, FAN_A, "homeassistant.turn_on") == 2, r_p20a_start.calls
+    assert sends(r_p20a_start, FAN_B, "homeassistant.turn_on") == 1, r_p20a_start.calls
+    assert r_p20a_start.finals[FAN_A] == "on" and r_p20a_start.finals[FAN_B] == "off", r_p20a_start.finals
+    assert r_p20a_start.record["f"] == [FAN_A] and r_p20a_start.logs == [], (r_p20a_start.record, r_p20a_start.logs)
+
+    # Start late confirm stays on during A's retry -> B not retried, stays in f
+    r_p20a_start_ok = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=both_fail_first,
+        on_call=late_confirm_and_flip_during_a_retry("on", None),
+    )
+    assert sends(r_p20a_start_ok, FAN_B, "homeassistant.turn_on") == 1 and set(r_p20a_start_ok.record["f"]) == {FAN_A, FAN_B}, (
+        r_p20a_start_ok.calls, r_p20a_start_ok.record,
+    )
+
+    # 25c. Pending-off (ha_start): both fail initial turn_off; during A's retry, B confirms off late then person turns B back on -> B not retried, dropped from o, warns
+    r_p20a_po = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=both_fail_first,
+        on_call=late_confirm_and_flip_during_a_retry("off", "on"),
+    )
+    assert sends(r_p20a_po, FAN_A, "homeassistant.turn_off") == 2, r_p20a_po.calls
+    assert sends(r_p20a_po, FAN_B, "homeassistant.turn_off") == 1, r_p20a_po.calls
+    assert r_p20a_po.finals[FAN_A] == "off" and r_p20a_po.finals[FAN_B] == "on", r_p20a_po.finals
+    assert r_p20a_po.record["o"] == [] and len(r_p20a_po.logs) == 1, (r_p20a_po.record, r_p20a_po.logs)
+    assert FAN_B in r_p20a_po.logs[0]["message"] and "left on: changed outside this automation during pending-off" in r_p20a_po.logs[0]["message"], (
+        r_p20a_po.logs,
+    )
+    ok("CV-P20a: fresh per-retry check skips late-confirmed and mid-retry-reversed fans on start, stop, and pending-off")
+
     print(f"{count} scenario groups passed")
 
 
