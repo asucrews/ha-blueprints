@@ -1,0 +1,48 @@
+- id: example_co2_ventilation
+  alias: Example CO2 Ventilation
+  description: >-
+    Run exhaust fans when bedroom CO2 exceeds the threshold during the sleep
+    window, plus a nightly scheduled flush, turning off only fans this
+    automation started.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/co2_ventilation.yaml
+    input:
+      co2_sensor: sensor.bedroom_co2
+      fans:
+        - switch.bathroom_fan
+        - fan.exhaust_fan
+      run_state: input_text.bedroom_co2_ventilation_state
+      co2_enabled: true
+      co2_on_threshold: 1000
+      co2_on_for:
+        hours: 0
+        minutes: 10
+        seconds: 0
+      co2_off_threshold: 800
+      co2_off_for:
+        hours: 0
+        minutes: 5
+        seconds: 0
+      min_run:
+        hours: 0
+        minutes: 10
+        seconds: 0
+      max_run:
+        hours: 0
+        minutes: 30
+        seconds: 0
+      window_start: "22:00:00"
+      window_end: "07:00:00"
+      schedule_enabled: true
+      schedule_time: "03:00:00"
+      schedule_duration:
+        hours: 0
+        minutes: 30
+        seconds: 0
+      cooldown:
+        hours: 0
+        minutes: 30
+        seconds: 0
+      automation_override: input_boolean.bedroom_co2_override

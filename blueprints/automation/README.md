@@ -49,6 +49,7 @@ versions, minimum Home Assistant versions and per-blueprint doc pages are in the
 - [`6_speed_fan/`](6_speed_fan/README.md) — 6 Speed Ceiling Fan Remote (v1)
 - [`hair_ceiling_fan_remote_sync/`](hair_ceiling_fan_remote_sync/README.md) — HAIR Ceiling Fan Remote Sync (v1)
 - [`air_purifier/`](air_purifier/README.md) — Air Purifier Group Reconciler (v1)
+- [`co2_ventilation/`](co2_ventilation/README.md) — CO2 Ventilation (v1)
 
 ## Climate
 
