@@ -97,8 +97,8 @@ blueprint:
       • 120 s actuation window guard: stop never turns off an owned fan whose
         current "on" state began more than `120 s` after the latest actuation
         `a` (start, extend that turned fans on, owned-fan `unavailable` → `on`
-        recovery, or `ha_start`/`automation_reloaded` refresh on active
-        non-expired runs; falls back to `s` for older records) unless that
+        recovery, or `ha_start`/`automation_reloaded` refresh on active runs;
+        falls back to `s` for older records) unless that
         state's context matches this automation's context. This protects a
         manual restart after a failed drop write while still turning off fans
         added by a late scheduled extend, recovering from `unavailable`, or
@@ -1262,12 +1262,12 @@ actions:
                 Stopped pending-off fan(s) ({{ trig_id }}, CO2 {{ co2_display }}): {{ po_turned_off | join(', ') }}
               entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
 
-  # 2c. On ha_start / automation_reloaded with an active non-expired run (f non-empty, now < u),
+  # 2c. On ha_start / automation_reloaded with an active run (f non-empty, expired or not),
   #     refresh `a` = now so HA's state recreation (resetting last_changed with empty context) does not trip the stop guard.
   - if:
       - condition: template
-        alias: HA start or automation reload with active non-expired run
-        value_template: "{{ trig_id == 'ha_start' and rec_active and rec_u > 0 and now_ts < rec_u }}"
+        alias: HA start or automation reload with active run
+        value_template: "{{ trig_id == 'ha_start' and rec_active }}"
     then:
       - variables:
           ha_now_ts: "{{ as_timestamp(now()) | int }}"
@@ -1305,8 +1305,8 @@ actions:
             {{ {'f': ha_f, 'o': ha_o, 'r': ha_r, 's': ha_s | int, 'a': ha_now_ts | int, 'u': ha_u | int, 'n': ha_n | int} }}
       - if:
           - condition: template
-            alias: Fresh record is active and non-expired
-            value_template: "{{ (ha_f | count > 0) and ha_u > 0 and now_ts < ha_u }}"
+            alias: Fresh record has active owned fans
+            value_template: "{{ ha_f | count > 0 }}"
         then:
           - if:
               - condition: template

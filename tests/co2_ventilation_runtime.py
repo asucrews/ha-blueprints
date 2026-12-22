@@ -1384,7 +1384,7 @@ async def main():
     print(f"50-char 2-fan record length: {len(rec50_raw)} chars", flush=True)
     ok("CV-P17: actuation anchor a on start/extend/recovery, manual guard after a+120s, and legacy fallback to s")
 
-    # 22. CV-P18: ha_start / automation_reloaded refreshes `a` = now on active non-expired runs (f non-empty, now < u)
+    # 22. CV-P18: ha_start / automation_reloaded refreshes `a` = now on active runs (f non-empty, expired or not)
     # 22a. Restart mid-run (state recreated: last_changed = restart time, empty context), then run_end -> both fans off
     rec_mid_p18 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
     restart_ts = now_ts + 600
@@ -1446,17 +1446,27 @@ async def main():
         r_p18_reload_end.record, r_p18_reload_end.logs,
     )
 
-    # 22c. Restart with expired record keeps unchanged stop behaviour (no refresh write; stops immediately)
+    # 22c. Restart with expired record refreshes a = now first, so recreated fan states (last_changed = restart time, empty context) both turn off
     rec_exp_p18 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    exp_restart_states = base_states(run_state=rec_exp_p18)
+    exp_restart_states[FAN_A] = ("on", {}, Context(), now_ts)
+    exp_restart_states[FAN_B] = ("on", {}, Context(), now_ts)
     r_p18_exp = await run(
         text,
         full_inputs(in_window=True),
         trig("ha_start"),
-        states=base_states(fan_a="on", fan_b="on", run_state=rec_exp_p18, fan_ts=rec_exp_p18["s"]),
+        states=exp_restart_states,
     )
     assert r_p18_exp.finals[FAN_A] == "off" and r_p18_exp.finals[FAN_B] == "off", r_p18_exp.finals
-    assert sends(r_p18_exp, RUN_STATE, "input_text.set_value") == 1, r_p18_exp.calls
-    assert r_p18_exp.record["f"] == [] and r_p18_exp.record["a"] == rec_exp_p18["a"], r_p18_exp.record
+    assert sends(r_p18_exp, FAN_A, "homeassistant.turn_off") == 1 and sends(r_p18_exp, FAN_B, "homeassistant.turn_off") == 1, (
+        r_p18_exp.calls,
+    )
+    assert sends(r_p18_exp, RUN_STATE, "input_text.set_value") == 2 and r_p18_exp.logs == [], (
+        r_p18_exp.calls, r_p18_exp.logs,
+    )
+    assert r_p18_exp.record["f"] == [] and r_p18_exp.record["o"] == [] and r_p18_exp.record["a"] >= now_ts, (
+        r_p18_exp.record,
+    )
 
     # 22d. Fresh record after step 2b (pending-off resolution preserved), retry on write failure, warning on persistent failure, 255 pre-check
     rec_with_o = {"f": [FAN_A], "o": [FAN_B], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
@@ -1516,7 +1526,7 @@ async def main():
         r_p18_over.calls, r_p18_over.logs,
     )
     assert "100-char" in r_p18_over.logs[0]["message"], r_p18_over.logs
-    ok("CV-P18: ha_start/reload refreshes a on active non-expired runs, expired unchanged, retry/warning/max pre-check")
+    ok("CV-P18: ha_start/reload refreshes a on active runs (expired or not), recreated states turn off, retry/warning/max pre-check")
 
     print(f"{count} scenario groups passed")
 
