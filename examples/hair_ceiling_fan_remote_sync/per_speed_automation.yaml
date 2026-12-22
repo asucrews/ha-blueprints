@@ -70,3 +70,8 @@
       light_color_helper: input_number.example_room_ceiling_fan_light_color
       light_levels: 15
       light_colors: 3
+
+      transmitter_entities:
+        - radio_frequency.example_room_rf_bridge_main
+        - radio_frequency.example_room_rf_bridge_backup
+      echo_guard_seconds: 5

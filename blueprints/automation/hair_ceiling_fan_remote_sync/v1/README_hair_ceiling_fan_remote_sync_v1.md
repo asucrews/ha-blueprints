@@ -18,7 +18,8 @@ Automation blueprint (`domain: automation`) that keeps template ceiling fan and 
    - `light_power` (any listed light power event): toggles `light_brightness_helper` between `0` and `100` when configured, valid, and numeric.
    - `light_up` / `light_down` (any listed up/down event): steps `light_level_helper` by `+1` / `-1`, clamped to `1..light_levels` (default `15`), whether the light is on or off. Never touches fan helpers.
    - `light_color` (any listed color event): cycles `light_color_helper` forward `1 -> ... -> light_colors -> 1` (default `3`), whether the light is on or off. Never touches fan helpers.
-4. Never sends RF commands.
+4. Optional echo guard (`transmitter_entities`, `echo_guard_seconds`, default `5` s, `0` disables): skips the toggle and step branches (`fan_power`, `fan_direction`, `light_power`, `light_up`, `light_down`, `light_color`) when any listed `radio_frequency` transmitter's state parses as a timestamp within `echo_guard_seconds` of `now()`; `fan_speed_1`..`fan_speed_6` are not guarded, and `unknown`/`unavailable`/unparseable states do not block.
+5. Never sends RF commands.
 
 ## Standards Notes
 

@@ -6,7 +6,8 @@
 - Added optional multi-entity event inputs `light_up_event`, `light_down_event`, and `light_color_event` (default `[]`), each with its own trigger disabled via `enabled:` when empty.
 - Added optional `light_level_helper` / `light_color_helper` (`input_number`, guarded by `has_value()` and `is_number()`), `light_levels` (default `15`), and `light_colors` (default `3`). `light_up`/`light_down` step `light_level_helper` clamped to `1..light_levels`; `light_color` cycles `light_color_helper` `1 -> ... -> light_colors -> 1`.
 - Light brightness/color tracking runs the same whether the light is currently on or off, and light presses never touch fan helpers.
-- Backward compatible: 1.1.0-style instances load and behave unchanged.
+- Added optional echo guard inputs `transmitter_entities` (`radio_frequency`, `multiple: true`, default `[]`) and `echo_guard_seconds` (`0`–`30` s, default `5`; `0` disables). When any listed transmitter's state parses as a timestamp within `echo_guard_seconds` of `now()`, toggle and step actions (`fan_power`, `fan_direction`, `light_power`, `light_up`, `light_down`, `light_color`) are skipped to ignore leaked RF echoes; `fan_speed_1`..`fan_speed_6` are not guarded, and `unknown`/`unavailable`/unparseable states do not block.
+- Backward compatible: 1.1.0-style instances (and empty `transmitter_entities` or `echo_guard_seconds: 0`) load and behave unchanged.
 
 ## v1.1.0 — 2026-12-17 — Several power and direction events
 

@@ -7,10 +7,12 @@ Fixtures use generic entities. The 1.0.1 and 1.1.0 baselines are read from Git, 
 """
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 import logging
 from pathlib import Path
 import subprocess
 import tempfile
+from unittest.mock import patch
 
 from homeassistant import core, loader
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
@@ -34,6 +36,8 @@ LEVEL_HELPER = "input_number.test_fan_light_level"
 COLOR_HELPER = "input_number.test_fan_light_color"
 LIGHT_EVENT = "event.test_fan_light_on"
 UNLISTED = "event.test_fan_unlisted"
+TX_MAIN = "radio_frequency.test_tx_main"
+TX_BACKUP = "radio_frequency.test_tx_backup"
 
 
 def power_events():
@@ -52,7 +56,7 @@ def speed_event(n):
     return f"event.test_fan_speed_{n}"
 
 
-def inputs(power, direction, *, light=True, light_variants=False):
+def inputs(power, direction, *, light=True, light_variants=False, transmitters=None, echo_guard_seconds=None):
     out = {
         "fan_power_event": power,
         "fan_direction_event": direction,
@@ -74,6 +78,10 @@ def inputs(power, direction, *, light=True, light_variants=False):
     elif light:
         out["light_power_event"] = LIGHT_EVENT
         out["light_brightness_helper"] = LIGHT_HELPER
+    if transmitters is not None:
+        out["transmitter_entities"] = transmitters
+    if echo_guard_seconds is not None:
+        out["echo_guard_seconds"] = echo_guard_seconds
     return out
 
 
@@ -90,7 +98,7 @@ def expand(text, bp_inputs):
     return PLATFORM_SCHEMA(bound.async_substitute())
 
 
-async def run(text, bp_inputs, presses, *, initial_states=None):
+async def run(text, bp_inputs, presses, *, initial_states=None, now_utc=None):
     """Attach the triggers, fire `presses` [(entity, event_type)], return the service calls and final states."""
     with tempfile.TemporaryDirectory(prefix="hair-sync-runtime-") as config:
         hass = core.HomeAssistant(config)
@@ -174,6 +182,9 @@ async def run(text, bp_inputs, presses, *, initial_states=None):
             hass, triggers, action, "automation", "test_hair_sync",
             lambda level, msg, **kw: None, variables=trigger_vars,
         )
+        now_ctx = patch("homeassistant.util.dt.now", return_value=now_utc) if now_utc is not None else None
+        if now_ctx is not None:
+            now_ctx.__enter__()
         try:
             for i, (entity_id, event_type) in enumerate(presses, start=1):
                 hass.states.async_set(
@@ -191,6 +202,8 @@ async def run(text, bp_inputs, presses, *, initial_states=None):
             }
             return calls, final
         finally:
+            if now_ctx is not None:
+                now_ctx.__exit__(None, None, None)
             if unsub:
                 unsub()
             await script.async_stop()
@@ -232,6 +245,13 @@ async def main():
     for key in ("light_power_event", "light_up_event", "light_down_event", "light_color_event"):
         assert light_inputs[key]["selector"]["entity"]["multiple"] is True, key
         assert light_inputs[key]["default"] == [], key
+    echo_inputs = bp_inputs["echo_guard"]["input"]
+    assert echo_inputs["transmitter_entities"]["selector"]["entity"]["domain"] == "radio_frequency"
+    assert echo_inputs["transmitter_entities"]["selector"]["entity"]["multiple"] is True
+    assert echo_inputs["transmitter_entities"]["default"] == []
+    assert echo_inputs["echo_guard_seconds"]["default"] == 5
+    assert echo_inputs["echo_guard_seconds"]["selector"]["number"]["min"] == 0
+    assert echo_inputs["echo_guard_seconds"]["selector"]["number"]["max"] == 30
     tv_keys = set(parsed.get("trigger_variables", {}))
     var_keys = set(parsed.get("variables", {}))
     assert not (tv_keys & var_keys), (tv_keys, var_keys)
@@ -407,6 +427,170 @@ async def main():
     )
     assert calls == [] and final == UNTOUCHED, (calls, final)
     ok("non-single_press events ignored")
+
+    # 10. Echo guard blocks toggle/step triggers within echo_guard_seconds and allows after.
+    fixed_now = datetime(2026, 6, 1, 12, 0, 10, tzinfo=UTC)
+    guarded_presses = [
+        (power_events()[0], "single_press"),
+        (direction_events()[0], "single_press"),
+        (light_events("on")[0], "single_press"),
+        (light_events("up")[0], "single_press"),
+        (light_events("down")[0], "single_press"),
+        (light_events("color")[0], "single_press"),
+    ]
+    guarded_bp = inputs(
+        power_events(),
+        direction_events(),
+        light_variants=True,
+        transmitters=[TX_MAIN, TX_BACKUP],
+    )
+    # 10a. First transmitter within 5 s window blocks every guarded trigger.
+    for ev_press in guarded_presses:
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            [ev_press],
+            initial_states={
+                TX_MAIN: (fixed_now - timedelta(seconds=2)).isoformat(),
+                TX_BACKUP: (fixed_now - timedelta(seconds=20)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert calls == [] and final == UNTOUCHED, (ev_press, calls, final)
+
+    # 10b. Second transmitter within 5 s window also blocks.
+    for ev_press in guarded_presses:
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            [ev_press],
+            initial_states={
+                TX_MAIN: (fixed_now - timedelta(seconds=20)).isoformat(),
+                TX_BACKUP: (fixed_now - timedelta(seconds=4.9)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert calls == [] and final == UNTOUCHED, (ev_press, calls, final)
+
+    # 10c. At or past echo_guard_seconds (5 s), every guarded trigger fires normally.
+    expected_after = [
+        (power_events()[0], STATE, "on"),
+        (direction_events()[0], DIRECTION, "reverse"),
+        (light_events("on")[0], LIGHT_HELPER, "100"),
+        (light_events("up")[0], LEVEL_HELPER, "6"),
+        (light_events("down")[0], LEVEL_HELPER, "4"),
+        (light_events("color")[0], COLOR_HELPER, "2"),
+    ]
+    for ev, target_helper, expected_val in expected_after:
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            [(ev, "single_press")],
+            initial_states={
+                TX_MAIN: (fixed_now - timedelta(seconds=5)).isoformat(),
+                TX_BACKUP: (fixed_now - timedelta(seconds=12)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert len(calls) == 1 and final[target_helper] == expected_val, (ev, calls, final)
+
+    # 10d. Custom echo_guard_seconds=10 blocks at 7 s and allows at 11 s.
+    guarded_10 = {**guarded_bp, "echo_guard_seconds": 10}
+    calls, final = await run(
+        candidate,
+        guarded_10,
+        guarded_presses,
+        initial_states={TX_MAIN: (fixed_now - timedelta(seconds=7)).isoformat()},
+        now_utc=fixed_now,
+    )
+    assert calls == [] and final == UNTOUCHED, (calls, final)
+    calls, final = await run(
+        candidate,
+        guarded_10,
+        [(light_events("up")[0], "single_press")],
+        initial_states={TX_MAIN: (fixed_now - timedelta(seconds=11)).isoformat()},
+        now_utc=fixed_now,
+    )
+    assert final[LEVEL_HELPER] == "6", final
+    ok("echo guard blocks all 6 toggle/step triggers within window and allows after")
+
+    # 11. Echo guard NEVER blocks speed 1..6 triggers, even immediately after a send.
+    for n in range(1, 7):
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            [(speed_event(n), "single_press")],
+            initial_states={
+                TX_MAIN: (fixed_now - timedelta(seconds=0.5)).isoformat(),
+                TX_BACKUP: (fixed_now - timedelta(seconds=0.5)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert final[STATE] == "on" and final[PRESET] == str(n), (n, calls, final)
+        assert final[PERCENT] == str(int(n * 100 / 6)), (n, final)
+    ok("echo guard never blocks speed 1..6")
+
+    # 12. Unparseable / unknown / unavailable transmitter states do not block (and valid sibling still blocks).
+    for bad_state in ("unknown", "unavailable", "", "not-a-timestamp"):
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            [(light_events("up")[0], "single_press"), (power_events()[0], "single_press")],
+            initial_states={
+                TX_MAIN: bad_state,
+                TX_BACKUP: (fixed_now - timedelta(seconds=20)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert final[LEVEL_HELPER] == "6" and final[STATE] == "on", (bad_state, calls, final)
+
+        calls, final = await run(
+            candidate,
+            guarded_bp,
+            guarded_presses,
+            initial_states={
+                TX_MAIN: bad_state,
+                TX_BACKUP: (fixed_now - timedelta(seconds=1)).isoformat(),
+            },
+            now_utc=fixed_now,
+        )
+        assert calls == [] and final == UNTOUCHED, (bad_state, calls, final)
+
+    # Naive ISO timestamp is handled safely without template errors.
+    calls, final = await run(
+        candidate,
+        guarded_bp,
+        [(light_events("up")[0], "single_press")],
+        initial_states={TX_MAIN: (fixed_now - timedelta(seconds=2)).replace(tzinfo=None).isoformat()},
+        now_utc=fixed_now,
+    )
+    assert calls == [] and final == UNTOUCHED, (calls, final)
+    ok("unparseable/unknown/unavailable transmitter states ignored; naive timestamps safe")
+
+    # 13. Empty transmitter_entities or echo_guard_seconds=0 disables guard; 1.1.0-style instances unchanged.
+    for disabled_bp in (
+        {**guarded_bp, "transmitter_entities": []},
+        {**guarded_bp, "echo_guard_seconds": 0},
+    ):
+        calls, final = await run(
+            candidate,
+            disabled_bp,
+            [(power_events()[0], "single_press"), (light_events("up")[0], "single_press")],
+            initial_states={TX_MAIN: (fixed_now - timedelta(seconds=0.5)).isoformat()},
+            now_utc=fixed_now,
+        )
+        assert final[STATE] == "on" and final[LEVEL_HELPER] == "6", (disabled_bp, calls, final)
+
+    for ev_press in [
+        (power_events()[0], "single_press"),
+        (direction_events()[0], "single_press"),
+        (speed_event(4), "single_press"),
+        (LIGHT_EVENT, "single_press"),
+    ]:
+        old_calls, old_final = await run(baseline_110, multi, [ev_press])
+        new_calls, new_final = await run(candidate, multi, [ev_press])
+        assert new_calls == old_calls and new_final == old_final, (ev_press, old_calls, new_calls)
+    ok("empty list / 0 s disables echo guard; 1.1.0-style instances unchanged")
 
     print(f"{count} scenario groups passed")
 

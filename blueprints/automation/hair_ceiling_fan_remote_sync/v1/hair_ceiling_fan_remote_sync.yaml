@@ -37,6 +37,14 @@ blueprint:
       • `light_color` (optional): cycles `light_color_helper` forward
         `1 -> ... -> light_colors -> 1` (default `3`), whether the light is on
         or off. Never touches fan helpers.
+      • Echo guard (optional): when `transmitter_entities` (`radio_frequency`)
+        are listed and `echo_guard_seconds > 0` (default `5`), toggle and step
+        presses (`fan_power`, `fan_direction`, `light_power`, `light_up`,
+        `light_down`, `light_color`) are skipped if any listed transmitter's
+        state parses as a timestamp within `echo_guard_seconds` of `now()`,
+        preventing leaked RF echoes of HA sends from double-stepping or
+        re-toggling helpers. Speed buttons `1–6` are never guarded, and
+        `unknown`/`unavailable`/unparseable transmitter states do not block.
       • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
         handheld button presses are applied in order without dropping or racing.
 
@@ -46,6 +54,9 @@ blueprint:
         step with the physical fan or light if an RF press is missed by the
         receiver; speed buttons 1–6 always resynchronize fan state, percentage,
         and preset.
+      • With `transmitter_entities` configured, physical handheld toggle or
+        step presses made within `echo_guard_seconds` of an HA RF send are
+        ignored as potential echoes (speed 1–6 presses are still processed).
       • A manual Run from the UI does nothing because the condition rejects runs
         without valid `trigger.from_state` / `trigger.to_state` state changes.
       • No restart or reload recovery is needed because this blueprint has no
@@ -281,6 +292,43 @@ blueprint:
               step: 1
               mode: box
 
+    echo_guard:
+      name: Echo Guard (optional)
+      icon: mdi:shield-refresh-outline
+      description: >
+        Optional guard against leaked RF echoes of Home Assistant sends on
+        toggle and step buttons (`fan_power`, `fan_direction`, `light_power`,
+        `light_up`, `light_down`, `light_color`). Speed buttons 1–6 are
+        idempotent and are never guarded.
+      collapsed: true
+      input:
+        transmitter_entities:
+          name: HAIR transmitter entities (optional)
+          description: >
+            Optional `radio_frequency` transmitter entities whose state is the
+            ISO timestamp of their last send. Toggle and step presses are
+            skipped when any listed transmitter sent within
+            `echo_guard_seconds`. Leave empty (`[]`) to disable.
+          default: []
+          selector:
+            entity:
+              domain: radio_frequency
+              multiple: true
+
+        echo_guard_seconds:
+          name: Echo guard window (seconds)
+          description: >
+            Seconds after a listed transmitter sends during which toggle and
+            step presses are ignored as echoes (`0` disables the guard).
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 30
+              step: 0.5
+              unit_of_measurement: s
+              mode: box
+
 # queued so rapid handheld button presses update helpers in order without dropping or racing.
 mode: queued
 max: 20
@@ -302,6 +350,31 @@ variables:
   light_color_helper: !input light_color_helper
   light_levels: !input light_levels
   light_colors: !input light_colors
+  transmitter_entities: !input transmitter_entities
+  echo_guard_seconds: !input echo_guard_seconds
+  echo_guard_recent: >-
+    {% set tx_raw = transmitter_entities %}
+    {% set tx_list = [tx_raw | trim] if (tx_raw is string and tx_raw | trim != '')
+       else (tx_raw | select('string') | map('trim') | reject('eq', '') | list
+             if (tx_raw is iterable and tx_raw is not string) else []) %}
+    {% set guard_s = echo_guard_seconds | float(5)
+       if (echo_guard_seconds is defined and echo_guard_seconds is not none
+           and echo_guard_seconds is not boolean and echo_guard_seconds != '')
+       else 5.0 %}
+    {% set ns = namespace(recent=false) %}
+    {% if guard_s > 0 and tx_list | length > 0 %}
+      {% set now_dt = now() %}
+      {% for tx in tx_list %}
+        {% set raw_state = states(tx) %}
+        {% if raw_state not in ['unknown', 'unavailable', ''] %}
+          {% set dt = as_datetime(raw_state) %}
+          {% if dt is not none and (now_dt - as_local(dt)).total_seconds() < guard_s %}
+            {% set ns.recent = true %}
+          {% endif %}
+        {% endif %}
+      {% endfor %}
+    {% endif %}
+    {{ ns.recent }}
 
 triggers:
   - trigger: state
@@ -447,6 +520,8 @@ actions:
       - conditions:
           - condition: trigger
             id: fan_power
+          - condition: template
+            value_template: "{{ not echo_guard_recent }}"
         sequence:
           - if:
               - condition: template
@@ -485,6 +560,8 @@ actions:
       - conditions:
           - condition: trigger
             id: fan_direction
+          - condition: template
+            value_template: "{{ not echo_guard_recent }}"
         sequence:
           - if:
               - condition: template
@@ -499,6 +576,8 @@ actions:
       - conditions:
           - condition: trigger
             id: light_power
+          - condition: template
+            value_template: "{{ not echo_guard_recent }}"
         sequence:
           - if:
               - condition: template
@@ -519,6 +598,8 @@ actions:
             id:
               - light_up
               - light_down
+          - condition: template
+            value_template: "{{ not echo_guard_recent }}"
         sequence:
           - if:
               - condition: template
@@ -541,6 +622,8 @@ actions:
       - conditions:
           - condition: trigger
             id: light_color
+          - condition: template
+            value_template: "{{ not echo_guard_recent }}"
         sequence:
           - if:
               - condition: template

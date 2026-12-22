@@ -54,12 +54,20 @@ Keeps Home Assistant ceiling fan and optional fan-light helper entities synchron
 | `light_levels` | `number` (1-100) | `15` | Maximum brightness level for clamped up/down stepping |
 | `light_colors` | `number` (1-20) | `3` | Number of color temperatures cycled by the Color button |
 
+### Echo Guard (optional)
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `transmitter_entities` | `entity` (`radio_frequency`), multiple | `[]` | Optional HAIR transmitter entities whose last-send timestamp state suppresses toggle/step echoes |
+| `echo_guard_seconds` | `number` (0-30 s) | `5` | Window in seconds after a listed transmitter send during which toggle/step actions are skipped (`0` disables) |
+
 ## Behavior
 
 - **Mode:** `queued` (`max: 20`, `max_exceeded: silent`) so rapid handheld presses are processed sequentially without dropping events.
 - **Triggers:** State triggers for each button event with `not_from: unavailable` and `not_to: [unavailable, unknown]`. Each optional light trigger (`light_power`, `light_up`, `light_down`, `light_color`) uses `enabled:` so it stays inactive when its input is left empty (`[]` or `""`).
 - **Condition:** Rejects attribute-only updates (`from_state.state == to_state.state`), `unavailable`/`unknown` transitions, manual UI runs, and any event where `event_type != 'single_press'`.
 - **Actions:**
+  - Toggle and step branches (`fan_power`, `fan_direction`, `light_power`, `light_up`/`light_down`, `light_color`) include an echo-guard condition: if `transmitter_entities` is non-empty and `echo_guard_seconds > 0`, and any listed transmitter's state parses as a datetime with `now() - timestamp < echo_guard_seconds`, that branch is skipped. Unparseable, `unknown`, or `unavailable` states do not block, and `fan_speed_1`..`fan_speed_6` are never guarded.
   - `fan_power` (any listed power event): toggles `fan_state_helper` if `has_value()`. Never sets speed, preset, or percentage.
   - `fan_speed_1`..`fan_speed_6`: turns on `fan_state_helper`, sets `fan_speed_percentage_helper` to `(speed * 100 / 6) | int`, and sets `fan_speed_preset_helper` to `speed | string`.
   - `fan_direction` (any listed direction event): toggles `fan_direction_helper` between `forward` and `reverse` when currently one of those values. Never sets speed.
@@ -72,3 +80,4 @@ Keeps Home Assistant ceiling fan and optional fan-light helper entities synchron
 1. Install `blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml` into Home Assistant (`blueprints/automation/<namespace>/hair_ceiling_fan_remote_sync.yaml`).
 2. Create an automation from `HAIR Ceiling Fan Remote Sync (1.2.0)` and bind the fan `event` entities (one per speed button, one or several each for power and direction) and 4 fan helpers.
 3. Optionally bind `light_power_event`, `light_up_event`, `light_down_event`, `light_color_event`, and the light helpers (`light_brightness_helper`, `light_level_helper`, `light_color_helper`, `light_levels`, `light_colors`).
+4. Optionally bind `transmitter_entities` (`radio_frequency`) and `echo_guard_seconds` to ignore leaked RF echoes of Home Assistant sends on toggle and step buttons.
