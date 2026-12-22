@@ -1,0 +1,814 @@
+"""Offline HA runtime checks for co2_ventilation; needs Home Assistant installed.
+
+No live connection, physical services, pytest plugin, or HA startup is needed. The blueprint is
+expanded, its variables rendered, its conditions and actions run on a bare Home Assistant core,
+and real HA triggers/automations are exercised to verify ownership, JSON persistence, context
+loop avoidance, verify+retry, and control gating.
+Usage: python tests/co2_ventilation_runtime.py
+Fixtures use generic placeholder entities only.
+"""
+
+import asyncio
+from datetime import timedelta
+import json
+from pathlib import Path
+import tempfile
+
+from homeassistant import core, loader
+from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
+from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
+from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.core import Context, State
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import condition as condition_helper, script as script_mod, trace as trace_mod, trigger as trigger_helper
+from homeassistant.helpers.script import Script, async_validate_actions_config
+from homeassistant.helpers.trigger import async_initialize_triggers, async_validate_trigger_config
+from homeassistant.util import dt as dt_util
+from homeassistant.util.yaml import parse_yaml
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = "blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml"
+
+CO2 = "sensor.bedroom_co2"
+FAN_A = "switch.bathroom_fan"
+FAN_B = "fan.exhaust_fan"
+FAN_C = "light.vent_fan"
+RUN_STATE = "input_text.co2_ventilation_state"
+OVERRIDE = "input_boolean.co2_override"
+BLOCKER_A = "input_boolean.co2_blocker_a"
+BLOCKER_B = "binary_sensor.co2_blocker_b"
+EXTRA_BOOL = "input_boolean.co2_extra"
+THIS = "automation.example_co2_ventilation"
+SLUG = "example_co2_ventilation"
+
+_real_now = dt_util.now
+_clock = [None]  # (base_utc_datetime, offset_s) when frozen inside run()
+
+
+def fake_now(time_zone=None):
+    if _clock[0] is not None:
+        base, offset_s = _clock[0]
+        tz = time_zone or dt_util.get_default_time_zone()
+        return (base + timedelta(seconds=offset_s)).astimezone(tz)
+    return _real_now(time_zone)
+
+
+dt_util.now = fake_now
+
+
+def hms_at(hours=0, minutes=0, seconds=0, base=None):
+    ref = base if base is not None else fake_now()
+    return (ref + timedelta(hours=hours, minutes=minutes, seconds=seconds)).strftime("%H:%M:%S")
+
+
+def window(active=True, base=None):
+    """Return (window_start, window_end) bracketing ref when active=True, else in the future."""
+    if active:
+        return (hms_at(hours=-1, base=base), hms_at(hours=2, base=base))
+    return (hms_at(hours=2, base=base), hms_at(hours=4, base=base))
+
+
+def inputs(in_window=True, base=None, **extra):
+    start, end = window(in_window, base=base)
+    cfg = {
+        "co2_sensor": CO2,
+        "fans": [FAN_A, FAN_B],
+        "run_state": RUN_STATE,
+        "co2_enabled": True,
+        "co2_on_threshold": 1000,
+        "co2_on_for": {"hours": 0, "minutes": 10, "seconds": 0},
+        "co2_off_threshold": 800,
+        "co2_off_for": {"hours": 0, "minutes": 5, "seconds": 0},
+        "min_run": {"hours": 0, "minutes": 10, "seconds": 0},
+        "max_run": {"hours": 0, "minutes": 30, "seconds": 0},
+        "window_start": start,
+        "window_end": end,
+        "schedule_enabled": True,
+        "schedule_time": "03:00:00",
+        "schedule_duration": {"hours": 0, "minutes": 30, "seconds": 0},
+        "cooldown": {"hours": 0, "minutes": 30, "seconds": 0},
+    }
+    cfg.update(extra)
+    return cfg
+
+
+def full_inputs(in_window=True, base=None, **extra):
+    return inputs(
+        in_window,
+        base=base,
+        automation_override=OVERRIDE,
+        blocking_entities=[BLOCKER_A, BLOCKER_B],
+        **extra,
+    )
+
+
+def base_states(
+    co2="1100",
+    fan_a="off",
+    fan_b="off",
+    fan_c="off",
+    run_state="",
+    override="off",
+    blocker_a="off",
+    blocker_b="off",
+    extra="on",
+    **extra_states,
+):
+    out = {
+        CO2: (str(co2), {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}, None),
+        FAN_A: (fan_a, {}, None),
+        FAN_B: (fan_b, {}, None),
+        FAN_C: (fan_c, {}, None),
+        RUN_STATE: (run_state if isinstance(run_state, str) else json.dumps(run_state, separators=(",", ":")), {}, None),
+        OVERRIDE: (override, {}, None),
+        BLOCKER_A: (blocker_a, {}, None),
+        BLOCKER_B: (blocker_b, {}, None),
+        EXTRA_BOOL: (extra, {}, None),
+    }
+    out.update(extra_states)
+    return out
+
+
+def expand(text, bp_inputs):
+    blueprint = Blueprint(parse_yaml(text), schema=AUTOMATION_BLUEPRINT_SCHEMA, expected_domain="automation")
+    blueprint.validate()
+    instance = {"id": SLUG, "alias": "Example CO2 Ventilation", "use_blueprint": {"path": "test.yaml", "input": bp_inputs}}
+    bound = BlueprintInputs(blueprint, instance)
+    bound.validate()
+    return PLATFORM_SCHEMA(bound.async_substitute())
+
+
+def trig(trig_id, entity=None, frm=None, to=None, to_ctx=None, frm_ctx=None):
+    out = {"platform": "test", "id": trig_id, "entity_id": entity}
+    if frm is not None:
+        out["from_state"] = State(entity or FAN_A, frm, context=frm_ctx)
+    if to is not None:
+        out["to_state"] = State(entity or FAN_A, to, context=to_ctx)
+    return out
+
+
+class Result:
+    def __init__(self):
+        self.calls = []
+        self.logs = []
+        self.logbook = []
+        self.stop = None
+        self.finals = {}
+        self.cond_passed = None
+        self.record = None
+
+    def sends(self, entity, service=None):
+        return [c for c in self.calls if c[1] == entity and (service is None or c[0] == service)]
+
+
+class Rig:
+    def __init__(self, hass, drop):
+        self.hass = hass
+        self.drop = drop
+        self.n = {}
+        self.res = Result()
+
+    def ents(self, call):
+        e = call.data.get("entity_id", [])
+        return [e] if isinstance(e, str) else list(e)
+
+    def bump(self, key):
+        self.n[key] = self.n.get(key, 0) + 1
+        return self.n[key]
+
+    def register(self):
+        hass = self.hass
+
+        async def ha_turn_on(call):
+            for e in self.ents(call):
+                self.res.calls.append(("homeassistant.turn_on", e, call.context))
+                if self.drop(e, self.bump(e), "turn_on"):
+                    raise HomeAssistantError("device did not respond")
+                st = hass.states.get(e)
+                hass.states.async_set(e, "on", st.attributes if st else {}, context=call.context)
+
+        async def ha_turn_off(call):
+            for e in self.ents(call):
+                self.res.calls.append(("homeassistant.turn_off", e, call.context))
+                if self.drop(e, self.bump(e), "turn_off"):
+                    raise HomeAssistantError("device did not respond")
+                st = hass.states.get(e)
+                hass.states.async_set(e, "off", st.attributes if st else {}, context=call.context)
+
+        async def text_set_value(call):
+            val = str(call.data["value"])
+            for e in self.ents(call):
+                self.res.calls.append(("input_text.set_value", e, val))
+                if len(val) > 255:
+                    raise HomeAssistantError("value exceeds max length 255")
+                st = hass.states.get(e)
+                hass.states.async_set(e, val, st.attributes if st else {}, context=call.context)
+
+        async def log_write(call):
+            self.res.logs.append(dict(call.data))
+
+        async def logbook_log(call):
+            self.res.logbook.append(dict(call.data))
+
+        hass.services.async_register("homeassistant", "turn_on", ha_turn_on)
+        hass.services.async_register("homeassistant", "turn_off", ha_turn_off)
+        hass.services.async_register("input_text", "set_value", text_set_value)
+        hass.services.async_register("system_log", "write", log_write)
+        hass.services.async_register("logbook", "log", logbook_log)
+
+
+async def run(
+    text,
+    bp_inputs,
+    trigger,
+    *,
+    states,
+    drop=None,
+    settle=0.05,
+    manual=False,
+    skip_conditions=False,
+    offset_s=0.0,
+    this_ctx=None,
+    run_ctx=None,
+):
+    """Run the blueprint once for `trigger` and return a Result."""
+    text = text.replace("verify_settle_s: 5", f"verify_settle_s: {settle}")
+    _clock[0] = (_real_now(dt_util.UTC), offset_s)
+    with tempfile.TemporaryDirectory(prefix="co2-runtime-") as config:
+        hass = core.HomeAssistant(config)
+        core._hass.hass = hass
+        hass.config.time_zone = "UTC"
+        loader.async_setup(hass)
+        await trigger_helper.async_setup(hass)
+        rig = Rig(hass, drop or (lambda *a: False))
+        rig.register()
+        now_ts = fake_now().timestamp()
+        for entity_id, (state, attrs, ctx) in states.items():
+            hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=now_ts)
+        hass.states.async_set(THIS, "on", {"id": SLUG}, context=this_ctx, timestamp=now_ts)
+        await hass.async_block_till_done()
+
+        valid = expand(text, bp_inputs)
+        actions = await async_validate_actions_config(hass, valid["actions"])
+        conditions = await condition_helper.async_validate_conditions_config(hass, valid.get("conditions", []))
+        trigger_vars = valid["trigger_variables"].async_render(hass, {}, limited=True)
+        cond_fn = await condition_helper.async_conditions_from_config(hass, conditions, None, "co2-test")
+        script = Script(hass, actions, "co2-test", "automation", script_mode=valid["mode"], max_runs=valid["max"])
+        run_vars = {"trigger": {"platform": None}} if manual else {"trigger": trigger}
+        run_vars["this"] = hass.states.get(THIS)
+        variables = valid["variables"].async_render(hass, {**trigger_vars, **run_vars})
+
+        try:
+            trace_mod.trace_clear()
+            passed = True if skip_conditions else cond_fn(variables)
+            rig.res.cond_passed = passed
+            if passed:
+                await script.async_run(variables, run_ctx or Context())
+            trace_d = trace_mod.trace_get(clear=False) or {}
+            for elems in trace_d.values():
+                for el in elems:
+                    res_d = el.as_dict().get("result") or {}
+                    if "stop" in res_d:
+                        rig.res.stop = res_d["stop"]
+            await hass.async_block_till_done()
+            for entity_id in states:
+                st = hass.states.get(entity_id)
+                rig.res.finals[entity_id] = st.state if st else None
+            rs = hass.states.get(RUN_STATE)
+            if rs and rs.state.startswith("{"):
+                try:
+                    rig.res.record = json.loads(rs.state)
+                except ValueError:
+                    rig.res.record = None
+            return rig.res
+        finally:
+            _clock[0] = None
+            await script.async_stop()
+            await hass.async_stop()
+
+
+async def run_triggers(text, bp_inputs, *, states, steps, offset_s=0.0):
+    """Attach real HA triggers and replay state changes; return fired trigger tuples."""
+    _clock[0] = (_real_now(dt_util.UTC), offset_s)
+    with tempfile.TemporaryDirectory(prefix="co2-trig-") as config:
+        hass = core.HomeAssistant(config)
+        core._hass.hass = hass
+        hass.config.time_zone = "UTC"
+        loader.async_setup(hass)
+        await trigger_helper.async_setup(hass)
+        for entity_id, (state, attrs, ctx) in states.items():
+            hass.states.async_set(entity_id, state, attrs, context=ctx)
+        await hass.async_block_till_done()
+
+        valid = expand(text, bp_inputs)
+        triggers = await async_validate_trigger_config(hass, valid["triggers"])
+        trigger_vars = valid["trigger_variables"].async_render(hass, {}, limited=True)
+        fired = []
+
+        async def on_trigger(run_variables, context=None):
+            t = run_variables.get("trigger", {})
+            fired.append((t.get("id"), t.get("entity_id"), t.get("attribute")))
+
+        unsub = await async_initialize_triggers(
+            hass,
+            triggers,
+            on_trigger,
+            "automation",
+            "co2-trig-test",
+            lambda *a, **kw: None,
+            variables=trigger_vars,
+        )
+        try:
+            for step in steps:
+                kind = step[0]
+                if kind == "sleep":
+                    await asyncio.sleep(step[1])
+                elif kind == "set":
+                    _, entity_id, state, attrs = step
+                    hass.states.async_set(entity_id, state, attrs)
+                await hass.async_block_till_done()
+            return fired
+        finally:
+            if unsub:
+                unsub()
+            _clock[0] = None
+            await hass.async_stop()
+
+
+def sends(res, entity, service=None):
+    return len(res.sends(entity, service))
+
+
+def dropped(entity, *nth):
+    return lambda e, n, kind: e == entity and (not nth or n in nth)
+
+
+async def main():
+    text = (ROOT / SOURCE).read_text()
+    print(f"Home Assistant {HA_VERSION}", flush=True)
+    count = 0
+
+    def ok(name):
+        nonlocal count
+        count += 1
+        print("PASS", name, flush=True)
+
+    now_dt = _real_now()
+    now_ts = int(now_dt.timestamp())
+
+    # 1. CO2 start in window / outside window / during cooldown / window_start reconcile
+    r = await run(text, full_inputs(in_window=True), trig("co2_high", CO2), states=base_states(co2="1050"))
+    assert r.finals[FAN_A] == "on" and r.finals[FAN_B] == "on", r.finals
+    assert r.record is not None and set(r.record["f"]) == {FAN_A, FAN_B}, r.record
+    assert r.record["r"] == "co2" and r.record["u"] == r.record["s"] + 1800, r.record
+    assert len(r.logbook) == 1 and "co2" in r.logbook[0]["message"] and "1050 ppm" in r.logbook[0]["message"], r.logbook
+
+    # Outside window -> no start
+    r_out = await run(text, full_inputs(in_window=False), trig("co2_high", CO2), states=base_states(co2="1200"))
+    assert r_out.calls == [] and r_out.finals[FAN_A] == "off" and r_out.finals[FAN_B] == "off", r_out.calls
+
+    # During cooldown -> no start
+    cd_rec = {"f": [], "r": "co2", "s": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 600}
+    r_cd = await run(text, full_inputs(in_window=True), trig("co2_high", CO2), states=base_states(co2="1200", run_state=cd_rec))
+    assert r_cd.calls == [] and r_cd.finals[FAN_A] == "off", r_cd.calls
+
+    # window_start reconciles when CO2 already > threshold
+    r_ws = await run(text, full_inputs(in_window=True), trig("window_start"), states=base_states(co2="1050"))
+    assert r_ws.finals[FAN_A] == "on" and r_ws.finals[FAN_B] == "on" and r_ws.record["r"] == "co2", r_ws.record
+    ok("co2 start: in window starts, outside window blocked, cooldown blocked, window_start reconciles")
+
+    # 2. co2_low before and after min_run
+    # Before min_run (started 300 s ago, min_run 600 s) -> stays on
+    rec_young = {"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 300, "u": now_ts + 1500, "n": 0}
+    r_early = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_low", CO2),
+        states=base_states(co2="750", fan_a="on", fan_b="on", run_state=rec_young),
+    )
+    assert r_early.calls == [] and r_early.finals[FAN_A] == "on" and r_early.finals[FAN_B] == "on", r_early.calls
+
+    # After min_run (started 700 s ago, min_run 600 s) -> stops, clears f, sets cooldown n
+    rec_old = {"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 700, "u": now_ts + 1100, "n": 0}
+    r_low = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_low", CO2),
+        states=base_states(co2="750", fan_a="on", fan_b="on", run_state=rec_old),
+    )
+    assert r_low.finals[FAN_A] == "off" and r_low.finals[FAN_B] == "off", r_low.finals
+    assert r_low.record["f"] == [] and r_low.record["n"] >= now_ts + 1790, r_low.record
+    assert len(r_low.logbook) == 1 and "co2_low" in r_low.logbook[0]["message"] and "750 ppm" in r_low.logbook[0]["message"], r_low.logbook
+
+    # co2_low does NOT stop a scheduled run
+    rec_sched = {"f": [FAN_A], "r": "sched", "s": now_ts - 700, "u": now_ts + 1100, "n": 0}
+    r_low_sched = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_low", CO2),
+        states=base_states(co2="700", fan_a="on", run_state=rec_sched),
+    )
+    assert r_low_sched.calls == [] and r_low_sched.finals[FAN_A] == "on", r_low_sched.calls
+    ok("co2_low: blocked before min_run, stops after min_run, never stops sched run")
+
+    # 3. max_run end (run_end)
+    rec_due = {"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(co2="1100", fan_a="on", fan_b="on", run_state=rec_due),
+    )
+    assert r_end.finals[FAN_A] == "off" and r_end.finals[FAN_B] == "off", r_end.finals
+    assert r_end.record["f"] == [] and r_end.record["n"] >= now_ts + 1790, r_end.record
+    assert "run_end" in r_end.logbook[0]["message"], r_end.logbook
+    ok("max_run / run_end: stops owned fans, clears f, sets cooldown, logs entry")
+
+    # 4. window_end ends co2 run but not sched run; window crossing midnight & start == end
+    rec_co2 = {"f": [FAN_A], "r": "co2", "s": now_ts - 300, "u": now_ts + 1500, "n": 0}
+    r_we_co2 = await run(
+        text,
+        full_inputs(in_window=False),
+        trig("window_end"),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_co2),
+    )
+    assert r_we_co2.finals[FAN_A] == "off" and r_we_co2.record["f"] == [], (r_we_co2.finals, r_we_co2.record)
+
+    rec_sched2 = {"f": [FAN_A], "r": "sched", "s": now_ts - 300, "u": now_ts + 1500, "n": 0}
+    r_we_sched = await run(
+        text,
+        full_inputs(in_window=False),
+        trig("window_end"),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_sched2),
+    )
+    assert r_we_sched.calls == [] and r_we_sched.finals[FAN_A] == "on", r_we_sched.calls
+
+    # Midnight crossing: 22:00:00 -> 07:00:00 at 23:30, 01:00, and 12:00
+    d_2330 = (now_dt.replace(hour=23, minute=30, second=0, microsecond=0) - now_dt).total_seconds()
+    d_0100 = (now_dt.replace(hour=1, minute=0, second=0, microsecond=0) - now_dt).total_seconds()
+    d_1200 = (now_dt.replace(hour=12, minute=0, second=0, microsecond=0) - now_dt).total_seconds()
+    mc_cfg = full_inputs(window_start="22:00:00", window_end="07:00:00")
+    r_2330 = await run(text, mc_cfg, trig("co2_high", CO2), states=base_states(co2="1100"), offset_s=d_2330)
+    assert r_2330.finals[FAN_A] == "on", r_2330.finals
+    r_0100 = await run(text, mc_cfg, trig("co2_high", CO2), states=base_states(co2="1100"), offset_s=d_0100)
+    assert r_0100.finals[FAN_A] == "on", r_0100.finals
+    r_1200 = await run(text, mc_cfg, trig("co2_high", CO2), states=base_states(co2="1100"), offset_s=d_1200)
+    assert r_1200.calls == [] and r_1200.finals[FAN_A] == "off", r_1200.calls
+
+    # start == end means all day: CO2 starts at 12:00, and window_end does NOT stop co2 run
+    allday_cfg = full_inputs(window_start="00:00:00", window_end="00:00:00")
+    r_ad_start = await run(text, allday_cfg, trig("co2_high", CO2), states=base_states(co2="1100"), offset_s=d_1200)
+    assert r_ad_start.finals[FAN_A] == "on", r_ad_start.finals
+    r_ad_we = await run(text, allday_cfg, trig("window_end"), states=base_states(fan_a="on", run_state=rec_co2))
+    assert r_ad_we.calls == [] and r_ad_we.finals[FAN_A] == "on", r_ad_we.calls
+    ok("window_end & sleep window: stops co2 not sched, midnight crossing works, start == end means all day")
+
+    # 5. Schedule starts (ignores window & cooldown) and extends an active co2 run
+    r_sch = await run(
+        text,
+        full_inputs(in_window=False),
+        trig("schedule"),
+        states=base_states(co2="600", run_state=cd_rec),
+    )
+    assert r_sch.finals[FAN_A] == "on" and r_sch.finals[FAN_B] == "on", r_sch.finals
+    assert r_sch.record["r"] == "sched" and set(r_sch.record["f"]) == {FAN_A, FAN_B}, r_sch.record
+
+    # Extend active CO2 run (FAN_A owned, FAN_B was off -> turned on & added; u extended to max(u, now + sched_dur))
+    rec_short_co2 = {"f": [FAN_A], "r": "co2", "s": now_ts - 1500, "u": now_ts + 300, "n": 0}
+    r_ext = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("schedule"),
+        states=base_states(co2="950", fan_a="on", fan_b="off", run_state=rec_short_co2),
+    )
+    assert sends(r_ext, FAN_A) == 0 and sends(r_ext, FAN_B, "homeassistant.turn_on") == 1, r_ext.calls
+    assert r_ext.record["r"] == "sched" and set(r_ext.record["f"]) == {FAN_A, FAN_B}, r_ext.record
+    assert r_ext.record["u"] >= now_ts + 1790 and r_ext.record["s"] == rec_short_co2["s"], r_ext.record
+    assert "Extended" in r_ext.logbook[0]["message"], r_ext.logbook
+    ok("schedule: ignores window & cooldown, extends active co2 run and adds newly turned-on fans")
+
+    # 6. Ownership safety: already-on fan never recorded and never turned off; mixed domains supported
+    mixed_cfg = full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C])
+    r_own = await run(
+        text,
+        mixed_cfg,
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="on", fan_c="off"),
+    )
+    assert sends(r_own, FAN_A, "homeassistant.turn_on") == 1, r_own.calls
+    assert sends(r_own, FAN_B) == 0, r_own.calls
+    assert sends(r_own, FAN_C, "homeassistant.turn_on") == 1, r_own.calls
+    assert set(r_own.record["f"]) == {FAN_A, FAN_C} and FAN_B not in r_own.record["f"], r_own.record
+
+    # Now stop -> FAN_B stays on, FAN_A and FAN_C turn off
+    r_own_stop = await run(
+        text,
+        mixed_cfg,
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", fan_c="on", run_state=r_own.record),
+        offset_s=1805,
+    )
+    assert r_own_stop.finals[FAN_A] == "off" and r_own_stop.finals[FAN_C] == "off", r_own_stop.finals
+    assert r_own_stop.finals[FAN_B] == "on" and sends(r_own_stop, FAN_B) == 0, (r_own_stop.finals, r_own_stop.calls)
+    ok("ownership safety: already-on fan never recorded or turned off; mixed switch/fan/light supported")
+
+    # 7. Owned fan turned off by others is dropped (partial drop vs last fan drop); transient recovery kept
+    rec_two = {"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 100, "u": now_ts + 1700, "n": 0}
+    r_drop1 = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=rec_two),
+        this_ctx=Context(id="auto-run-1"),
+    )
+    assert r_drop1.cond_passed is True and r_drop1.record["f"] == [FAN_B], r_drop1.record
+    assert sends(r_drop1, FAN_A) == 0 and sends(r_drop1, FAN_B) == 0, r_drop1.calls
+
+    # Drop last remaining fan -> f=[], n set, logbook entry
+    r_drop2 = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="off", run_state=r_drop1.record),
+        this_ctx=Context(id="auto-run-1"),
+    )
+    assert r_drop2.record["f"] == [] and r_drop2.record["n"] >= now_ts + 1790, r_drop2.record
+    assert len(r_drop2.logbook) == 1 and FAN_B in r_drop2.logbook[0]["message"], r_drop2.logbook
+
+    # Transient unavailable -> on does NOT drop owned fan
+    r_recov = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_two),
+        this_ctx=Context(id="auto-run-1"),
+    )
+    assert r_recov.calls == [] and set(r_recov.record["f"]) == {FAN_A, FAN_B}, (r_recov.calls, r_recov.record)
+    ok("fan_change: external turn-off drops ownership without fight; transient recovery kept")
+
+    # 8. Own writes don't trigger fan_change work (both context.id and context.parent_id match)
+    own_ctx = Context(id="run-ctx-42")
+    for to_ctx in (Context(id="run-ctx-42"), Context(parent_id="run-ctx-42")):
+        r_self = await run(
+            text,
+            full_inputs(in_window=True),
+            trig("fan_change", FAN_A, frm="off", to="on", to_ctx=to_ctx),
+            states=base_states(fan_a="on", run_state={"f": [FAN_A], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}),
+            this_ctx=own_ctx,
+        )
+        assert r_self.cond_passed is False and r_self.calls == [], (to_ctx, r_self.cond_passed, r_self.calls)
+    ok("loop avoidance: own fan writes (id or parent_id) drop fan_change at condition")
+
+    # 9. ha_start with expired / live / corrupt record + manual run
+    r_exp = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", run_state=rec_due),
+    )
+    assert r_exp.finals[FAN_A] == "off" and r_exp.record["f"] == [], (r_exp.finals, r_exp.record)
+
+    r_live = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", run_state=rec_two),
+    )
+    assert r_live.calls == [] and r_live.finals[FAN_A] == "on", r_live.calls
+
+    r_corrupt = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(co2="1100", run_state="{broken-json"),
+    )
+    assert r_corrupt.finals[FAN_A] == "on" and r_corrupt.record["r"] == "co2", (r_corrupt.finals, r_corrupt.record)
+
+    # Manual run reconciles inside window when idle, does nothing outside window
+    r_man_in = await run(
+        text,
+        full_inputs(in_window=True),
+        None,
+        states=base_states(co2="1100"),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert r_man_in.finals[FAN_A] == "on" and r_man_in.record["r"] == "co2", (r_man_in.finals, r_man_in.record)
+    r_man_out = await run(
+        text,
+        full_inputs(in_window=False),
+        None,
+        states=base_states(co2="1100"),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert r_man_out.calls == [], r_man_out.calls
+    ok("ha_start & manual: expired stops, live keeps, corrupt treated as idle & reconciles")
+
+    # 10. Override, blockers, extra_conditions: block start & reconcile, never block stop
+    r_ov_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1200", override="on"),
+    )
+    assert r_ov_start.cond_passed is False and r_ov_start.calls == [], (r_ov_start.cond_passed, r_ov_start.calls)
+
+    # Override ON does NOT block stop!
+    r_ov_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", override="on", run_state=rec_due),
+    )
+    assert r_ov_stop.cond_passed is True and r_ov_stop.finals[FAN_A] == "off" and r_ov_stop.record["f"] == [], r_ov_stop.finals
+
+    # Blocker ON does NOT block stop, blocks start, and release reconciles only when last blocker clears
+    r_blk_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_low", CO2),
+        states=base_states(co2="750", fan_a="on", blocker_a="on", run_state=rec_old),
+    )
+    assert r_blk_stop.cond_passed is True and r_blk_stop.finals[FAN_A] == "off", r_blk_stop.finals
+
+    r_blk_partial = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("blocker_released", BLOCKER_A, frm="on", to="off"),
+        states=base_states(co2="1100", blocker_a="off", blocker_b="on"),
+    )
+    assert r_blk_partial.cond_passed is False and r_blk_partial.calls == [], r_blk_partial.calls
+
+    r_blk_clear = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("blocker_released", BLOCKER_B, frm="on", to="off"),
+        states=base_states(co2="1100", blocker_a="off", blocker_b="off"),
+    )
+    assert r_blk_clear.cond_passed is True and r_blk_clear.finals[FAN_A] == "on", r_blk_clear.finals
+
+    r_ov_off = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("override_off", OVERRIDE, frm="on", to="off"),
+        states=base_states(co2="1100", override="off"),
+    )
+    assert r_ov_off.cond_passed is True and r_ov_off.finals[FAN_A] == "on", r_ov_off.finals
+
+    r_extra = await run(
+        text,
+        full_inputs(in_window=True, extra_conditions=[{"condition": "state", "entity_id": EXTRA_BOOL, "state": "on"}]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", extra="off"),
+    )
+    assert r_extra.cond_passed is False and r_extra.calls == [], r_extra.calls
+    ok("controls: override/blocker block start & reconcile on release, never block stop; extra_conditions enforced")
+
+    # 11. Sensor unavailable / unknown: no CO2 start, no CO2 stop; run_end & schedule still work
+    for bad in ("unavailable", "unknown"):
+        r_u_start = await run(
+            text,
+            full_inputs(in_window=True),
+            trig("window_start"),
+            states=base_states(co2=bad),
+        )
+        assert r_u_start.calls == [] and r_u_start.finals[FAN_A] == "off", (bad, r_u_start.calls)
+
+        r_u_low = await run(
+            text,
+            full_inputs(in_window=True),
+            trig("co2_low", CO2),
+            states=base_states(co2=bad, fan_a="on", run_state=rec_old),
+        )
+        assert r_u_low.calls == [] and r_u_low.finals[FAN_A] == "on", (bad, r_u_low.calls)
+
+    r_u_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(co2="unavailable", fan_a="on", run_state=rec_due),
+    )
+    assert r_u_end.finals[FAN_A] == "off" and "unavailable" in r_u_end.logbook[0]["message"], r_u_end.logbook
+
+    r_u_sched = await run(
+        text,
+        full_inputs(in_window=False),
+        trig("schedule"),
+        states=base_states(co2="unavailable"),
+    )
+    assert r_u_sched.finals[FAN_A] == "on" and "unavailable" in r_u_sched.logbook[0]["message"], r_u_sched.logbook
+    ok("sensor unavailable: blocks CO2 start/stop; run_end and schedule still operate")
+
+    # 12. Verify + one re-send on start and stop (CV-P8)
+    # Start: FAN_B drops first turn_on, succeeds on second -> recorded
+    r_retry_on = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100"),
+        drop=dropped(FAN_B, 1),
+    )
+    assert sends(r_retry_on, FAN_A, "homeassistant.turn_on") == 1, r_retry_on.calls
+    assert sends(r_retry_on, FAN_B, "homeassistant.turn_on") == 2, r_retry_on.calls
+    assert set(r_retry_on.record["f"]) == {FAN_A, FAN_B} and r_retry_on.logs == [], (r_retry_on.record, r_retry_on.logs)
+
+    # Start: FAN_B drops both attempts -> NOT recorded, warning logged; FAN_A still recorded
+    r_fail_on = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100"),
+        drop=dropped(FAN_B),
+    )
+    assert sends(r_fail_on, FAN_B, "homeassistant.turn_on") == 2, r_fail_on.calls
+    assert r_fail_on.record["f"] == [FAN_A] and len(r_fail_on.logs) == 1, (r_fail_on.record, r_fail_on.logs)
+    assert FAN_B in r_fail_on.logs[0]["message"] and r_fail_on.logs[0]["level"] == "warning", r_fail_on.logs
+
+    # Stop: FAN_A drops first turn_off, succeeds on second -> no warning
+    r_retry_off = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_due),
+        drop=dropped(FAN_A, 1),
+    )
+    assert sends(r_retry_off, FAN_A, "homeassistant.turn_off") == 2 and r_retry_off.logs == [], (r_retry_off.calls, r_retry_off.logs)
+
+    # Stop: FAN_A drops both attempts -> warning logged, f still cleared & n set
+    r_fail_off = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_due),
+        drop=dropped(FAN_A),
+    )
+    assert sends(r_fail_off, FAN_A, "homeassistant.turn_off") == 2, r_fail_off.calls
+    assert r_fail_off.record["f"] == [] and len(r_fail_off.logs) == 1 and FAN_A in r_fail_off.logs[0]["message"], (
+        r_fail_off.record, r_fail_off.logs,
+    )
+    ok("verify & one re-send: start omits persistent failures, stop logs persistent failures")
+
+    # 13. run_state unavailable -> warning & no-op (never runs fans untracked)
+    r_rs_bad = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1200", run_state="unavailable"),
+    )
+    assert sends(r_rs_bad, FAN_A) == 0 and len(r_rs_bad.logs) == 1, (r_rs_bad.calls, r_rs_bad.logs)
+    ok("run_state unavailable: logs warning and stops safely")
+
+    # 14. Real HA trigger checks: fan_change ignores attribute updates & unavailable, fires on off; co2_high/co2_low/run_end fire
+    fired = await run_triggers(
+        text,
+        full_inputs(in_window=True, co2_on_for={"seconds": 0.1}, co2_off_for={"seconds": 0.1}),
+        states=base_states(
+            co2="900",
+            fan_a="on",
+            run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 1800, "u": now_ts + 100, "n": 0},
+        ),
+        steps=[
+            # Attribute-only update while still "on" must NOT fire fan_change
+            ("set", FAN_A, "on", {"current_power_w": 45.2}),
+            ("sleep", 0.02),
+            # Going unavailable must NOT fire fan_change
+            ("set", FAN_A, "unavailable", {}),
+            ("sleep", 0.02),
+            # Returning to "on" from unavailable DOES fire fan_change (actions keep ownership)
+            ("set", FAN_A, "on", {}),
+            ("sleep", 0.02),
+            # Turning off DOES fire fan_change
+            ("set", FAN_A, "off", {}),
+            ("sleep", 0.02),
+            # Override on -> off fires override_off
+            ("set", OVERRIDE, "on", {}),
+            ("sleep", 0.02),
+            ("set", OVERRIDE, "off", {}),
+            ("sleep", 0.02),
+            # CO2 above on threshold for co2_on_for fires co2_high
+            ("set", CO2, "1050", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.15),
+            # CO2 below off threshold for co2_off_for fires co2_low
+            ("set", CO2, "750", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.15),
+            # run_end template trigger fires when u <= now() and f non-empty
+            ("set", RUN_STATE, json.dumps({"f": [FAN_A], "r": "co2", "s": now_ts - 1900, "u": now_ts - 1, "n": 0}), {}),
+            ("sleep", 0.02),
+        ],
+    )
+    assert fired == [
+        ("fan_change", FAN_A, None),
+        ("fan_change", FAN_A, None),
+        ("override_off", OVERRIDE, None),
+        ("co2_high", CO2, None),
+        ("co2_low", CO2, None),
+        ("run_end", RUN_STATE, None),
+    ], f"unexpected fired triggers: {fired}"
+    ok("real HA triggers: attribute-only & unavailable fan changes ignored; fan_change, override_off, co2_high, co2_low, run_end fire")
+
+    print(f"{count} scenario groups passed")
+
+
+if __name__ == "__main__":
+    asyncio.run(main())
