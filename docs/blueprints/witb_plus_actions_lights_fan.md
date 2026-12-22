@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
-- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.7.0)`
+- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.7.1)`
 - Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 - Full behaviour, hook payload contract and helper list: [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)
@@ -83,7 +83,7 @@ Only `occupied_effective` is required; everything else has a default.
 
 - `fan_entity` (default: empty), `fan_switches` (default: empty; switch or light entities), `auto_tag_fan` (default: empty).
 - `fan_vacancy_gate_entity` (default: empty): binary sensor that must be ON before the fan may turn OFF on vacancy.
-- `fan_turn_on_on_occupy` (default: `true`), `fan_turn_off_on_vacant` (default: `true`), `fan_claim_if_already_on` (default: `true`), `fan_disable_during_night` (default: `false`).
+- `fan_turn_on_on_occupy` (default: `true`), `fan_turn_off_on_vacant` (default: `true`), `fan_claim_if_already_on` (default: `true`, applies to `fan_entity` and `fan_switches`), `fan_disable_during_night` (default: `false`).
 
 ### Fan timing
 
