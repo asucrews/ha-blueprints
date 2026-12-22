@@ -63,6 +63,16 @@ see the sections at the bottom of this file.
   `manual_max_run_minutes` / `manual_cap_timer` / `claim_if_already_on` have no
   effect.
 
+### Known limits
+- With `owner_tag`, ownership is proven by the Home Assistant context of the
+  fan's `off` → `on` change. If the automatic turn-on command is dropped and
+  someone switches the fan on at the device within about 5 s, Home Assistant
+  may give that change the automation's context (the entity keeps the calling
+  context for about 5 s and some integrations, e.g. Z-Wave JS, report device
+  updates without their own origin). That start is then treated as automatic
+  and can be turned off by the humidity logic instead of the manual cap. Later
+  presses are treated as manual.
+
 ---
 
 ## [1.1.3] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)

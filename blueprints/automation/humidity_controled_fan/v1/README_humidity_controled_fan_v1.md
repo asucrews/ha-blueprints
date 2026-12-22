@@ -186,6 +186,15 @@ then reconciles and corrects fan state:
   context (such as cloud-polling or decoupled optimistic devices), `fan_on`
   treats the start as manual, clears `owner_tag`, and starts `manual_cap_timer`
   if configured.
+- **Known limits — physical switch within ~5 s of a dropped automatic turn-on (`owner_tag`):**
+  with `owner_tag`, ownership is proven by the Home Assistant context of the
+  fan's `off` → `on` change. If the automatic turn-on command is dropped and
+  someone switches the fan on at the device within about 5 s, Home Assistant
+  may give that change the automation's context (the entity keeps the calling
+  context for about 5 s and some integrations, e.g. Z-Wave JS, report device
+  updates without their own origin). That start is then treated as automatic
+  and can be turned off by the humidity logic instead of the manual cap; later
+  presses are treated as manual.
 - **Midnight-spanning `on_for_seconds`/`off_for_seconds` not an issue** — these
   use HA's native `for:` duration on `numeric_state` triggers, not time
   comparisons, so no midnight-spanning edge case applies.

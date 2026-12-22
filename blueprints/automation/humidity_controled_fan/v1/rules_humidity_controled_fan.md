@@ -26,6 +26,7 @@ invariants the blueprint enforces regardless of which trigger fires.
    context, or a device that does not propagate command context — clears any
    `on` `owner_tag` and, when `manual_cap_timer` and `manual_max_run_minutes > 0`
    are configured, starts (or restarts) `manual_cap_timer` for the full cap.
+   (Known limit: a physical switch press within ~5 s of a dropped automatic `turn_on` on an integration without its own update origin, e.g. Z-Wave JS, may inherit the automation's context and read as owned; later presses read as manual.)
 6. **Fan OFF trigger (`fan_off`)** — enabled when `owner_tag` is configured.
    Fires when `fan_entity` transitions to `off` with `not_from: [unknown,
    unavailable]`; clears `owner_tag` and cancels `manual_cap_timer` (if
