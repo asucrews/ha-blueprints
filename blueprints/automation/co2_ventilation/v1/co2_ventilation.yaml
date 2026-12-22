@@ -1044,6 +1044,12 @@ variables:
 
   trig_id: "{{ trigger.id if (trigger is defined and trigger.id is defined) else 'manual' }}"
   trig_entity: "{{ trigger.entity_id if (trigger is defined and trigger.entity_id is defined) else '' }}"
+  is_cold_ha_start: >-
+    {{ trig_id == 'ha_start'
+       and trigger is defined
+       and trigger is mapping
+       and trigger.get('platform') == 'homeassistant'
+       and trigger.get('event') == 'start' }}
 
   # Drop fan_change runs caused by this automation's own fan writes (exact context.id match; child contexts are foreign).
   is_own_fan_write: >-
@@ -2021,6 +2027,8 @@ actions:
           {{ false }}
         {%- elif trig_id == 'opened' -%}
           {{ (trig_entity != '' and states(trig_entity) == 'on') or ((open_sensors_held | count) > 0) }}
+        {%- elif is_cold_ha_start and not rec_active -%}
+          {{ (open_sensors_open | count) > 0 }}
         {%- elif trig_id in ['co2_floor_high', 'override_off', 'blocker_released', 'ha_start', 'manual'] -%}
           {{ (open_sensors_held | count) > 0 }}
         {%- else -%}
