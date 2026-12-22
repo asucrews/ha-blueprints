@@ -18,12 +18,16 @@ blueprint:
         currently "off" (and available) are turned on and recorded in
         `run_state`. Any fan already "on" (manual, humidity, occupancy) is
         never recorded and never turned off by this automation. If an owned fan
-        is turned off or changes state externally, `fan_change` drops it from
-        the record immediately without fighting.
+        is turned off externally, `fan_change` drops it from the record
+        immediately without fighting.
       • Persistent run state (`run_state` input_text): stores compact JSON
         `{"f":[...],"r":"co2"|"sched","s":<start>,"u":<end_by>,"n":<cooldown_until>}`
         so active runs, deadlines, and cooldowns survive Home Assistant
-        restarts and automation reloads.
+        restarts and automation reloads. Projected JSON length is checked
+        against `min(255, helper max)` before any `turn_on` (over-limit new
+        starts turn nothing on and log a warning; extends only add fans that
+        fit). If `input_text.set_value` fails after turning fans on, only the
+        newly started fans are turned back off and a warning is logged.
       • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON,
         current time is inside `window_start`..`window_end` (`start == end`
         means all day; `start > end` crosses midnight), CO2 is above
@@ -34,13 +38,14 @@ blueprint:
         `schedule_time` for `schedule_duration` regardless of sleep window or
         cooldown. If a CO2 run is already active, extends `end_by` to
         `max(end_by, now + schedule_duration)`, changes reason to `"sched"`,
-        and adds any newly turned-on fans.
-      • Stop paths: `run_end` (`now >= end_by`, ~1 minute template resolution)
-        always stops; `co2_low` (`co2_sensor < co2_off_threshold` for
-        `co2_off_for`) stops only `"co2"` runs after `min_run`; `window_end`
-        stops only `"co2"` runs (when `window_start != window_end`);
-        scheduled runs always finish their full duration. Stopping turns off
-        owned fans still "on", clears `f`, and sets cooldown `n = now + cooldown`.
+        and adds any newly turned-on fans that fit within `run_state`.
+      • Stop paths: `run_end` (`now >= end_by` or missing/`<= 0` `end_by`,
+        ~1 minute template resolution) always stops; `co2_low` (`co2_sensor <
+        co2_off_threshold` for `co2_off_for`) stops only `"co2"` runs after
+        `min_run`; `window_end` stops only `"co2"` runs (when `window_start !=
+        window_end`); scheduled runs always finish their full duration. Stopping
+        turns off owned fans still "on", clears `f`, and sets cooldown
+        `n = now + cooldown`.
       • Verify and retry: fan commands use `homeassistant.turn_on` /
         `homeassistant.turn_off` per entity with `continue_on_error: true`, a
         5 s verify wait (exiting early once all targets match), and one re-send
@@ -62,8 +67,21 @@ blueprint:
       3. Extra Conditions → optional user conditions checked before starting.
 
     KNOWN LIMITS (v1.0.0)
-      • Home Assistant `input_text` helpers have a 255-character limit, which
-        holds roughly 4 fan entity IDs depending on entity ID length.
+      • Home Assistant `input_text` helpers are limited to 255 characters (or
+        the helper's `max` attribute, whichever is smaller), which holds roughly
+        4 fan entity IDs depending on length. The blueprint checks projected
+        JSON length before turning any fan on and fails safe: over-limit new
+        starts turn nothing on and log a `system_log` warning; scheduled
+        extends only add fans that fit and log any skipped fans.
+      • `co2_low` arriving before `min_run` has elapsed is ignored and does not
+        re-fire while CO2 remains below `co2_off_threshold` (`numeric_state` is
+        edge-triggered), so that run lasts until `max_run` (`run_end`) or
+        `window_end`.
+      • `co2_high` is edge-triggered (`numeric_state`): after a run ends with
+        CO2 still above `co2_on_threshold`, a new CO2 run waits for CO2 to drop
+        to or below `co2_on_threshold` and cross above it again, even after
+        `cooldown` expires (unless a boundary/reconcile trigger such as
+        `window_start` or `override_off` fires).
       • `run_end` uses a `now()` template trigger with ~1-minute resolution, so
         runs may end up to ~1 minute after `end_by`.
       • If `co2_off_threshold` is set >= `co2_on_threshold`, `co2_low` stops are
@@ -368,7 +386,7 @@ triggers:
       {%- set rec = states(run_state_tv) | from_json({}) -%}
       {%- set f = rec.get('f', []) if rec is mapping else [] -%}
       {%- set u = rec.get('u', 0) | float(0) if rec is mapping else 0 -%}
-      {{ f is iterable and f is not string and (f | length > 0) and u > 0 and as_timestamp(now()) >= u }}
+      {{ f is iterable and f is not string and (f | length > 0) and (u <= 0 or as_timestamp(now()) >= u) }}
     id: run_end
 
   - trigger: time
@@ -610,7 +628,7 @@ actions:
         {{ (blocking_entities | default([], true) | expand)
            | selectattr('state', 'eq', 'on') | list | count == 0 }}
 
-  # 1. External fan state change -> drop ownership if an owned fan changed externally.
+  # 1. External fan turn-off -> drop ownership only when an owned fan transitions to 'off'.
   - if:
       - condition: template
         alias: Triggered by fan_change
@@ -618,14 +636,11 @@ actions:
     then:
       - variables:
           fc_to: "{{ trigger.to_state.state if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none) else '' }}"
-          fc_from: "{{ trigger.from_state.state if (trigger is defined and trigger.from_state is defined and trigger.from_state is not none) else '' }}"
-          fc_drop: >-
-            {{ rec_active and not is_own_fan_write and (trig_entity in rec_f)
-               and (fc_to == 'off' or (fc_from not in ['unavailable', 'unknown', ''] and fc_to != fc_from)) }}
+          fc_drop: "{{ rec_active and not is_own_fan_write and (trig_entity in rec_f) and fc_to == 'off' }}"
           fc_new_f: "{{ rec_f | reject('eq', trig_entity) | list }}"
       - if:
           - condition: template
-            alias: Owned fan changed externally; drop from record
+            alias: Owned fan turned off externally; drop from record
             value_template: "{{ fc_drop }}"
         then:
           - variables:
@@ -650,27 +665,27 @@ actions:
                 data:
                   name: CO2 Ventilation
                   message: >-
-                    Stopped (external fan change, CO2 {{ co2_display }}): dropped {{ trig_entity }}
+                    Stopped (external fan off, CO2 {{ co2_display }}): dropped {{ trig_entity }}
                   entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
-              - stop: Last owned fan changed externally; dropped ownership and set cooldown.
+              - stop: Last owned fan turned off externally; dropped ownership and set cooldown.
             else:
-              - stop: Owned fan changed externally; dropped from record.
+              - stop: Owned fan turned off externally; dropped from record.
         else:
-          - stop: Fan change ignored (not owned or transient recovery).
+          - stop: Fan change ignored (not owned or not off).
 
   # 2. Decide stop vs start/extend vs no-op for all other triggers (and manual runs).
   - variables:
       stop_reason: >-
         {%- if not rec_active -%}
           {{ '' }}
-        {%- elif trig_id == 'run_end' and rec_u > 0 and now_ts >= rec_u -%}
+        {%- elif trig_id == 'run_end' and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
         {%- elif trig_id == 'co2_low' and rec_r == 'co2' and co2_enabled_val and co2_ok
                  and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
           co2_low
         {%- elif trig_id == 'window_end' and rec_r == 'co2' and window_enabled and not in_window -%}
           window_end
-        {%- elif trig_id in ['ha_start', 'manual'] and rec_u > 0 and now_ts >= rec_u -%}
+        {%- elif trig_id in ['ha_start', 'manual'] and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
           window_end
@@ -829,7 +844,7 @@ actions:
           - variables:
               start_ts: "{{ as_timestamp(now()) | int }}"
               # Only fans currently "off" (and available) are eligible for ownership; already-on fans are untouched.
-              start_targets: >-
+              raw_start_targets: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in fans_list -%}
                   {%- if e not in rec_f and states(e) == 'off' -%}
@@ -837,6 +852,79 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
+              run_state_max: >-
+                {%- set raw_max = state_attr(run_state_e, 'max') -%}
+                {%- set attr_max = (raw_max | int(255)) if (raw_max is not none and not (raw_max is boolean) and is_number(raw_max) and (raw_max | int(0)) > 0) else 255 -%}
+                {{ [255, attr_max] | min }}
+              dur_s: "{{ sched_dur_s if start_reason == 'sched' else max_run_s }}"
+              new_s: "{{ rec_s | int if rec_active else start_ts }}"
+              target_u: "{{ start_ts + dur_s }}"
+              new_u: "{{ ([rec_u | int, target_u] | max) if rec_active else target_u }}"
+              projected_fans: "{{ (rec_f + raw_start_targets) | unique | list }}"
+              projected_rec: >-
+                {{ {'f': projected_fans, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} }}
+              projected_len: "{{ (projected_rec | to_json) | length }}"
+              projected_over_limit: "{{ (projected_len | int) > (run_state_max | int) }}"
+              base_extend_rec: >-
+                {{ {'f': rec_f, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} }}
+              base_extend_len: "{{ (base_extend_rec | to_json) | length }}"
+              base_extend_over_limit: "{{ rec_active and ((base_extend_len | int) > (run_state_max | int)) }}"
+              fit_extend_targets: >-
+                {%- if not rec_active or not projected_over_limit -%}
+                  {{ raw_start_targets }}
+                {%- elif base_extend_over_limit -%}
+                  []
+                {%- else -%}
+                  {%- set ns = namespace(keep=[]) -%}
+                  {%- set limit = run_state_max | int -%}
+                  {%- for e in raw_start_targets -%}
+                    {%- set cand_f = (rec_f + ns.keep + [e]) | unique | list -%}
+                    {%- set cand_p = {'f': cand_f, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} | to_json -%}
+                    {%- if (cand_p | length) <= limit -%}
+                      {%- set ns.keep = ns.keep + [e] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.keep }}
+                {%- endif -%}
+              skipped_extend_targets: >-
+                {%- if not rec_active or not projected_over_limit or base_extend_over_limit -%}
+                  []
+                {%- else -%}
+                  {{ raw_start_targets | reject('in', fit_extend_targets) | list }}
+                {%- endif -%}
+              start_targets: "{{ fit_extend_targets if rec_active else ([] if projected_over_limit else raw_start_targets) }}"
+          - if:
+              - condition: template
+                alias: Projected state JSON exceeds helper limit on start or base extend
+                value_template: "{{ (not rec_active and projected_over_limit) or base_extend_over_limit }}"
+            then:
+              - action: system_log.write
+                # Logging failure is non-fatal (assumes system_log is loaded).
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    {%- set bad_len = base_extend_len if rec_active else projected_len -%}
+                    CO2 Ventilation ({{ who }}) cannot persist run_state ({{ bad_len }} chars exceeds {{ run_state_max }}-char limit on {{ run_state_e }});
+                    {{ 'extend skipped' if rec_active else 'no fans started' }}.
+              - stop: Projected run_state payload exceeds helper limit; no fans turned on.
+          - if:
+              - condition: template
+                alias: Extended run had to skip fans that exceed helper limit
+                value_template: "{{ (skipped_extend_targets | count) > 0 }}"
+            then:
+              - action: system_log.write
+                # Logging failure is non-fatal (assumes system_log is loaded).
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) skipped adding fan(s) due to {{ run_state_max }}-char limit on {{ run_state_e }}:
+                    {{ skipped_extend_targets | join(', ') }}.
           - if:
               - condition: template
                 alias: Off/available fans need turning on
@@ -939,17 +1027,77 @@ actions:
                 value_template: "{{ combined_fans | count > 0 }}"
             then:
               - variables:
-                  dur_s: "{{ sched_dur_s if start_reason == 'sched' else max_run_s }}"
-                  new_s: "{{ rec_s | int if rec_active else start_ts }}"
-                  target_u: "{{ start_ts + dur_s }}"
-                  new_u: "{{ ([rec_u | int, target_u] | max) if rec_active else target_u }}"
-                  start_payload: >-
-                    {{ {'f': combined_fans, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} | to_json }}
+                  start_rec: >-
+                    {{ {'f': combined_fans, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} }}
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ start_rec | to_json }}"
+                # Verify helper state below and roll back any newly started fans if the write failed.
+                continue_on_error: true
               - if:
                   - condition: template
-                    alias: State JSON exceeds input_text 255-char limit
-                    value_template: "{{ (start_payload | length) > 255 }}"
+                    alias: Run state helper write failed to persist
+                    value_template: "{{ states(run_state_e) != (start_rec | to_json) }}"
                 then:
+                  - if:
+                      - condition: template
+                        alias: Newly started fans must be turned back off
+                        value_template: "{{ turned_on_fans | count > 0 }}"
+                    then:
+                      - repeat:
+                          for_each: "{{ turned_on_fans }}"
+                          sequence:
+                            - action: homeassistant.turn_off
+                              target:
+                                entity_id: "{{ repeat.item }}"
+                              # Roll back every fan this run started even if one fails.
+                              continue_on_error: true
+                      - wait_template: >-
+                          {%- set ns = namespace(pending=0) -%}
+                          {%- for e in turned_on_fans -%}
+                            {%- if states(e) != 'off' -%}
+                              {%- set ns.pending = ns.pending + 1 -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                          {{ ns.pending == 0 }}
+                        timeout:
+                          seconds: "{{ verify_settle_s }}"
+                        continue_on_timeout: true
+                      - variables:
+                          rollback_retry_list: >-
+                            {%- set ns = namespace(out=[]) -%}
+                            {%- for e in turned_on_fans -%}
+                              {%- if has_value(e) and states(e) != 'off' -%}
+                                {%- set ns.out = ns.out + [e] -%}
+                              {%- endif -%}
+                            {%- endfor -%}
+                            {{ ns.out }}
+                      - if:
+                          - condition: template
+                            alias: Some rolled-back fans did not turn off; re-send once
+                            value_template: "{{ rollback_retry_list | count > 0 }}"
+                        then:
+                          - repeat:
+                              for_each: "{{ rollback_retry_list }}"
+                              sequence:
+                                - action: homeassistant.turn_off
+                                  target:
+                                    entity_id: "{{ repeat.item }}"
+                                  # Warning below logs rollback outcome even if a retry fails.
+                                  continue_on_error: true
+                          - wait_template: >-
+                              {%- set ns = namespace(pending=0) -%}
+                              {%- for e in rollback_retry_list -%}
+                                {%- if states(e) != 'off' -%}
+                                  {%- set ns.pending = ns.pending + 1 -%}
+                                {%- endif -%}
+                              {%- endfor -%}
+                              {{ ns.pending == 0 }}
+                            timeout:
+                              seconds: "{{ verify_settle_s }}"
+                            continue_on_timeout: true
                   - action: system_log.write
                     # Logging failure is non-fatal (assumes system_log is loaded).
                     continue_on_error: true
@@ -958,14 +1106,9 @@ actions:
                       logger: blueprints.co2_ventilation
                       message: >-
                         {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
-                        CO2 Ventilation ({{ who }}) run_state payload ({{ start_payload | length }} chars) exceeds 255-char input_text limit.
-              - action: input_text.set_value
-                target:
-                  entity_id: "{{ run_state_e }}"
-                data:
-                  value: "{{ start_payload }}"
-                # Keep trace and logbook running even if helper write rejects >255 chars.
-                continue_on_error: true
+                        CO2 Ventilation ({{ who }}) failed to persist {{ run_state_e }} (state={{ states(run_state_e) }});
+                        {{ 'turned off newly started fan(s): ' ~ (turned_on_fans | join(', ')) if (turned_on_fans | count > 0) else 'no new fans were started' }}.
+                  - stop: Failed to persist run_state; rolled back newly started fans.
               - action: logbook.log
                 # Logbook failure is non-fatal (assumes logbook integration is loaded).
                 continue_on_error: true

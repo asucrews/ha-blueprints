@@ -199,9 +199,12 @@ class Rig:
             val = str(call.data["value"])
             for e in self.ents(call):
                 self.res.calls.append(("input_text.set_value", e, val))
-                if len(val) > 255:
-                    raise HomeAssistantError("value exceeds max length 255")
+                if len(val) > 255 or self.drop(e, self.bump(e), "set_value"):
+                    raise HomeAssistantError("input_text.set_value failed")
                 st = hass.states.get(e)
+                max_attr = st.attributes.get("max") if st else None
+                if isinstance(max_attr, (int, float)) and not isinstance(max_attr, bool) and max_attr > 0 and len(val) > int(max_attr):
+                    raise HomeAssistantError(f"value exceeds max length {int(max_attr)}")
                 hass.states.async_set(e, val, st.attributes if st else {}, context=call.context)
 
         async def log_write(call):
@@ -544,7 +547,27 @@ async def main():
         this_ctx=Context(id="auto-run-1"),
     )
     assert r_recov.calls == [] and set(r_recov.record["f"]) == {FAN_A, FAN_B}, (r_recov.calls, r_recov.record)
-    ok("fan_change: external turn-off drops ownership without fight; transient recovery kept")
+
+    # Foreign-context off -> on (e.g. slow Z-Wave confirm or context mismatch) keeps ownership and turns off at run_end
+    r_slow_on = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="off", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_two),
+        this_ctx=Context(id="auto-run-1"),
+    )
+    assert r_slow_on.calls == [] and set(r_slow_on.record["f"]) == {FAN_A, FAN_B}, (r_slow_on.calls, r_slow_on.record)
+    r_slow_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=r_slow_on.record),
+        offset_s=1705,
+    )
+    assert r_slow_end.finals[FAN_A] == "off" and r_slow_end.finals[FAN_B] == "off" and r_slow_end.record["f"] == [], (
+        r_slow_end.finals, r_slow_end.record,
+    )
+    ok("fan_change: external turn-off drops ownership without fight; off->on & transient recovery kept")
 
     # 8. Own writes don't trigger fan_change work (both context.id and context.parent_id match)
     own_ctx = Context(id="run-ctx-42")
@@ -583,6 +606,38 @@ async def main():
         states=base_states(co2="1100", run_state="{broken-json"),
     )
     assert r_corrupt.finals[FAN_A] == "on" and r_corrupt.record["r"] == "co2", (r_corrupt.finals, r_corrupt.record)
+
+    # Active record with missing or <=0 `u` is treated as expired on ha_start, manual, and run_end
+    for bad_rec in (
+        {"f": [FAN_A], "r": "co2", "s": now_ts - 100, "n": 0},
+        {"f": [FAN_A], "r": "co2", "s": now_ts - 100, "u": 0, "n": 0},
+        {"f": [FAN_A], "r": "sched", "s": now_ts - 100, "u": -5, "n": 0},
+    ):
+        r_nou_ha = await run(
+            text,
+            full_inputs(in_window=True),
+            trig("ha_start"),
+            states=base_states(fan_a="on", run_state=bad_rec),
+        )
+        assert r_nou_ha.finals[FAN_A] == "off" and r_nou_ha.record["f"] == [], (bad_rec, r_nou_ha.finals, r_nou_ha.record)
+
+    r_nou_man = await run(
+        text,
+        full_inputs(in_window=True),
+        None,
+        states=base_states(fan_a="on", run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 100, "u": 0, "n": 0}),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert r_nou_man.finals[FAN_A] == "off" and r_nou_man.record["f"] == [], (r_nou_man.finals, r_nou_man.record)
+
+    r_nou_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 100, "n": 0}),
+    )
+    assert r_nou_end.finals[FAN_A] == "off" and r_nou_end.record["f"] == [], (r_nou_end.finals, r_nou_end.record)
 
     # Manual run reconciles inside window when idle, does nothing outside window
     r_man_in = await run(
@@ -795,6 +850,12 @@ async def main():
             # run_end template trigger fires when u <= now() and f non-empty
             ("set", RUN_STATE, json.dumps({"f": [FAN_A], "r": "co2", "s": now_ts - 1900, "u": now_ts - 1, "n": 0}), {}),
             ("sleep", 0.02),
+            # Reset to idle so template trigger re-arms (False -> True), then test missing u
+            ("set", RUN_STATE, "", {}),
+            ("sleep", 0.02),
+            # run_end template trigger also fires when f non-empty and u is missing / <= 0
+            ("set", RUN_STATE, json.dumps({"f": [FAN_A], "r": "co2", "s": now_ts - 100, "n": 0}), {}),
+            ("sleep", 0.02),
         ],
     )
     assert fired == [
@@ -804,8 +865,91 @@ async def main():
         ("co2_high", CO2, None),
         ("co2_low", CO2, None),
         ("run_end", RUN_STATE, None),
+        ("run_end", RUN_STATE, None),
     ], f"unexpected fired triggers: {fired}"
     ok("real HA triggers: attribute-only & unavailable fan changes ignored; fan_change, override_off, co2_high, co2_low, run_end fire")
+
+    # 15. Payload size pre-check (>255 / helper max) & set_value failure rollback
+    long_fans = [f"switch.exhaust_ventilation_fan_number_{i}_long_entity" for i in range(1, 7)]
+    long_states = base_states(co2="1100")
+    for lf in long_fans:
+        long_states[lf] = ("off", {}, None)
+    r_over_255 = await run(
+        text,
+        full_inputs(in_window=True, fans=long_fans),
+        trig("co2_high", CO2),
+        states=long_states,
+    )
+    assert r_over_255.calls == [] and all(r_over_255.finals[lf] == "off" for lf in long_fans), r_over_255.calls
+    assert len(r_over_255.logs) == 1 and r_over_255.logs[0]["level"] == "warning" and THIS in r_over_255.logs[0]["message"], r_over_255.logs
+
+    # Smaller helper `max` attribute (e.g. 90) is also respected before any turn_on
+    attr_states = base_states(co2="1100")
+    attr_states[RUN_STATE] = ("", {"max": 90}, None)
+    r_over_attr = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=attr_states,
+    )
+    assert r_over_attr.calls == [] and r_over_attr.finals[FAN_A] == "off" and r_over_attr.finals[FAN_B] == "off", r_over_attr.calls
+    assert len(r_over_attr.logs) == 1 and THIS in r_over_attr.logs[0]["message"], r_over_attr.logs
+
+    # Scheduled extend when adding all fans exceeds helper max: adds only fans that fit, logs skipped, still extends
+    ext_fit_states = base_states(
+        co2="900",
+        fan_a="on",
+        fan_b="off",
+        fan_c="off",
+        run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
+    )
+    # Fits [FAN_A, FAN_B] (~99 chars) but not [FAN_A, FAN_B, FAN_C] (~116 chars)
+    ext_fit_states[RUN_STATE] = (ext_fit_states[RUN_STATE][0], {"max": 105}, None)
+    r_ext_fit = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
+        trig("schedule"),
+        states=ext_fit_states,
+    )
+    assert sends(r_ext_fit, FAN_B, "homeassistant.turn_on") == 1 and sends(r_ext_fit, FAN_C) == 0, r_ext_fit.calls
+    assert set(r_ext_fit.record["f"]) == {FAN_A, FAN_B} and r_ext_fit.record["r"] == "sched", r_ext_fit.record
+    assert len(r_ext_fit.logs) == 1 and FAN_C in r_ext_fit.logs[0]["message"] and THIS in r_ext_fit.logs[0]["message"], r_ext_fit.logs
+
+    # set_value failure after turning fans on: turns back off exactly the fans this run started and logs warning
+    r_set_fail = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100"),
+        drop=dropped(RUN_STATE),
+    )
+    assert sends(r_set_fail, FAN_A, "homeassistant.turn_on") == 1 and sends(r_set_fail, FAN_A, "homeassistant.turn_off") == 1, r_set_fail.calls
+    assert sends(r_set_fail, FAN_B, "homeassistant.turn_on") == 1 and sends(r_set_fail, FAN_B, "homeassistant.turn_off") == 1, r_set_fail.calls
+    assert r_set_fail.finals[FAN_A] == "off" and r_set_fail.finals[FAN_B] == "off", r_set_fail.finals
+    assert r_set_fail.record is None and r_set_fail.logbook == [], (r_set_fail.record, r_set_fail.logbook)
+    assert len(r_set_fail.logs) == 1 and THIS in r_set_fail.logs[0]["message"], r_set_fail.logs
+
+    # Extend where set_value fails: rolls back ONLY newly started FAN_B; leaves previously owned FAN_A and manual FAN_C on
+    r_ext_fail = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
+        trig("schedule"),
+        states=base_states(
+            co2="900",
+            fan_a="on",
+            fan_b="off",
+            fan_c="on",
+            run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
+        ),
+        drop=dropped(RUN_STATE),
+    )
+    assert sends(r_ext_fail, FAN_B, "homeassistant.turn_on") == 1 and sends(r_ext_fail, FAN_B, "homeassistant.turn_off") == 1, r_ext_fail.calls
+    assert sends(r_ext_fail, FAN_A) == 0 and sends(r_ext_fail, FAN_C) == 0, r_ext_fail.calls
+    assert r_ext_fail.finals[FAN_A] == "on" and r_ext_fail.finals[FAN_B] == "off" and r_ext_fail.finals[FAN_C] == "on", r_ext_fail.finals
+    assert r_ext_fail.record["f"] == [FAN_A] and r_ext_fail.logbook == [] and len(r_ext_fail.logs) == 1, (
+        r_ext_fail.record, r_ext_fail.logbook, r_ext_fail.logs,
+    )
+    ok("payload pre-check & set_value rollback: over-limit turns nothing on, extend fits safely, failed write rolls back new fans")
 
     print(f"{count} scenario groups passed")
 
