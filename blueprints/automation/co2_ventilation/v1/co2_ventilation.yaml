@@ -557,8 +557,9 @@ blueprint:
           name: Open-sensor CO2 floor (ppm) (optional)
           description: >
             Minimum CO2 level (ppm) required for open-sensor runs. Set to 0 to
-            disable. When > 0, open starts require co2_sensor >= floor
-            (fail-open if co2_sensor is unavailable/unknown), and active open
+            disable. When > 0, fresh opened runs start at co2_sensor >= floor
+            (automatic starts/restarts require floor + open_co2_floor_band;
+            fail-open if co2_sensor is unavailable/unknown), and active open
             runs stop if CO2 stays below floor for open_co2_floor_for.
           default: 0
           selector:
@@ -569,11 +570,30 @@ blueprint:
               mode: box
               unit_of_measurement: ppm
 
+        open_co2_floor_band:
+          name: Open-sensor CO2 floor band (ppm) (optional)
+          description: >
+            Optional hysteresis band (ppm) added above open_co2_floor for
+            automatic open-sensor starts and restarts (co2_floor_high,
+            ha_start/reload, manual run, override_off, and blocker_released).
+            Fresh opened events still start at >= floor, and active open runs
+            still stop below floor. Set to 0 to disable the band. Ignored when
+            open_co2_floor is 0.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 1000
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
         open_co2_floor_for:
           name: Open-sensor CO2 floor hold duration (optional)
           description: >
             How long CO2 must stay below open_co2_floor (to stop an open run) or
-            at/above open_co2_floor (to restart when idle and still open).
+            at/above open_co2_floor + open_co2_floor_band (to restart when idle
+            and still open).
           default:
             hours: 0
             minutes: 5
@@ -649,6 +669,7 @@ trigger_variables:
   schedule_enabled_tv: !input schedule_enabled
   open_sensors_tv: !input open_sensors
   open_co2_floor_tv: !input open_co2_floor
+  open_co2_floor_band_tv: !input open_co2_floor_band
   run_state_tv: !input run_state
   override_tv: !input automation_override
   blocking_entities_tv: !input blocking_entities
@@ -751,13 +772,17 @@ triggers:
     id: co2_floor_low
     enabled: "{{ has_open_sensors_tv and open_floor_enabled_tv and has_co2_sensor_tv }}"
 
-  # Template trigger enforces >= floor directly (numeric_state `above` rejects Jinja expressions and fails on unavailable init).
+  # Template trigger enforces >= floor + band directly (numeric_state `above` rejects Jinja expressions and fails on unavailable init).
   - trigger: template
     value_template: >-
+      {%- set fl_raw = open_co2_floor_tv -%}
+      {%- set fl = [fl_raw | float(0), 0] | max if ((fl_raw is number and not (fl_raw is boolean)) or (fl_raw is string and is_number(fl_raw))) else 0 -%}
+      {%- set bnd_raw = open_co2_floor_band_tv -%}
+      {%- set bnd = [bnd_raw | float(0), 0] | max if ((bnd_raw is number and not (bnd_raw is boolean)) or (bnd_raw is string and is_number(bnd_raw))) else 0 -%}
       {{ has_value(co2_sensor_e_tv)
          and is_number(states(co2_sensor_e_tv))
          and not (states(co2_sensor_e_tv) is boolean)
-         and (states(co2_sensor_e_tv) | float(0)) >= (open_co2_floor_tv | float(0)) }}
+         and (states(co2_sensor_e_tv) | float(0)) >= (fl + bnd) }}
     for: !input open_co2_floor_for
     id: co2_floor_high
     enabled: "{{ has_open_sensors_tv and open_floor_enabled_tv and has_co2_sensor_tv }}"
@@ -825,6 +850,7 @@ variables:
   open_for_in: !input open_for
   open_max_run_in: !input open_max_run
   open_co2_floor_in: !input open_co2_floor
+  open_co2_floor_band_in: !input open_co2_floor_band
   cooldown_in: !input cooldown
 
   override_raw: !input automation_override
@@ -967,6 +993,16 @@ variables:
 
   open_floor_val: >-
     {%- set raw = open_co2_floor_in -%}
+    {%- if raw is number and not (raw is boolean) -%}
+      {{ [raw | float(0), 0] | max }}
+    {%- elif raw is string and is_number(raw) -%}
+      {{ [raw | float(0), 0] | max }}
+    {%- else -%}
+      0
+    {%- endif -%}
+
+  open_floor_band_val: >-
+    {%- set raw = open_co2_floor_band_in -%}
     {%- if raw is number and not (raw is boolean) -%}
       {{ [raw | float(0), 0] | max }}
     {%- elif raw is string and is_number(raw) -%}
@@ -1965,11 +2001,12 @@ actions:
            and trig_id in ['all_closed', 'ha_start', 'manual'] }}
       effective_x: "{{ 0 if clear_x_now else rec_x }}"
 
+      open_floor_req: "{{ (open_floor_val | float(0)) if trig_id == 'opened' else ((open_floor_val | float(0)) + (open_floor_band_val | float(0))) }}"
       open_floor_ok: >-
-        {{ (open_floor_val <= 0)
+        {{ ((open_floor_val | float(0)) <= 0)
            or (not co2_configured)
            or (not co2_ok)
-           or (co2_num >= open_floor_val) }}
+           or ((co2_num | float(0)) >= (open_floor_req | float(0))) }}
 
       open_sensor_ready: >-
         {%- if not has_open_sensors -%}
