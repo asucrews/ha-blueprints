@@ -107,8 +107,9 @@ blueprint:
         < co2_off_threshold` for `co2_off_for`) stops only `"co2"` runs after
         `min_run`; `window_end` stops only `"co2"` runs (when `window_start !=
         window_end`); `all_closed` (all `open_sensors` not `"on"` for
-        `closed_for`) stops `"open"` runs and clears `x` on any `all_closed`
-        without stopping `"co2"`/`"sched"` runs; `co2_floor_low` (`co2_sensor <
+        `closed_for`, or `ha_start` / `automation_reloaded` / manual when every
+        open sensor is currently not `"on"`) stops `"open"` runs and clears
+        `x` without stopping `"co2"`/`"sched"` runs; `co2_floor_low` (`co2_sensor <
         open_co2_floor` for `open_co2_floor_for`) stops only `"open"` runs and
         does not set `x` (`co2_floor_high` restarts when CO2 returns
         `>= open_co2_floor` for `open_co2_floor_for`). Scheduled runs always
@@ -175,10 +176,13 @@ blueprint:
       • Open-sensor max-run lock (`x`, "spent"): if an `"open"` run stops at
         `run_end` (`open_max_run`) while any configured open sensor is still
         `"on"`, `x` is set to `1` and blocks any new `"open"` start/extend until
-        `all_closed` fires (`x` survives restarts/reloads). If all open sensors
-        were already closed before Home Assistant booted (so no state transition
-        arms `all_closed`), `x` remains set until a sensor opens and closes for
-        `closed_for` (or `ha_start`/`manual` sees `last_changed >= closed_for`).
+        `all_closed` fires (`x` survives restarts/reloads). Because template
+        triggers do not fire when already true at setup and a cold restart resets
+        `last_changed` to boot time, on `ha_start` / `automation_reloaded` /
+        manual run, if every open sensor is currently not `"on"`, `x` is cleared
+        immediately and any active `"open"` run is stopped right away (without
+        waiting for `closed_for`); if any open sensor is `"on"`, both `x` and
+        any active `"open"` run stay as they are.
       • Open-sensor CO2 floor fail-open: when `open_co2_floor > 0` and
         `co2_sensor` is `unavailable`/`unknown` (or not numeric), open-sensor
         starts are allowed (fail-open) so a missing sensor reading never blocks
@@ -819,7 +823,6 @@ variables:
   schedule_dur_in: !input schedule_duration
   open_sensors_raw: !input open_sensors
   open_for_in: !input open_for
-  closed_for_in: !input closed_for
   open_max_run_in: !input open_max_run
   open_co2_floor_in: !input open_co2_floor
   cooldown_in: !input cooldown
@@ -947,19 +950,6 @@ variables:
       {{ [as_timedelta(d).total_seconds(), 0] | max | float }}
     {%- else -%}
       120.0
-    {%- endif -%}
-
-  closed_for_s: >-
-    {%- set d = closed_for_in -%}
-    {%- if d is mapping -%}
-      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
-          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | float }}
-    {%- elif d is number and not (d is boolean) -%}
-      {{ [d | float(0), 0] | max | float }}
-    {%- elif d is string and as_timedelta(d) is not none -%}
-      {{ [as_timedelta(d).total_seconds(), 0] | max | float }}
-    {%- else -%}
-      300.0
     {%- endif -%}
 
   open_max_run_s: >-
@@ -1260,24 +1250,7 @@ actions:
           {%- endif -%}
         {%- endfor -%}
         {{ ns.out }}
-      open_sensors_all_closed_held: >-
-        {%- if not has_open_sensors -%}
-          {{ false }}
-        {%- elif (open_sensors_open | count) > 0 -%}
-          {{ false }}
-        {%- else -%}
-          {%- set ns = namespace(ok=true) -%}
-          {%- for e in open_sensors_list -%}
-            {%- set st = states[e] -%}
-            {%- if st is not none and st.last_changed is defined -%}
-              {%- set lc = as_timestamp(st.last_changed, 0) -%}
-              {%- if (closed_for_s > 0) and (lc <= 0 or ((now_f | float) - lc) < closed_for_s) -%}
-                {%- set ns.ok = false -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endfor -%}
-          {{ ns.ok }}
-        {%- endif -%}
+      open_sensors_all_closed: "{{ has_open_sensors and (open_sensors_open | count == 0) }}"
 
       override_ok_now: "{{ override_e == '' or is_state(override_e, 'off') }}"
       blockers_clear_now: >-
@@ -1965,7 +1938,7 @@ actions:
           {{ '' }}
         {%- elif trig_id == 'run_end' and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
-        {%- elif trig_id == 'all_closed' and rec_r == 'open' and has_open_sensors and (open_sensors_open | count == 0) -%}
+        {%- elif trig_id == 'all_closed' and rec_r == 'open' and open_sensors_all_closed -%}
           all_closed
         {%- elif trig_id == 'co2_floor_low' and rec_r == 'open' and has_open_sensors and (open_floor_val > 0)
                  and co2_configured and co2_ok and co2_num < open_floor_val -%}
@@ -1977,7 +1950,7 @@ actions:
           window_end
         {%- elif trig_id in ['ha_start', 'manual'] and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
-        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and has_open_sensors and open_sensors_all_closed_held -%}
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and open_sensors_all_closed -%}
           all_closed
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
           window_end
@@ -1986,11 +1959,10 @@ actions:
         {%- endif -%}
 
       clear_x_now: >-
-        {{ has_open_sensors
-           and (rec_x == 1)
+        {{ (rec_x == 1)
            and (stop_reason == '')
-           and ((trig_id == 'all_closed' and (open_sensors_open | count == 0))
-                or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed_held)) }}
+           and open_sensors_all_closed
+           and trig_id in ['all_closed', 'ha_start', 'manual'] }}
       effective_x: "{{ 0 if clear_x_now else rec_x }}"
 
       open_floor_ok: >-
@@ -2534,7 +2506,7 @@ actions:
                         CO2 Ventilation ({{ who }}) failed to persist actuation timestamp refresh on {{ trig_id }} for {{ run_state_e }} after retry
                         (state={{ states(run_state_e) }}).
 
-  # 2d. Clear open-sensor spent flag `x` when all_closed (or ha_start/manual after closed_for) runs without stopping an open run.
+  # 2d. Clear open-sensor spent flag `x` when all_closed (or ha_start/manual with all sensors not "on") runs without stopping an open run.
   - if:
       - condition: template
         alias: Clear open-sensor spent flag x
@@ -2985,7 +2957,7 @@ actions:
           stop_new_x: >-
             {%- if not has_open_keys -%}
               0
-            {%- elif stop_reason == 'all_closed' or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed_held) -%}
+            {%- elif stop_reason == 'all_closed' or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed) -%}
               0
             {%- elif stop_reason == 'run_end' and rec_r == 'open' and (open_sensors_open | count > 0) -%}
               1
