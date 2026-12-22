@@ -44,6 +44,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
 | `ups_alerts.yaml` | automation | `v1.1.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
 | `door_open_light.yaml` | automation | `v1.0.0` | `2026.12.1` | [`door_open_light.md`](./door_open_light.md) |
+| `halo_display_sync.yaml` | automation | `v1.0.0` | `2026.12.1` | [`halo_display_sync.md`](./halo_display_sync.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
@@ -191,6 +192,10 @@ This folder contains implementation-focused documentation for the active bluepri
 34. [Door Open Light](./door_open_light.md)
     - Source: `blueprints/automation/door_open_light/v1/door_open_light.yaml`
     - Example: `examples/door_open_light/example_door_open_light_automation.yaml`
+
+35. [Halo Display Sync](./halo_display_sync.md)
+    - Source: `blueprints/automation/halo_display_sync/v1/halo_display_sync.yaml`
+    - Example: `examples/halo_display_sync/example_halo_display_sync_automation.yaml`
 
 ## Script Blueprints
 

@@ -1,0 +1,25 @@
+- id: example_halo_display_sync
+  alias: Example Halo Display Sync
+  description: >-
+    Keep an example device's LED ring and display backlight synced with day/dim
+    levels and an overnight off window.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/halo_display_sync.yaml
+    input:
+      ring_light: light.example_ring
+      screen_light: light.example_screen
+      online_entity: binary_sensor.example_online
+      night_mode_select: select.example_night_mode
+      off_start: "00:00:00"
+      off_end: "06:00:00"
+      dim_enabled: true
+      day_screen_pct: 100
+      day_ring_pct: 50
+      dim_screen_pct: 15
+      dim_ring_pct: 10
+      manual_grace: 10
+      boot_settle: 20
+      tolerance_pct: 2
+      automation_override: input_boolean.example_displays_override
