@@ -1,0 +1,126 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/group_set_state/v1/group_set_state.yaml
+  author: asucrews
+  name: Set group state (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_group_set_state.md for full version history.
+
+    Turns a configured group of entities (`light`, `fan`, `switch`,
+    `input_boolean`) on or off. Can either command every entity unconditionally
+    or act only on entities currently in the opposite state (useful for RF fans
+    and other devices whose on/off code is a power toggle).
+
+    HOW IT WORKS
+      • Reads `entities`, `target_state` (`on` or `off`), and `only_opposite`.
+      • When `only_opposite` is false (default), targets the exact configured
+        `entities` list regardless of current state.
+      • When `only_opposite` is true, filters `entities` to those whose current
+        state matches the opposite state (`off` when turning on; `on` when
+        turning off). Entities that are already at the target state,
+        `unavailable`, or `unknown` are skipped.
+      • If at least one target remains, calls `homeassistant.turn_on` or
+        `homeassistant.turn_off` with `entity_id` set to the target list.
+        If no targets remain, stops cleanly without calling any service.
+      • Runs in `mode: single` (`max_exceeded: silent`) so overlapping runs are
+        dropped harmlessly.
+
+    KNOWN LIMITS (v1.0.0)
+      • With `only_opposite` false, unavailable or already-matching entities
+        remain in the target list passed to `homeassistant.turn_on`/`turn_off`,
+        matching a plain group service call.
+      • With `only_opposite` true, entities in `unavailable` or `unknown` state
+        do not match the opposite state and are skipped.
+  input:
+    general:
+      name: Entities & Target State
+      icon: mdi:toggle-switch
+      description: Entities to control and the desired target state.
+      collapsed: false
+      input:
+        entities:
+          name: Entities
+          description: >
+            One or more `light`, `fan`, `switch`, or `input_boolean` entities to
+            turn on or off.
+          selector:
+            entity:
+              domain:
+                - light
+                - fan
+                - switch
+                - input_boolean
+              multiple: true
+
+        target_state:
+          name: Target state
+          description: >
+            State to command on the target entities (`on` calls
+            `homeassistant.turn_on`; `off` calls `homeassistant.turn_off`).
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: "On"
+                  value: "on"
+                - label: "Off"
+                  value: "off"
+
+    options:
+      name: Filtering (optional)
+      icon: mdi:filter-outline
+      description: Optional opposite-state filter for toggle-controlled devices.
+      collapsed: true
+      input:
+        only_opposite:
+          name: Only act on opposite state (optional)
+          description: >
+            When enabled, only entities currently in the opposite state (`off`
+            when turning on, `on` when turning off) are commanded. Leave off to
+            target every configured entity unconditionally.
+          default: false
+          selector:
+            boolean: {}
+
+# Group set-state calls are idempotent; overlapping runs can be dropped.
+mode: single
+max_exceeded: silent
+
+sequence:
+  - variables:
+      raw_entities: !input entities
+      target_state: !input target_state
+      only_opposite: !input only_opposite
+      entity_list: >-
+        {% set items = [raw_entities] if raw_entities is string else (raw_entities | default([], true)) %}
+        {% set ns = namespace(out=[]) %}
+        {% for item in items %}
+          {% if item is string and (item | trim) != '' %}
+            {% set ns.out = ns.out + [item | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      opposite_state: "{{ 'off' if target_state == 'on' else 'on' }}"
+      targets: >-
+        {% if only_opposite | bool(false) %}
+          {{ entity_list | select('is_state', opposite_state) | list }}
+        {% else %}
+          {{ entity_list }}
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: "{{ target_state in ['on', 'off'] and (targets | count > 0) }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ target_state == 'on' }}"
+        then:
+          - action: homeassistant.turn_on
+            target:
+              entity_id: "{{ targets }}"
+        else:
+          - action: homeassistant.turn_off
+            target:
+              entity_id: "{{ targets }}"

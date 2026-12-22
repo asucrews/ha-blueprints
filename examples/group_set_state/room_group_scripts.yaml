@@ -1,0 +1,30 @@
+script:
+  living_area_lights_off:
+    alias: Living area lights off
+    icon: mdi:lightbulb-group-off
+    description: Turns off all configured living-area lights.
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/group_set_state.yaml
+      input:
+        entities:
+          - light.living_room
+          - light.kitchen
+          - light.hallway
+        target_state: "off"
+        only_opposite: false
+
+  ceiling_fans_off:
+    alias: Ceiling fans off
+    icon: mdi:fan-off
+    description: Turns off only the ceiling fans that are currently on (safe for RF power-toggle fans).
+    use_blueprint:
+      path: YOUR_NAMESPACE/group_set_state.yaml
+      input:
+        entities:
+          - fan.living_room_ceiling_fan
+          - fan.bedroom_ceiling_fan
+          - fan.office_ceiling_fan
+        target_state: "off"
+        only_opposite: true

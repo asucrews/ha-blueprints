@@ -10,3 +10,6 @@ Active script blueprints.
 
 2. [`hair_ceiling_fan_send/`](hair_ceiling_fan_send/README.md) — HAIR Ceiling Fan Send (v1)
    - Sends HAIR ceiling fan and fan-light button presses with main-then-backup transmitter fallback and failure notifications.
+
+3. [`group_set_state/`](group_set_state/README.md) — Set group state (v1)
+   - Turns a group of `light`, `fan`, `switch`, or `input_boolean` entities on or off, with optional opposite-state filtering for toggle-controlled devices.

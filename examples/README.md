@@ -51,6 +51,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - HAIR handheld remote state-sync automation example (HAIR Ceiling Fan Remote Sync v1 blueprint).
 - `co2_ventilation/`
   - Bedroom CO2 ventilation automation and `input_text` run-state helper example (CO2 Ventilation v1 blueprint).
+- `group_set_state/`
+  - Group light/fan on/off script examples with optional opposite-state filtering (Set group state v1 blueprint).
 
 ### Switches and remotes
 
