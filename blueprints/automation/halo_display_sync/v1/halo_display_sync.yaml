@@ -1,0 +1,1027 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/halo_display_sync/v1/halo_display_sync.yaml
+  author: asucrews
+  name: Halo Display Sync (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_halo_display_sync.md for full version history.
+
+    Keeps a display device's LED ring and screen backlight in sync with a
+    daily off window and day/dim levels, restores them after reboots or Home
+    Assistant restarts, and corrects manual changes after a grace period.
+
+    HOW IT WORKS
+      • Desired state is computed from the current time:
+          1. Off window (`off_start` to `off_end`, crosses midnight when
+             `start > end`; `start == end` disables the off window) → both
+             lights `off`.
+          2. Else dim period (`dim_enabled` ON, and `dim_entity` ON when set or
+             `sun.sun` is `below_horizon` when empty) → both lights `on` at
+             `dim_ring_pct` and `dim_screen_pct`.
+          3. Else → both lights `on` at `day_ring_pct` and `day_screen_pct`.
+      • Reconciles on `off_start`, `off_end`, `dim_change`, Home Assistant
+        start / automation reload (`ha_start`), device or light return from
+        unavailable/unknown (`device_back`), `manual_change` (state or
+        brightness held for `manual_grace`), override turning off
+        (`override_off`), blocker release (`blocker_released`), and manual runs.
+      • Boot/connect settle: waits until `online_entity` (or both lights when
+        omitted) has been available for `boot_settle` (computed from
+        `last_changed` so a restarted run does not extend the wait). If the
+        online sensor or either light is `unavailable`/`unknown` (or the online
+        sensor is `off`), the run stops cleanly as a no-op.
+      • Firmware night mode select (optional `night_mode_select`): when set,
+        reconcile sets it to `Off` if it is not already `Off` (skipped if the
+        `Off` option is missing or unavailable).
+      • Writes only lights that are off target (wrong on/off state, or
+        brightness outside `tolerance_pct`). Sends `light.turn_on` with
+        `brightness_pct` only (or `light.turn_off` for off), so ring colour
+        and effect are never modified.
+      • Loop avoidance: `manual_change` triggers only on state or brightness
+        (ignoring `rgb_color` updates) and passes the top-level condition only
+        if the triggering light is still off target.
+      • `mode: restart` (latest wins): every run recomputes desired state from
+        `now()`, so a newer event replacing an older run is always correct.
+      • Verify and retry: records every sent command (`select.select_option`,
+        `light.turn_off`, `light.turn_on`), waits up to 5 s, then re-sends
+        only writes that did not take (state unchanged since the send and
+        still off target), up to 4 sends 60 s apart. Drops entries whose
+        target changed or controls blocked, and writes one `system_log.write`
+        warning (logger `blueprints.halo_display_sync`) if anything is still
+        off target after the last send.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → automation does nothing at all. Reconciles
+         when turned OFF (`on` → `off`).
+      2. Blocking Entities (any ON) → holds all commands. Reconciles when the
+         last blocker turns OFF.
+      3. Extra Conditions → optional user conditions checked before acting.
+
+    KNOWN LIMITS (v1.0.0)
+      • Schedule times and levels are static inputs (helper overrides are not
+        supported in v1.0.0).
+      • Respect-others (`context.parent_id` deferral) is intentionally omitted
+        because correcting manual or external changes back to the schedule is
+        this blueprint's purpose; use `automation_override` or
+        `blocking_entities` to pause sync temporarily.
+      • `manual_change` ignores `unavailable`/`unknown` transitions so device
+        reboots go through `device_back` and `boot_settle`.
+      • If a device refreshes state attributes without changing brightness/state
+        after a failed write, verification treats the entity as changed and
+        stops retrying.
+
+  input:
+    targets:
+      name: Devices & Entities
+      icon: mdi:monitor-shimmer
+      description: Ring and screen lights plus optional online sensor and night mode select.
+      collapsed: false
+      input:
+        ring_light:
+          name: LED ring light
+          description: >
+            Light entity for the LED ring. Only on/off state and brightness_pct
+            are written; colour and effect are never touched.
+          selector:
+            entity:
+              domain: light
+
+        screen_light:
+          name: Display backlight light
+          description: >
+            Light entity for the display backlight. Managed for on/off state
+            and brightness_pct.
+          selector:
+            entity:
+              domain: light
+
+        online_entity:
+          name: Online sensor (optional)
+          description: >
+            Optional connectivity binary_sensor for the device. Triggers
+            reconcile when turning on and supplies last_changed for boot_settle.
+            Leave empty to use both lights' availability and last_changed.
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+
+        night_mode_select:
+          name: Firmware night mode select (optional)
+          description: >
+            Optional firmware Night Mode select entity. When set, reconcile
+            sets it to "Off" whenever it is not already "Off" (skipped if the
+            entity is unavailable or lacks an "Off" option). Leave empty if unused.
+          default: []
+          selector:
+            entity:
+              domain: select
+
+    schedule_and_levels:
+      name: Schedule & Levels
+      icon: mdi:clock-outline
+      description: Daily off window, dim period source, and day/dim brightness percentages.
+      collapsed: false
+      input:
+        off_start:
+          name: Off window start
+          description: >
+            Time of day when both lights turn off. Set equal to off_end to
+            disable the off window.
+          default: "00:00:00"
+          selector:
+            time: {}
+
+        off_end:
+          name: Off window end
+          description: >
+            Time of day when the off window ends and lights return to dim or
+            day levels. Set equal to off_start to disable the off window.
+          default: "06:00:00"
+          selector:
+            time: {}
+
+        dim_enabled:
+          name: Enable dim period
+          description: >
+            When ON, uses dim levels during the dim period (outside the off
+            window). When OFF, uses day levels whenever outside the off window.
+          default: true
+          selector:
+            boolean: {}
+
+        dim_entity:
+          name: Dim period entity (optional)
+          description: >
+            Optional binary_sensor that marks the dim period when ON. Leave
+            empty to dim whenever sun.sun is below_horizon.
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+
+        day_screen_pct:
+          name: Day screen brightness (%)
+          description: Target screen backlight brightness % during the day period.
+          default: 100
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+        day_ring_pct:
+          name: Day ring brightness (%)
+          description: Target LED ring brightness % during the day period.
+          default: 50
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+        dim_screen_pct:
+          name: Dim screen brightness (%)
+          description: Target screen backlight brightness % during the dim period.
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+        dim_ring_pct:
+          name: Dim ring brightness (%)
+          description: Target LED ring brightness % during the dim period.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+    timing_and_tolerance:
+      name: Timing & Tolerance (optional)
+      icon: mdi:tune
+      description: Manual grace period, boot/connect settle time, and brightness tolerance.
+      collapsed: true
+      input:
+        manual_grace:
+          name: Manual change grace (seconds)
+          description: >
+            Seconds a manual state or brightness change must hold before being
+            corrected back to the desired setting.
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 300
+              step: 1
+              mode: slider
+              unit_of_measurement: s
+
+        boot_settle:
+          name: Boot / connect settle (seconds)
+          description: >
+            Minimum seconds the online sensor (or both lights when omitted)
+            must have been available before sending commands, measured from
+            last_changed.
+          default: 20
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 1
+              mode: slider
+              unit_of_measurement: s
+
+        tolerance_pct:
+          name: Brightness tolerance (%)
+          description: >
+            Skip light commands when brightness is already within +/- this
+            percentage of the target.
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 15
+              step: 1
+              mode: slider
+              unit_of_measurement: "%"
+
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, the automation does nothing at all
+            and reconciles when turned OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_booleans or binary_sensors. While any is ON, all
+            device commands are held; reconciles when the last one turns OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: Optional additional conditions checked before acting.
+          default: []
+          selector:
+            condition: {}
+
+# restart (latest wins): every run recomputes desired state from now(), so a newer event replacing an older run is always correct.
+mode: restart
+
+trigger_variables:
+  dim_enabled_tv: !input dim_enabled
+  dim_entity_tv: !input dim_entity
+  online_entity_tv: !input online_entity
+  automation_override_tv: !input automation_override
+  blocking_entities_tv: !input blocking_entities
+
+  has_dim_entity_tv: >-
+    {{ (dim_entity_tv is string and (dim_entity_tv | trim | length > 0))
+       or (dim_entity_tv is iterable and dim_entity_tv is not string
+           and (dim_entity_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+  has_online_entity_tv: >-
+    {{ (online_entity_tv is string and (online_entity_tv | trim | length > 0))
+       or (online_entity_tv is iterable and online_entity_tv is not string
+           and (online_entity_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+  has_override_tv: >-
+    {{ (automation_override_tv is string and (automation_override_tv | trim | length > 0))
+       or (automation_override_tv is iterable and automation_override_tv is not string
+           and (automation_override_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+  has_blockers_tv: >-
+    {{ (blocking_entities_tv is string and (blocking_entities_tv | trim | length > 0))
+       or (blocking_entities_tv is iterable and blocking_entities_tv is not string
+           and (blocking_entities_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+
+triggers:
+  - trigger: time
+    at: !input off_start
+    id: off_start
+
+  - trigger: time
+    at: !input off_end
+    id: off_end
+
+  # Restrict to horizon states so elevation/azimuth updates never fire dim_change.
+  - trigger: state
+    entity_id: sun.sun
+    to:
+      - below_horizon
+      - above_horizon
+    not_from:
+      - unavailable
+      - unknown
+    id: dim_change
+    enabled: "{{ (dim_enabled_tv | bool(true)) and not has_dim_entity_tv }}"
+
+  - trigger: state
+    entity_id: !input dim_entity
+    to:
+      - "on"
+      - "off"
+    not_from:
+      - unavailable
+      - unknown
+    id: dim_change
+    enabled: "{{ (dim_enabled_tv | bool(true)) and has_dim_entity_tv }}"
+
+  - trigger: homeassistant
+    event: start
+    id: ha_start
+
+  - trigger: event
+    event_type: automation_reloaded
+    id: ha_start
+
+  - trigger: state
+    entity_id: !input online_entity
+    to: "on"
+    id: device_back
+    enabled: "{{ has_online_entity_tv }}"
+
+  - trigger: state
+    entity_id:
+      - !input ring_light
+      - !input screen_light
+    from:
+      - unavailable
+      - unknown
+    not_to:
+      - unavailable
+      - unknown
+    id: device_back
+
+  # Watch state and brightness only (not rgb_color/effect); ignore unavailable/unknown transitions.
+  - trigger: state
+    entity_id:
+      - !input ring_light
+      - !input screen_light
+    not_from:
+      - unavailable
+      - unknown
+    not_to:
+      - unavailable
+      - unknown
+    for:
+      seconds: !input manual_grace
+    id: manual_change
+
+  - trigger: state
+    entity_id: !input ring_light
+    attribute: brightness
+    not_from:
+      - unavailable
+      - unknown
+      - null
+    not_to:
+      - unavailable
+      - unknown
+      - null
+    for:
+      seconds: !input manual_grace
+    id: manual_change
+
+  - trigger: state
+    entity_id: !input screen_light
+    attribute: brightness
+    not_from:
+      - unavailable
+      - unknown
+      - null
+    not_to:
+      - unavailable
+      - unknown
+      - null
+    for:
+      seconds: !input manual_grace
+    id: manual_change
+
+  - trigger: state
+    entity_id: !input automation_override
+    from: "on"
+    to: "off"
+    id: override_off
+    enabled: "{{ has_override_tv }}"
+
+  - trigger: state
+    entity_id: !input blocking_entities
+    to: "off"
+    not_from:
+      - unavailable
+      - unknown
+    id: blocker_released
+    enabled: "{{ has_blockers_tv }}"
+
+variables:
+  ring_light_e: !input ring_light
+  screen_light_e: !input screen_light
+  online_entity_raw: !input online_entity
+  night_mode_select_raw: !input night_mode_select
+
+  off_start_in: !input off_start
+  off_end_in: !input off_end
+  dim_enabled_in: !input dim_enabled
+  dim_entity_raw: !input dim_entity
+
+  day_screen_pct_in: !input day_screen_pct
+  day_ring_pct_in: !input day_ring_pct
+  dim_screen_pct_in: !input dim_screen_pct
+  dim_ring_pct_in: !input dim_ring_pct
+
+  boot_settle_s: !input boot_settle
+  tol: !input tolerance_pct
+
+  override_raw: !input automation_override
+  blocking_entities: !input blocking_entities
+
+  # Verify/retry timing (constants, not inputs, so tests can shorten them):
+  # same values as light_brightness_window (4 sends, 60 s apart, 5 s initial settle).
+  verify_max_sends: 4
+  verify_settle_s: 5
+  verify_interval_s: 60
+
+  # Normalize optional single-entity inputs (accept both [] / list and "" / string).
+  online_entity_e: >-
+    {%- set x = online_entity_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+
+  night_mode_select_e: >-
+    {%- set x = night_mode_select_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+
+  dim_entity_e: >-
+    {%- set x = dim_entity_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+
+  override_e: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+
+  day_screen_pct_val: "{{ [[day_screen_pct_in | float(100) | round, 1] | max, 100] | min }}"
+  day_ring_pct_val: "{{ [[day_ring_pct_in | float(50) | round, 1] | max, 100] | min }}"
+  dim_screen_pct_val: "{{ [[dim_screen_pct_in | float(15) | round, 1] | max, 100] | min }}"
+  dim_ring_pct_val: "{{ [[dim_ring_pct_in | float(10) | round, 1] | max, 100] | min }}"
+
+  off_start_hms: >-
+    {%- set p = (off_start_in | default('00:00:00', true) | string | trim).split(':') -%}
+    {{ ('%02d:%02d:%02d' | format(p[0] | int(0), p[1] | int(0), (p[2] | int(0) if p | length >= 3 else 0)))
+       if p | length >= 2 else '00:00:00' }}
+
+  off_end_hms: >-
+    {%- set p = (off_end_in | default('06:00:00', true) | string | trim).split(':') -%}
+    {{ ('%02d:%02d:%02d' | format(p[0] | int(0), p[1] | int(0), (p[2] | int(0) if p | length >= 3 else 0)))
+       if p | length >= 2 else '06:00:00' }}
+
+  off_window_enabled: "{{ off_start_hms != off_end_hms }}"
+
+  now_hms: "{{ now().strftime('%H:%M:%S') }}"
+
+  in_off_window: >-
+    {{ off_window_enabled
+       and (
+         (off_start_hms < off_end_hms and off_start_hms <= now_hms and now_hms < off_end_hms)
+         or (off_start_hms > off_end_hms and (now_hms >= off_start_hms or now_hms < off_end_hms))
+       ) }}
+
+  is_dim: >-
+    {{ (dim_enabled_in | bool(true))
+       and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
+
+  desired_state: "{{ 'off' if in_off_window else 'on' }}"
+  desired_ring_pct: "{{ 0 if in_off_window else ((dim_ring_pct_val | int) if is_dim else (day_ring_pct_val | int)) }}"
+  desired_screen_pct: "{{ 0 if in_off_window else ((dim_screen_pct_val | int) if is_dim else (day_screen_pct_val | int)) }}"
+
+  trig_id: "{{ trigger.id if (trigger is defined and trigger.id is defined) else 'manual' }}"
+  trig_entity: "{{ trigger.entity_id if (trigger is defined and trigger.entity_id is defined) else '' }}"
+
+  override_ok: "{{ override_e == '' or is_state(override_e, 'off') }}"
+  blockers_clear: >-
+    {{ (blocking_entities | default([], true) | expand)
+       | selectattr('state', 'eq', 'on') | list | count == 0 }}
+
+  # Loop avoidance: manual_change only passes if the triggering light is still off target.
+  manual_change_off_target: >-
+    {%- if trig_id != 'manual_change' -%}
+      true
+    {%- elif trig_entity not in [ring_light_e, screen_light_e] or not has_value(trig_entity) -%}
+      false
+    {%- elif trigger is defined and trigger.from_state is defined and trigger.from_state is not none
+             and trigger.from_state.state in ['unavailable', 'unknown'] -%}
+      false
+    {%- elif trigger is defined and trigger.to_state is defined and trigger.to_state is not none
+             and trigger.to_state.state in ['unavailable', 'unknown'] -%}
+      false
+    {%- elif desired_state == 'off' -%}
+      {{ states(trig_entity) != 'off' }}
+    {%- else -%}
+      {%- set tgt = (desired_ring_pct | int) if trig_entity == ring_light_e else (desired_screen_pct | int) -%}
+      {%- set br = state_attr(trig_entity, 'brightness') -%}
+      {%- if states(trig_entity) != 'on' -%}
+        true
+      {%- elif is_number(br) and not (br is boolean) -%}
+        {%- set cur_pct = ((br | float) / 2.55) | round -%}
+        {{ ((cur_pct | int) - tgt) | abs > (tol | int) }}
+      {%- else -%}
+        true
+      {%- endif -%}
+    {%- endif -%}
+
+conditions:
+  - condition: template
+    alias: Automation override is not active
+    value_template: "{{ override_ok }}"
+  - condition: template
+    alias: No blocking entity is active
+    value_template: "{{ blockers_clear }}"
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+  - condition: template
+    alias: Manual change is still off target (loop avoidance)
+    value_template: "{{ trig_id != 'manual_change' or manual_change_off_target }}"
+
+actions:
+  - variables:
+      hds_sent: []
+      hds_pending: []
+      hds_resent: 0
+      hds_still: []
+      hds_pass: 0
+      override_ok_pre: "{{ override_e == '' or is_state(override_e, 'off') }}"
+      blockers_clear_pre: >-
+        {{ (blocking_entities | default([], true) | expand)
+           | selectattr('state', 'eq', 'on') | list | count == 0 }}
+      online_ok_pre: "{{ online_entity_e == '' or is_state(online_entity_e, 'on') }}"
+      lights_avail_pre: "{{ has_value(ring_light_e) and has_value(screen_light_e) }}"
+      # Compute remaining settle from last_changed so a restarted run never extends boot_settle.
+      settle_remaining_s: >-
+        {%- set settle = boot_settle_s | float(20) -%}
+        {%- if settle <= 0 or not online_ok_pre or not lights_avail_pre -%}
+          0
+        {%- elif online_entity_e != '' -%}
+          {%- set st = states[online_entity_e] -%}
+          {%- if st is not none and st.last_changed is not none -%}
+            {{ [0, settle - (as_timestamp(now()) - as_timestamp(st.last_changed))] | max }}
+          {%- else -%}
+            0
+          {%- endif -%}
+        {%- else -%}
+          {%- set sr = states[ring_light_e] -%}
+          {%- set ss = states[screen_light_e] -%}
+          {%- if sr is not none and sr.last_changed is not none and ss is not none and ss.last_changed is not none -%}
+            {%- set newest_lc = [as_timestamp(sr.last_changed), as_timestamp(ss.last_changed)] | max -%}
+            {{ [0, settle - (as_timestamp(now()) - newest_lc)] | max }}
+          {%- else -%}
+            0
+          {%- endif -%}
+        {%- endif -%}
+
+  - if:
+      - condition: template
+        alias: Automation override is active
+        value_template: "{{ not override_ok_pre }}"
+    then:
+      - stop: Automation override is active; no-op.
+
+  - if:
+      - condition: template
+        alias: Blocking entity is active
+        value_template: "{{ not blockers_clear_pre }}"
+    then:
+      - stop: Blocking entity is active; no-op.
+
+  - if:
+      - condition: template
+        alias: Device online sensor or light is unavailable
+        value_template: "{{ not online_ok_pre or not lights_avail_pre }}"
+    then:
+      - stop: Online sensor or light is unavailable/unknown/offline; no-op.
+
+  - if:
+      - condition: template
+        alias: Wait remaining boot/connect settle time
+        value_template: "{{ (settle_remaining_s | float(0)) > 0 }}"
+    then:
+      - delay:
+          seconds: "{{ (settle_remaining_s | float(0)) | round(3) }}"
+
+  # Re-evaluate controls, availability, and desired state fresh after settle.
+  - variables:
+      override_ok_now: "{{ override_e == '' or is_state(override_e, 'off') }}"
+      blockers_clear_now: >-
+        {{ (blocking_entities | default([], true) | expand)
+           | selectattr('state', 'eq', 'on') | list | count == 0 }}
+      online_ok_now: "{{ online_entity_e == '' or is_state(online_entity_e, 'on') }}"
+      lights_avail_now: "{{ has_value(ring_light_e) and has_value(screen_light_e) }}"
+      now_hms_post: "{{ now().strftime('%H:%M:%S') }}"
+      in_off_window_now: >-
+        {{ off_window_enabled
+           and (
+             (off_start_hms < off_end_hms and off_start_hms <= now_hms_post and now_hms_post < off_end_hms)
+             or (off_start_hms > off_end_hms and (now_hms_post >= off_start_hms or now_hms_post < off_end_hms))
+           ) }}
+      is_dim_now: >-
+        {{ (dim_enabled_in | bool(true))
+           and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
+      desired_state_now: "{{ 'off' if in_off_window_now else 'on' }}"
+      desired_ring_pct_now: >-
+        {{ 0 if in_off_window_now else ((dim_ring_pct_val | int) if is_dim_now else (day_ring_pct_val | int)) }}
+      desired_screen_pct_now: >-
+        {{ 0 if in_off_window_now else ((dim_screen_pct_val | int) if is_dim_now else (day_screen_pct_val | int)) }}
+
+  - if:
+      - condition: template
+        alias: Automation override became active during settle
+        value_template: "{{ not override_ok_now }}"
+    then:
+      - stop: Automation override became active; no-op.
+
+  - if:
+      - condition: template
+        alias: Blocking entity became active during settle
+        value_template: "{{ not blockers_clear_now }}"
+    then:
+      - stop: Blocking entity became active; no-op.
+
+  - if:
+      - condition: template
+        alias: Device or light became unavailable during settle
+        value_template: "{{ not online_ok_now or not lights_avail_now }}"
+    then:
+      - stop: Online sensor or light unavailable/offline after settle; no-op.
+
+  # Log disabled off-window in trace; off_start/off_end stops as no-op, while other triggers still reconcile day/dim.
+  - if:
+      - condition: template
+        alias: Off window is disabled (off_start equals off_end)
+        value_template: "{{ not off_window_enabled }}"
+    then:
+      - if:
+          - condition: template
+            alias: Off window boundary trigger while off window disabled
+            value_template: "{{ trig_id in ['off_start', 'off_end'] }}"
+        then:
+          - stop: Off window disabled (off_start equals off_end); no-op.
+        else:
+          - variables:
+              hds_off_window_note: "Off window disabled (off_start equals off_end)"
+
+  # 1. Optional firmware night mode select -> keep at Off.
+  - if:
+      - condition: template
+        alias: Firmware night mode select is configured
+        value_template: "{{ night_mode_select_e != '' }}"
+    then:
+      - variables:
+          nm_options: "{{ state_attr(night_mode_select_e, 'options') }}"
+          nm_has_off: >-
+            {{ has_value(night_mode_select_e)
+               and nm_options is iterable and nm_options is not string
+               and 'Off' in nm_options }}
+          nm_needs_set: "{{ nm_has_off and states(night_mode_select_e) != 'Off' }}"
+      - if:
+          - condition: template
+            alias: Night mode select has Off option and is not Off
+            value_template: "{{ nm_needs_set }}"
+        then:
+          - variables:
+              hds_ts: "{{ as_timestamp(now()) }}"
+          - action: select.select_option
+            target:
+              entity_id: "{{ night_mode_select_e }}"
+            data:
+              option: "Off"
+            # A failed select write must not abort light reconciliation; verify/retry will re-send it.
+            continue_on_error: true
+          - variables:
+              hds_sent: >-
+                {{ hds_sent + [{'e': night_mode_select_e, 'k': 'select', 't': 'Off', 'pct': 0,
+                                'role': 'select', 'ts': hds_ts, 'n': 1}] }}
+        else:
+          - if:
+              - condition: template
+                alias: Night mode select skipped (unavailable or missing Off option)
+                value_template: "{{ not nm_has_off }}"
+            then:
+              - variables:
+                  hds_night_mode_note: "Night mode select skipped (unavailable or missing Off option)"
+
+  # 2. Reconcile ring and screen lights (only writes lights that are off target).
+  - repeat:
+      for_each:
+        - entity: "{{ ring_light_e }}"
+          role: ring
+          pct: "{{ desired_ring_pct_now | int }}"
+        - entity: "{{ screen_light_e }}"
+          role: screen
+          pct: "{{ desired_screen_pct_now | int }}"
+      sequence:
+        - variables:
+            tgt_entity: "{{ repeat.item.entity }}"
+            tgt_role: "{{ repeat.item.role }}"
+            tgt_pct: "{{ repeat.item.pct | int }}"
+            override_ok_step: "{{ override_e == '' or is_state(override_e, 'off') }}"
+            blockers_clear_step: >-
+              {{ (blocking_entities | default([], true) | expand)
+                 | selectattr('state', 'eq', 'on') | list | count == 0 }}
+            avail_ok_step: "{{ (online_entity_e == '' or is_state(online_entity_e, 'on')) and has_value(tgt_entity) }}"
+            cur_state: "{{ states(tgt_entity) }}"
+            br: "{{ state_attr(tgt_entity, 'brightness') }}"
+            cur_pct: >-
+              {{ ((br | float) / 2.55) | round
+                 if (is_number(br) and not (br is boolean)) else '' }}
+            at_target: >-
+              {%- if desired_state_now == 'off' -%}
+                {{ cur_state == 'off' }}
+              {%- else -%}
+                {{ cur_state == 'on'
+                   and is_number(cur_pct)
+                   and ((cur_pct | int) - (tgt_pct | int)) | abs <= (tol | int) }}
+              {%- endif -%}
+        - if:
+            - condition: template
+              value_template: "{{ override_ok_step and blockers_clear_step and avail_ok_step and not at_target }}"
+          then:
+            - variables:
+                hds_ts: "{{ as_timestamp(now()) }}"
+            - if:
+                - condition: template
+                  value_template: "{{ desired_state_now == 'off' }}"
+              then:
+                - action: light.turn_off
+                  target:
+                    entity_id: "{{ tgt_entity }}"
+                  # A failed write must not stop the run; the end-of-run verify re-sends it.
+                  continue_on_error: true
+                - variables:
+                    hds_sent: >-
+                      {{ hds_sent + [{'e': tgt_entity, 'k': 'light_off', 't': 'off', 'pct': 0,
+                                      'role': tgt_role, 'ts': hds_ts, 'n': 1}] }}
+              else:
+                - action: light.turn_on
+                  target:
+                    entity_id: "{{ tgt_entity }}"
+                  data:
+                    brightness_pct: "{{ tgt_pct | int }}"
+                  # A failed write must not stop the run; the end-of-run verify re-sends it.
+                  continue_on_error: true
+                - variables:
+                    hds_sent: >-
+                      {{ hds_sent + [{'e': tgt_entity, 'k': 'light_on', 't': 'on', 'pct': tgt_pct | int,
+                                      'role': tgt_role, 'ts': hds_ts, 'n': 1}] }}
+
+  # 3. Verify recorded writes and re-send only what did not take.
+  - if:
+      - condition: template
+        alias: Some writes were recorded
+        value_template: "{{ hds_sent | count > 0 }}"
+    then:
+      - repeat:
+          sequence:
+            # Early exit: a run whose writes all took does not wait out the settle.
+            - wait_template: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for x in hds_sent -%}
+                  {%- set cur = states(x.e) -%}
+                  {%- set st = states[x.e] -%}
+                  {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                    {%- if x.k == 'select' -%}
+                      {%- if cur != 'Off' -%}
+                        {%- set ns.out = ns.out + [x] -%}
+                      {%- endif -%}
+                    {%- elif x.k == 'light_off' -%}
+                      {%- if cur != 'off' -%}
+                        {%- set ns.out = ns.out + [x] -%}
+                      {%- endif -%}
+                    {%- else -%}
+                      {%- set br = state_attr(x.e, 'brightness') -%}
+                      {%- set off_br = not is_number(br) or (br is boolean)
+                            or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                      {%- if cur != 'on' or off_br -%}
+                        {%- set ns.out = ns.out + [x] -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out | count == 0 }}
+              timeout:
+                seconds: "{{ verify_settle_s }}"
+              continue_on_timeout: true
+            - variables:
+                hds_resent: 0
+                hds_still: []
+                hds_pass: "{{ repeat.index }}"
+                hds_pending: >-
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for x in hds_sent -%}
+                    {%- set cur = states(x.e) -%}
+                    {%- set st = states[x.e] -%}
+                    {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                      {%- if x.k == 'select' -%}
+                        {%- if cur != 'Off' -%}
+                          {%- set ns.out = ns.out + [x] -%}
+                        {%- endif -%}
+                      {%- elif x.k == 'light_off' -%}
+                        {%- if cur != 'off' -%}
+                          {%- set ns.out = ns.out + [x] -%}
+                        {%- endif -%}
+                      {%- else -%}
+                        {%- set br = state_attr(x.e, 'brightness') -%}
+                        {%- set off_br = not is_number(br) or (br is boolean)
+                              or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                        {%- if cur != 'on' or off_br -%}
+                          {%- set ns.out = ns.out + [x] -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+            - if:
+                - condition: template
+                  alias: Something is still off target
+                  value_template: "{{ hds_pending | count > 0 }}"
+              then:
+                # The last pass only re-checks (no send), so the warning never lists an entry that no longer applies.
+                - if:
+                    - condition: template
+                      value_template: "{{ hds_pass < verify_max_sends }}"
+                  then:
+                    - delay:
+                        seconds: "{{ verify_interval_s - verify_settle_s }}"
+                - repeat:
+                    for_each: "{{ hds_pending }}"
+                    sequence:
+                      # Re-read everything live before EACH send; drop entries that changed or no longer apply.
+                      - variables:
+                          hds_item: "{{ repeat.item }}"
+                          hds_now_hms: "{{ now().strftime('%H:%M:%S') }}"
+                          hds_in_off_window: >-
+                            {{ off_window_enabled
+                               and (
+                                 (off_start_hms < off_end_hms and off_start_hms <= hds_now_hms and hds_now_hms < off_end_hms)
+                                 or (off_start_hms > off_end_hms and (hds_now_hms >= off_start_hms or hds_now_hms < off_end_hms))
+                               ) }}
+                          hds_is_dim: >-
+                            {{ (dim_enabled_in | bool(true))
+                               and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
+                          hds_desired_state: "{{ 'off' if hds_in_off_window else 'on' }}"
+                          hds_live_ring_pct: >-
+                            {{ 0 if hds_in_off_window else ((dim_ring_pct_val | int) if hds_is_dim else (day_ring_pct_val | int)) }}
+                          hds_live_screen_pct: >-
+                            {{ 0 if hds_in_off_window else ((dim_screen_pct_val | int) if hds_is_dim else (day_screen_pct_val | int)) }}
+                          hds_override_ok: "{{ override_e == '' or is_state(override_e, 'off') }}"
+                          hds_blockers_clear: >-
+                            {{ (blocking_entities | default([], true) | expand)
+                               | selectattr('state', 'eq', 'on') | list | count == 0 }}
+                          hds_avail_ok: >-
+                            {{ (online_entity_e == '' or is_state(online_entity_e, 'on'))
+                               and has_value(ring_light_e) and has_value(screen_light_e) }}
+                          hds_ok: >-
+                            {%- set x = hds_item -%}
+                            {%- set cur = states(x.e) -%}
+                            {%- set st = states[x.e] -%}
+                            {%- set unchanged = has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                            {%- if x.k == 'select' -%}
+                              {%- set opts = state_attr(x.e, 'options') -%}
+                              {%- set off_target = cur != 'Off' and opts is iterable and opts is not string and 'Off' in opts -%}
+                              {%- set target_matches = true -%}
+                            {%- elif x.k == 'light_off' -%}
+                              {%- set off_target = cur != 'off' -%}
+                              {%- set target_matches = hds_desired_state == 'off' -%}
+                            {%- else -%}
+                              {%- set br = state_attr(x.e, 'brightness') -%}
+                              {%- set off_br = not is_number(br) or (br is boolean)
+                                    or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                              {%- set off_target = cur != 'on' or off_br -%}
+                              {%- set live_pct = (hds_live_ring_pct | int) if x.role == 'ring' else (hds_live_screen_pct | int) -%}
+                              {%- set target_matches = hds_desired_state == 'on' and live_pct == (x.pct | int) -%}
+                            {%- endif -%}
+                            {{ unchanged and off_target and hds_override_ok and hds_blockers_clear and hds_avail_ok and target_matches }}
+                      - if:
+                          - condition: template
+                            value_template: "{{ hds_ok }}"
+                        then:
+                          - if:
+                              - condition: template
+                                value_template: "{{ hds_pass < verify_max_sends }}"
+                            then:
+                              - variables:
+                                  hds_ts: "{{ as_timestamp(now()) }}"
+                              - choose:
+                                  - conditions:
+                                      - condition: template
+                                        value_template: "{{ hds_item.k == 'select' }}"
+                                    sequence:
+                                      - action: select.select_option
+                                        target:
+                                          entity_id: "{{ hds_item.e }}"
+                                        data:
+                                          option: "Off"
+                                        # A failed re-send is checked again by the next pass.
+                                        continue_on_error: true
+                                  - conditions:
+                                      - condition: template
+                                        value_template: "{{ hds_item.k == 'light_off' }}"
+                                    sequence:
+                                      - action: light.turn_off
+                                        target:
+                                          entity_id: "{{ hds_item.e }}"
+                                        # A failed re-send is checked again by the next pass.
+                                        continue_on_error: true
+                                default:
+                                  - action: light.turn_on
+                                    target:
+                                      entity_id: "{{ hds_item.e }}"
+                                    data:
+                                      brightness_pct: "{{ hds_item.pct | int }}"
+                                    # A failed re-send is checked again by the next pass.
+                                    continue_on_error: true
+                              # Refresh the send time and count so the next check compares against this send.
+                              - variables:
+                                  hds_resent: "{{ hds_resent + 1 }}"
+                                  hds_sent: >-
+                                    {%- set ns = namespace(out=[]) -%}
+                                    {%- for x in hds_sent -%}
+                                      {%- if x.e == hds_item.e and x.k == hds_item.k -%}
+                                        {%- set ns.out = ns.out + [dict(x, ts=hds_ts, n=x.n + 1)] -%}
+                                      {%- else -%}
+                                        {%- set ns.out = ns.out + [x] -%}
+                                      {%- endif -%}
+                                    {%- endfor -%}
+                                    {{ ns.out }}
+                            else:
+                              - variables:
+                                  hds_still: "{{ hds_still + [hds_item] }}"
+                        else:
+                          # No longer applies: drop it for good (not just for this pass).
+                          - variables:
+                              hds_sent: >-
+                                {%- set ns = namespace(out=[]) -%}
+                                {%- for x in hds_sent -%}
+                                  {%- if not (x.e == hds_item.e and x.k == hds_item.k) -%}
+                                    {%- set ns.out = ns.out + [x] -%}
+                                  {%- endif -%}
+                                {%- endfor -%}
+                                {{ ns.out }}
+                # Nothing was re-sent: everything left was dropped, so there is nothing to warn about.
+                - variables:
+                    hds_pending: "{{ hds_still if hds_pass >= verify_max_sends else ([] if hds_resent == 0 else hds_pending) }}"
+          until: "{{ hds_pending | count == 0 or repeat.index >= verify_max_sends }}"
+      - if:
+          - condition: template
+            alias: Still off target after the last send
+            value_template: "{{ hds_pending | count > 0 }}"
+        then:
+          - action: system_log.write
+            # Logging failure is non-fatal (assumes the system_log integration is loaded).
+            continue_on_error: true
+            data:
+              level: warning
+              logger: blueprints.halo_display_sync
+              message: >-
+                {%- set who = this.entity_id if (this is defined and this.entity_id is defined) else 'automation' -%}
+                Halo Display Sync ({{ who }}) still not at target after the last send:
+                {% for x in hds_pending -%}
+                  {{ x.e }} is {{ states(x.e) }}
+                  {%- if x.k == 'light_on' %} at brightness {{ state_attr(x.e, 'brightness') }}/255, target {{ x.pct }}%
+                  {%- elif x.k == 'light_off' %}, target off
+                  {%- else %}, target {{ x.t }}
+                  {%- endif %} ({{ x.n }} {{ 'send' if x.n == 1 else 'sends' }})
+                  {{- '; ' if not loop.last }}
+                {%- endfor %}
