@@ -1,0 +1,31 @@
+script:
+  leave_home_arm:
+    alias: Leave home (arm alarm)
+    icon: mdi:home-export-outline
+    description: Runs lights/fans off scripts, locks doors, closes garage, and arms the alarm (away).
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/away_arm_check.yaml
+      input:
+        alarm_panel: alarm_control_panel.home_alarm
+        arm_mode: away
+        locks:
+          - lock.front_door
+          - lock.back_door
+        covers:
+          - cover.garage_door
+        check_timeout:
+          hours: 0
+          minutes: 1
+          seconds: 0
+        pre_scripts:
+          - script.lights_off
+          - script.ceiling_fans_off
+        display_names:
+          lock.front_door: Front door
+          lock.back_door: Back door
+          cover.garage_door: Garage door
+        notify_entity: notify.all_devices
+        notification_title: Leave and arm - alarm NOT armed
+        persistent_notification_id: away_arm_check_failed

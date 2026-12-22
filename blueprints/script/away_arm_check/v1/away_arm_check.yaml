@@ -1,0 +1,333 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/away_arm_check/v1/away_arm_check.yaml
+  author: asucrews
+  name: Leave and arm with checks (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_away_arm_check.md for full version history.
+
+    Runs optional pre-arm scripts in order, locks configured doors and closes
+    configured covers, waits up to a timeout for everything to secure, and
+    arms the alarm panel only if every lock is `locked` and every cover is
+    `closed`. If any item is still not secured (including `unavailable` or
+    `unknown`), creates a persistent notification, optionally notifies a
+    `notify` entity, and does not arm the alarm.
+
+    HOW IT WORKS
+      • Pre-arm scripts: if `pre_scripts` is non-empty, runs each script in
+        order via `repeat.for_each` with a templated action (`{{ repeat.item }}`)
+        so each script is awaited to completion before the next starts.
+      • Secure devices: calls `lock.lock` on `locks` (if any) and
+        `cover.close_cover` on `covers` (if any), each with
+        `continue_on_error: true` so a single device error never skips the rest
+        of the sequence or the failure alert.
+      • Wait for confirmation: if any locks or covers are configured, waits up
+        to `check_timeout` (`continue_on_timeout: true`) for all locks to be
+        `'locked'` and all covers to be `'closed'`.
+      • Arm or notify:
+        - If all locks are `'locked'` and all covers are `'closed'`, arms
+          `alarm_panel` using `arm_mode` (`away`, `home`, or `night`).
+        - Otherwise, builds `<name> is not locked` / `<name> is not closed`
+          joined with `"; "` plus `". The alarm was not armed."` (using
+          `display_names` overrides or each entity's `friendly_name`), creates a
+          persistent notification, and optionally sends `notify.send_message`
+          (`continue_on_error: true`).
+      • Runs in `mode: single` (`max_exceeded: silent`) so duplicate leave
+        triggers while arming are ignored.
+
+    KNOWN LIMITS (v1.0.0)
+      • Entities in `unavailable` or `unknown` state count as not locked / not
+        closed and prevent arming.
+      • Requires Home Assistant's templated action syntax (`action: "{{ repeat.item }}"`)
+        when `pre_scripts` is non-empty so each script is awaited sequentially.
+      • If `pre_scripts` includes a script that raises an uncaught error, the
+        sequence stops before locking, closing, or arming.
+  input:
+    alarm:
+      name: Alarm & Securing
+      icon: mdi:shield-home
+      description: Alarm panel, arm mode, locks, covers, and timeout before aborting arming.
+      collapsed: false
+      input:
+        alarm_panel:
+          name: Alarm control panel
+          description: Alarm control panel entity to arm once all checks pass.
+          selector:
+            entity:
+              domain: alarm_control_panel
+              multiple: false
+
+        arm_mode:
+          name: Arm mode (optional)
+          description: >
+            Arming mode used when all locks are locked and all covers are
+            closed (`away`, `home`, or `night`). Defaults to `away`.
+          default: away
+          selector:
+            select:
+              mode: dropdown
+              options:
+                - label: Away
+                  value: away
+                - label: Home
+                  value: home
+                - label: Night
+                  value: night
+
+        locks:
+          name: Locks to secure (optional)
+          description: >
+            Lock entities to lock and verify (`locked`) before arming. Leave
+            empty to skip lock checks.
+          default: []
+          selector:
+            entity:
+              domain: lock
+              multiple: true
+
+        covers:
+          name: Covers to close (optional)
+          description: >
+            Cover entities (such as garage doors) to close and verify (`closed`)
+            before arming. Leave empty to skip cover checks.
+          default: []
+          selector:
+            entity:
+              domain: cover
+              multiple: true
+
+        check_timeout:
+          name: Securing check timeout (optional)
+          description: >
+            Maximum time to wait for locks to lock and covers to close before
+            aborting and notifying. Defaults to 60 seconds.
+          default:
+            hours: 0
+            minutes: 1
+            seconds: 0
+          selector:
+            duration: {}
+
+    pre_actions:
+      name: Pre-arm scripts (optional)
+      icon: mdi:script-text-outline
+      description: Scripts to run sequentially and await before securing locks and covers.
+      collapsed: true
+      input:
+        pre_scripts:
+          name: Pre-arm scripts (optional)
+          description: >
+            Optional scripts (such as turning lights and fans off) run in order
+            and awaited one by one before locking doors or closing covers. Leave
+            empty to skip.
+          default: []
+          selector:
+            entity:
+              domain: script
+              multiple: true
+
+    notifications:
+      name: Failure notifications (optional)
+      icon: mdi:bell-alert-outline
+      description: Notification targets and entity label overrides used when arming is aborted.
+      collapsed: true
+      input:
+        display_names:
+          name: Entity display names (optional)
+          description: >
+            Optional mapping of `entity_id` to display name used in failure
+            messages (for example `lock.front_door: Front door`). Entities not
+            listed fall back to their `friendly_name` attribute or `entity_id`.
+          default: {}
+          selector:
+            object: {}
+
+        notify_entity:
+          name: Notify entity (optional)
+          description: >
+            Optional `notify` entity to alert alongside the persistent
+            notification when arming is aborted. Leave empty for persistent
+            notifications only.
+          default: ""
+          selector:
+            entity:
+              domain: notify
+              multiple: false
+
+        notification_title:
+          name: Notification title (optional)
+          description: Title used for persistent and `notify` failure alerts.
+          default: Leave and arm - alarm NOT armed
+          selector:
+            text: {}
+
+        persistent_notification_id:
+          name: Persistent notification ID (optional)
+          description: >
+            Notification ID for `persistent_notification.create` so repeated
+            failures replace the previous alert. Leave empty to omit an ID.
+          default: away_arm_check_failed
+          selector:
+            text: {}
+
+# Leave/arm checks must not overlap; ignore duplicate triggers while a run is waiting.
+mode: single
+max_exceeded: silent
+
+sequence:
+  - variables:
+      raw_pre_scripts: !input pre_scripts
+      raw_locks: !input locks
+      raw_covers: !input covers
+      alarm_panel: !input alarm_panel
+      arm_mode: !input arm_mode
+      display_names: !input display_names
+      notify_entity: !input notify_entity
+      notification_title: !input notification_title
+      persistent_notification_id: !input persistent_notification_id
+      pre_scripts_list: >-
+        {% set items = [raw_pre_scripts] if raw_pre_scripts is string else (raw_pre_scripts | default([], true)) %}
+        {% set ns = namespace(out=[]) %}
+        {% for item in items %}
+          {% if item is string and (item | trim).startswith('script.') %}
+            {% set ns.out = ns.out + [item | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      locks_list: >-
+        {% set items = [raw_locks] if raw_locks is string else (raw_locks | default([], true)) %}
+        {% set ns = namespace(out=[]) %}
+        {% for item in items %}
+          {% if item is string and (item | trim) != '' %}
+            {% set ns.out = ns.out + [item | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      covers_list: >-
+        {% set items = [raw_covers] if raw_covers is string else (raw_covers | default([], true)) %}
+        {% set ns = namespace(out=[]) %}
+        {% for item in items %}
+          {% if item is string and (item | trim) != '' %}
+            {% set ns.out = ns.out + [item | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      names_map: "{{ display_names if display_names is mapping else {} }}"
+      mode_norm: "{{ arm_mode if arm_mode in ['away', 'home', 'night'] else 'away' }}"
+      alarm_target: "{{ alarm_panel | string | trim if alarm_panel is string else '' }}"
+      notify_target: "{{ notify_entity | string | trim if notify_entity is string else '' }}"
+      notif_title: >-
+        {% if notification_title is string and (notification_title | trim) != '' %}
+          {{ notification_title | trim }}
+        {% else %}
+          Leave and arm - alarm NOT armed
+        {% endif %}
+      persist_id: "{{ persistent_notification_id | string | trim if persistent_notification_id is string else '' }}"
+  - if:
+      - condition: template
+        value_template: "{{ pre_scripts_list | count > 0 }}"
+    then:
+      - repeat:
+          for_each: "{{ pre_scripts_list }}"
+          sequence:
+            - action: "{{ repeat.item }}"
+  - if:
+      - condition: template
+        value_template: "{{ locks_list | count > 0 }}"
+    then:
+      # Continue on error so other devices still secure and failures still alert.
+      - action: lock.lock
+        continue_on_error: true
+        target:
+          entity_id: "{{ locks_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ covers_list | count > 0 }}"
+    then:
+      # Continue on error so timeout wait and failure alert still execute.
+      - action: cover.close_cover
+        continue_on_error: true
+        target:
+          entity_id: "{{ covers_list }}"
+  - if:
+      - condition: template
+        value_template: "{{ (locks_list | count + covers_list | count) > 0 }}"
+    then:
+      - wait_template: >-
+          {{ (locks_list | reject('is_state', 'locked') | list | count == 0)
+             and (covers_list | reject('is_state', 'closed') | list | count == 0) }}
+        timeout: !input check_timeout
+        continue_on_timeout: true
+  - variables:
+      unlocked_locks: "{{ locks_list | reject('is_state', 'locked') | list }}"
+      open_covers: "{{ covers_list | reject('is_state', 'closed') | list }}"
+      all_secured: "{{ (unlocked_locks | count == 0) and (open_covers | count == 0) }}"
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ all_secured and alarm_target != '' }}"
+        sequence:
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ mode_norm == 'home' }}"
+                sequence:
+                  - action: alarm_control_panel.alarm_arm_home
+                    target:
+                      entity_id: "{{ alarm_target }}"
+              - conditions:
+                  - condition: template
+                    value_template: "{{ mode_norm == 'night' }}"
+                sequence:
+                  - action: alarm_control_panel.alarm_arm_night
+                    target:
+                      entity_id: "{{ alarm_target }}"
+            default:
+              - action: alarm_control_panel.alarm_arm_away
+                target:
+                  entity_id: "{{ alarm_target }}"
+    default:
+      - if:
+          - condition: template
+            value_template: "{{ not all_secured }}"
+        then:
+          - variables:
+              failure_message: >-
+                {% set ns = namespace(bad=[]) %}
+                {% for e in unlocked_locks %}
+                  {% set label = names_map[e] if (e in names_map and names_map[e] is not none and (names_map[e] | string | trim) != '') else (state_attr(e, 'friendly_name') or e) %}
+                  {% set ns.bad = ns.bad + [label ~ ' is not locked'] %}
+                {% endfor %}
+                {% for e in open_covers %}
+                  {% set label = names_map[e] if (e in names_map and names_map[e] is not none and (names_map[e] | string | trim) != '') else (state_attr(e, 'friendly_name') or e) %}
+                  {% set ns.bad = ns.bad + [label ~ ' is not closed'] %}
+                {% endfor %}
+                {{ ns.bad | join('; ') }}. The alarm was not armed.
+          - if:
+              - condition: template
+                value_template: "{{ persist_id != '' }}"
+            then:
+              - action: persistent_notification.create
+                data:
+                  title: "{{ notif_title }}"
+                  notification_id: "{{ persist_id }}"
+                  message: "{{ failure_message }}"
+            else:
+              - action: persistent_notification.create
+                data:
+                  title: "{{ notif_title }}"
+                  message: "{{ failure_message }}"
+          - if:
+              - condition: template
+                value_template: "{{ notify_target != '' }}"
+            then:
+              # Notify failures must not mask the persistent notification.
+              - action: notify.send_message
+                continue_on_error: true
+                target:
+                  entity_id: "{{ notify_target }}"
+                data:
+                  title: "{{ notif_title }}"
+                  message: "{{ failure_message }}"

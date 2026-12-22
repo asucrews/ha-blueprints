@@ -16,3 +16,6 @@ Active script blueprints.
 
 4. [`group_toggle/`](group_toggle/README.md) — Group toggle (v1)
    - Toggles a group of lights together (any on turns all off; otherwise all on with optional brightness and color temperature).
+
+5. [`away_arm_check/`](away_arm_check/README.md) — Leave and arm with checks (v1)
+   - Runs optional pre-arm scripts sequentially, secures locks and covers, waits for confirmation, and arms an alarm panel (or notifies on failure).

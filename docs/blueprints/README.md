@@ -53,6 +53,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `hair_ceiling_fan_send.yaml` | script | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
 | `group_set_state.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_set_state.md`](./group_set_state.md) |
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
+| `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
 
 ## Automation Blueprints
 
@@ -232,6 +233,10 @@ This folder contains implementation-focused documentation for the active bluepri
 8. [Group toggle](./group_toggle.md)
    - Source: `blueprints/script/group_toggle/v1/group_toggle.yaml`
    - Example: `examples/group_toggle/night_guides_scripts.yaml`
+
+9. [Leave and arm with checks](./away_arm_check.md)
+   - Source: `blueprints/script/away_arm_check/v1/away_arm_check.yaml`
+   - Example: `examples/away_arm_check/leave_home_scripts.yaml`
 
 ## Relationship
 
