@@ -1,5 +1,13 @@
 # CHANGELOG — HAIR Ceiling Fan Send
 
+## v1.2.0 — 2026-12-22 — Per-speed light codes, brightness levels, and color stepping (#116)
+
+- Added optional per-speed light button inputs for main and backup transmitters (`main_light_on_1_button`..`6`, `main_light_up_1_button`..`6`, `main_light_down_1_button`..`6`, `main_light_color_1_button`..`6`, and the same 24 for `backup_*`), picked by `speed_helper` / `fallback_speed`. Empty `*_light_on_N_button` variants fall back to `main_light_button` / `backup_light_button`; `light_up`, `light_down`, and `light_color` require a per-speed button for the active speed.
+- Added new `command` options: `light_up`, `light_down`, `light_color` (single press each), `light_set_level` (optional `level` field), and `light_set_color` (optional `color` field).
+- Added optional `light_level_helper`, `light_color_helper` (`input_number`), `levels` (default `15`), `colors` (default `3`), and `press_gap` (default `600` ms). `light_set_level` presses `|target - current|` times clamped to `1..levels`; `light_set_color` presses `(target - current) mod colors` times forward-only. Helpers are guarded with `has_value()` and updated after each sent press; multi-press bursts stop on the first failed send.
+- Response object adds `presses` (`int`, number of button presses actually sent).
+- Backward compatible: 1.1.0-style instances load and behave unchanged.
+
 ## v1.1.0 — 2026-12-17 — Per-speed Power and Direction buttons
 
 - Added optional inputs `main_power_1_button`..`main_power_6_button` and `main_direction_1_button`..`main_direction_6_button` (and the same twelve for the backup transmitter) for remotes that send a different Power and Direction code for each fan speed. Per board and per command: when any variant is set, that command uses variant N only; otherwise it uses the board's single button, as before.

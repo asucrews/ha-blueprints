@@ -41,7 +41,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_plus_actions_lights.yaml` | automation | `v3.0.5` | `2026.12.1` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.2` | `2026.12.1` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
-| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
+| `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.2.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |
 | `ups_alerts.yaml` | automation | `v1.1.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
 | `door_open_light.yaml` | automation | `v1.0.0` | `2026.12.1` | [`door_open_light.md`](./door_open_light.md) |
 | `halo_display_sync.yaml` | automation | `v1.0.0` | `2026.12.1` | [`halo_display_sync.md`](./halo_display_sync.md) |
@@ -50,7 +50,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
 | `witb_lights_off_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
-| `hair_ceiling_fan_send.yaml` | script | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
+| `hair_ceiling_fan_send.yaml` | script | `v1.2.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
 | `group_set_state.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_set_state.md`](./group_set_state.md) |
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |

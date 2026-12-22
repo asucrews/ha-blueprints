@@ -2,8 +2,9 @@ script:
   example_room_ceiling_fan_hair_send:
     alias: Example Room ceiling fan HAIR send
     description: >
-      Example HAIR send script for a remote that sends a different Power and
-      Direction code for each fan speed. Single main transmitter, no backup.
+      Example HAIR send script for a remote that sends a different Power,
+      Direction, and Light code for each fan speed, with brightness and color
+      step tracking. Single main transmitter, no backup.
     use_blueprint:
       # Replace the WHOLE path with the installed path of this script blueprint (for a standard
       # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
@@ -14,11 +15,16 @@ script:
         main_remote_name: Example Room RF remote
         notify_entity: notify.all_devices
 
-        # Power and Direction use button N when the fan is at speed N. N comes from
-        # speed_helper (an input_select with options 1..6) and falls back to
-        # fallback_speed when the helper is off, unknown or unavailable.
+        # Power, Direction, and Light commands use button N when the fan is at speed N.
+        # N comes from speed_helper (1..6) and falls back to fallback_speed when off/unknown.
         speed_helper: input_select.example_room_ceiling_fan_speed_preset
         fallback_speed: 1
+
+        light_level_helper: input_number.example_room_ceiling_fan_light_level
+        light_color_helper: input_number.example_room_ceiling_fan_light_color
+        levels: 15
+        colors: 3
+        press_gap: 600
 
         main_power_1_button: button.example_room_ceiling_fan_power_1
         main_power_2_button: button.example_room_ceiling_fan_power_2
@@ -40,4 +46,31 @@ script:
         main_speed_4_button: button.example_room_ceiling_fan_speed_4
         main_speed_5_button: button.example_room_ceiling_fan_speed_5
         main_speed_6_button: button.example_room_ceiling_fan_speed_6
-        main_light_button: button.example_room_ceiling_fan_light_on
+
+        main_light_on_1_button: button.example_room_ceiling_fan_light_on_1
+        main_light_on_2_button: button.example_room_ceiling_fan_light_on_2
+        main_light_on_3_button: button.example_room_ceiling_fan_light_on_3
+        main_light_on_4_button: button.example_room_ceiling_fan_light_on_4
+        main_light_on_5_button: button.example_room_ceiling_fan_light_on_5
+        main_light_on_6_button: button.example_room_ceiling_fan_light_on_6
+
+        main_light_up_1_button: button.example_room_ceiling_fan_light_brightness_up_1
+        main_light_up_2_button: button.example_room_ceiling_fan_light_brightness_up_2
+        main_light_up_3_button: button.example_room_ceiling_fan_light_brightness_up_3
+        main_light_up_4_button: button.example_room_ceiling_fan_light_brightness_up_4
+        main_light_up_5_button: button.example_room_ceiling_fan_light_brightness_up_5
+        main_light_up_6_button: button.example_room_ceiling_fan_light_brightness_up_6
+
+        main_light_down_1_button: button.example_room_ceiling_fan_light_brightness_down_1
+        main_light_down_2_button: button.example_room_ceiling_fan_light_brightness_down_2
+        main_light_down_3_button: button.example_room_ceiling_fan_light_brightness_down_3
+        main_light_down_4_button: button.example_room_ceiling_fan_light_brightness_down_4
+        main_light_down_5_button: button.example_room_ceiling_fan_light_brightness_down_5
+        main_light_down_6_button: button.example_room_ceiling_fan_light_brightness_down_6
+
+        main_light_color_1_button: button.example_room_ceiling_fan_light_color_1
+        main_light_color_2_button: button.example_room_ceiling_fan_light_color_2
+        main_light_color_3_button: button.example_room_ceiling_fan_light_color_3
+        main_light_color_4_button: button.example_room_ceiling_fan_light_color_4
+        main_light_color_5_button: button.example_room_ceiling_fan_light_color_5
+        main_light_color_6_button: button.example_room_ceiling_fan_light_color_6
