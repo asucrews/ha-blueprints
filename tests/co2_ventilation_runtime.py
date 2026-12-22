@@ -591,18 +591,27 @@ async def main():
     )
     ok("fan_change: external turn-off drops ownership without fight; off->on & transient recovery kept")
 
-    # 8. Own writes don't trigger fan_change work (both context.id and context.parent_id match)
+    # 8. Own writes don't trigger fan_change work (exact context.id match; child parent_id is foreign per CV-P20b)
     own_ctx = Context(id="run-ctx-42")
-    for to_ctx in (Context(id="run-ctx-42"), Context(parent_id="run-ctx-42")):
-        r_self = await run(
-            text,
-            full_inputs(in_window=True),
-            trig("fan_change", FAN_A, frm="off", to="on", to_ctx=to_ctx),
-            states=base_states(fan_a="on", run_state={"f": [FAN_A], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}),
-            this_ctx=own_ctx,
-        )
-        assert r_self.cond_passed is False and r_self.calls == [], (to_ctx, r_self.cond_passed, r_self.calls)
-    ok("loop avoidance: own fan writes (id or parent_id) drop fan_change at condition")
+    r_self = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="off", to="on", to_ctx=Context(id="run-ctx-42")),
+        states=base_states(fan_a="on", run_state={"f": [FAN_A], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}),
+        this_ctx=own_ctx,
+    )
+    assert r_self.cond_passed is False and r_self.calls == [], (r_self.cond_passed, r_self.calls)
+
+    # Child context (parent_id == this.context.id) is another automation reacting to us -> foreign -> drops ownership
+    r_child_fc = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(parent_id="run-ctx-42")),
+        states=base_states(fan_a="off", fan_b="on", run_state={"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}),
+        this_ctx=own_ctx,
+    )
+    assert r_child_fc.cond_passed is True and r_child_fc.record["f"] == [FAN_B], (r_child_fc.cond_passed, r_child_fc.record)
+    ok("loop avoidance: own fan writes (exact context.id) drop fan_change; child parent_id is treated as foreign")
 
     # 9. ha_start with expired / live / corrupt record + manual run
     r_exp = await run(
@@ -1826,6 +1835,132 @@ async def main():
         r_p19_unav_stop.record, r_p19_unav_stop.logs,
     )
     ok("CV-P19: verify re-send excludes foreign reversals (start drops f, stop/pending-off drop o), still retries failed fans, preserves CV-P12/P13")
+
+    # 24. CV-P20b: exact context.id match everywhere; child contexts (parent_id == our id) are foreign
+    def child_reverse_during_verify(entity, to_state, delay=0.01):
+        async def _hook(service, target_e, cnt, hass, call):
+            if target_e == entity and cnt == 1:
+                child_ctx = Context(parent_id=call.context.id)
+                if delay <= 0:
+                    hass.states.async_set(entity, to_state, {}, context=child_ctx, timestamp=fake_now().timestamp())
+                else:
+                    async def _flip():
+                        await asyncio.sleep(delay)
+                        hass.states.async_set(entity, to_state, {}, context=child_ctx, timestamp=fake_now().timestamp())
+                    hass.async_create_task(_flip())
+        return _hook
+
+    # 24a. Child-context reversal on start -> NOT re-sent, dropped from f
+    r_p20b_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B, 1),
+        on_call=child_reverse_during_verify(FAN_A, "off", delay=0.01),
+    )
+    assert sends(r_p20b_start, FAN_A, "homeassistant.turn_on") == 1, r_p20b_start.calls
+    assert sends(r_p20b_start, FAN_B, "homeassistant.turn_on") == 2, r_p20b_start.calls
+    assert r_p20b_start.finals[FAN_A] == "off" and r_p20b_start.finals[FAN_B] == "on", r_p20b_start.finals
+    assert r_p20b_start.record["f"] == [FAN_B], r_p20b_start.record
+
+    # 24b. Child-context reversal on stop -> NOT re-sent, dropped from o, logs left-on warning
+    r_p20b_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=child_reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert sends(r_p20b_stop, FAN_A, "homeassistant.turn_off") == 1, r_p20b_stop.calls
+    assert sends(r_p20b_stop, FAN_B, "homeassistant.turn_off") == 2, r_p20b_stop.calls
+    assert r_p20b_stop.finals[FAN_A] == "on" and r_p20b_stop.finals[FAN_B] == "off", r_p20b_stop.finals
+    assert r_p20b_stop.record["o"] == [] and len(r_p20b_stop.logs) == 1, (r_p20b_stop.record, r_p20b_stop.logs)
+    assert FAN_A in r_p20b_stop.logs[0]["message"] and "left on: changed outside this automation during stop" in r_p20b_stop.logs[0]["message"], (
+        r_p20b_stop.logs,
+    )
+
+    # 24c. Child-context reversal on pending-off (ha_start and fan_change recovery) -> NOT re-sent, dropped from o, warns
+    r_p20b_po = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=child_reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert sends(r_p20b_po, FAN_A, "homeassistant.turn_off") == 1 and sends(r_p20b_po, FAN_B, "homeassistant.turn_off") == 2, r_p20b_po.calls
+    assert r_p20b_po.record["o"] == [] and len(r_p20b_po.logs) == 1, (r_p20b_po.record, r_p20b_po.logs)
+    assert "left on: changed outside this automation during pending-off" in r_p20b_po.logs[0]["message"], r_p20b_po.logs
+
+    r_p20b_po_fc = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", run_state=rec_po_fc_p19, fan_ts=now_ts - 1),
+        on_call=child_reverse_during_verify(FAN_A, "on", delay=0),
+    )
+    assert sends(r_p20b_po_fc, FAN_A, "homeassistant.turn_off") == 1 and r_p20b_po_fc.record["o"] == [], (
+        r_p20b_po_fc.calls, r_p20b_po_fc.record,
+    )
+    assert len(r_p20b_po_fc.logs) == 1 and "left on: changed outside this automation during pending-off recovery" in r_p20b_po_fc.logs[0]["message"], (
+        r_p20b_po_fc.logs,
+    )
+
+    # 24d. Stop 120s guard rejects child context (parent_id == this_id) as foreign, while accepting exact id
+    child_late_states = base_states(run_state={"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0})
+    child_late_states[FAN_A] = ("on", {}, Context(parent_id="auto-late-1"), now_ts - 10)
+    r_p20b_guard = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=child_late_states,
+        this_ctx=Context(id="auto-late-1"),
+    )
+    assert sends(r_p20b_guard, FAN_A) == 0 and r_p20b_guard.finals[FAN_A] == "on", (r_p20b_guard.calls, r_p20b_guard.finals)
+    assert len(r_p20b_guard.logs) == 1 and FAN_A in r_p20b_guard.logs[0]["message"], r_p20b_guard.logs
+
+    # 24e. Regression: our own writes carry exact run_ctx_id (and match this_ctx.id) and still count as ours after (b)
+    # Slow/unconfirmed own write arriving with run_ctx.id during verify is NOT treated as foreign reversal and IS retried if needed
+    async def own_ctx_state_during_verify(service, target_e, cnt, hass, call):
+        if target_e == FAN_B and cnt == 1:
+            # Simulate our own service call context writing a non-target state on FAN_A with exact run_ctx id
+            to_st = "on" if service == "turn_off" else "off"
+            hass.states.async_set(FAN_A, to_st, {}, context=call.context, timestamp=fake_now().timestamp())
+
+    r_p20b_own_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_A, 1),
+        on_call=own_ctx_state_during_verify,
+        run_ctx=Context(id="run-own-99"),
+    )
+    assert all(c[2].id == "run-own-99" for c in r_p20b_own_stop.calls if c[0] == "homeassistant.turn_off"), r_p20b_own_stop.calls
+    assert sends(r_p20b_own_stop, FAN_A, "homeassistant.turn_off") == 2 and r_p20b_own_stop.finals[FAN_A] == "off", (
+        r_p20b_own_stop.calls, r_p20b_own_stop.finals,
+    )
+    assert r_p20b_own_stop.record["o"] == [] and r_p20b_own_stop.logs == [], (r_p20b_own_stop.record, r_p20b_own_stop.logs)
+
+    r_p20b_own_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_A, 1),
+        on_call=own_ctx_state_during_verify,
+        run_ctx=Context(id="run-own-100"),
+    )
+    assert all(c[2].id == "run-own-100" for c in r_p20b_own_start.calls if c[0] == "homeassistant.turn_on"), r_p20b_own_start.calls
+    assert sends(r_p20b_own_start, FAN_A, "homeassistant.turn_on") == 2 and r_p20b_own_start.finals[FAN_A] == "on", (
+        r_p20b_own_start.calls, r_p20b_own_start.finals,
+    )
+    assert set(r_p20b_own_start.record["f"]) == {FAN_A, FAN_B} and r_p20b_own_start.logs == [], (
+        r_p20b_own_start.record, r_p20b_own_start.logs,
+    )
+    ok("CV-P20b: exact context.id match across fan_change/stop guard/reversals; child parent_id treated as foreign; own writes still ours")
 
     print(f"{count} scenario groups passed")
 
