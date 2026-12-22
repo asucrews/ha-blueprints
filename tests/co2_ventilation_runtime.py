@@ -1602,7 +1602,7 @@ async def main():
     assert r_p19_start_single.logs == [], r_p19_start_single.logs
 
     # 23d. Stop direction (two fans): FAN_A off ok, FAN_B fails 1st, person turns FAN_A on during verify
-    # -> FAN_A not re-sent and not in o; FAN_B re-sent and turns off
+    # -> FAN_A not re-sent, not in o, and logs left-on warning; FAN_B re-sent and turns off
     rec_stop_p19 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
     r_p19_stop = await run(
         text,
@@ -1615,11 +1615,18 @@ async def main():
     assert sends(r_p19_stop, FAN_A, "homeassistant.turn_off") == 1, r_p19_stop.calls
     assert sends(r_p19_stop, FAN_B, "homeassistant.turn_off") == 2, r_p19_stop.calls
     assert r_p19_stop.finals[FAN_A] == "on" and r_p19_stop.finals[FAN_B] == "off", r_p19_stop.finals
-    assert r_p19_stop.record["f"] == [] and r_p19_stop.record["o"] == [] and r_p19_stop.logs == [], (
-        r_p19_stop.record, r_p19_stop.logs,
-    )
+    assert r_p19_stop.record["f"] == [] and r_p19_stop.record["o"] == [], r_p19_stop.record
+    assert len(r_p19_stop.logs) == 1 and r_p19_stop.logs[0]["level"] == "warning", r_p19_stop.logs
+    stop_rev_msg = r_p19_stop.logs[0]["message"]
+    assert (
+        THIS in stop_rev_msg
+        and FAN_A in stop_rev_msg
+        and FAN_B not in stop_rev_msg
+        and "left on: changed outside this automation during stop" in stop_rev_msg
+    ), stop_rev_msg
 
-    # 23e. Stop direction where FAN_B fails both attempts while person turns FAN_A on -> FAN_A dropped, only FAN_B in o & warning
+    # 23e. Stop direction where FAN_B fails both attempts while person turns FAN_A on
+    # -> FAN_A dropped with left-on warning, FAN_B in o with CV-P16 warning (no double-logging)
     r_p19_stop_fail_b = await run(
         text,
         full_inputs(in_window=True),
@@ -1631,12 +1638,18 @@ async def main():
     assert sends(r_p19_stop_fail_b, FAN_A, "homeassistant.turn_off") == 1, r_p19_stop_fail_b.calls
     assert sends(r_p19_stop_fail_b, FAN_B, "homeassistant.turn_off") == 2, r_p19_stop_fail_b.calls
     assert r_p19_stop_fail_b.record["f"] == [] and r_p19_stop_fail_b.record["o"] == [FAN_B], r_p19_stop_fail_b.record
-    assert len(r_p19_stop_fail_b.logs) == 1 and FAN_B in r_p19_stop_fail_b.logs[0]["message"] and FAN_A not in r_p19_stop_fail_b.logs[0]["message"], (
+    assert len(r_p19_stop_fail_b.logs) == 2, r_p19_stop_fail_b.logs
+    stop_unres_logs = [m for m in r_p19_stop_fail_b.logs if "unresolved stop" in m["message"]]
+    stop_left_logs = [m for m in r_p19_stop_fail_b.logs if "left on: changed outside this automation during stop" in m["message"]]
+    assert len(stop_unres_logs) == 1 and FAN_B in stop_unres_logs[0]["message"] and FAN_A not in stop_unres_logs[0]["message"], (
+        r_p19_stop_fail_b.logs,
+    )
+    assert len(stop_left_logs) == 1 and THIS in stop_left_logs[0]["message"] and FAN_A in stop_left_logs[0]["message"] and FAN_B not in stop_left_logs[0]["message"], (
         r_p19_stop_fail_b.logs,
     )
 
     # 23f. Pending-off retry direction (step 2b ha_start, two fans in o): FAN_A off ok, FAN_B fails 1st,
-    # person turns FAN_A on during verify -> FAN_A not re-sent and not in o; FAN_B re-sent and turns off
+    # person turns FAN_A on during verify -> FAN_A not re-sent, not in o, and logs left-on warning; FAN_B re-sent and turns off
     rec_po_p19 = {"f": [], "o": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
     r_p19_po = await run(
         text,
@@ -1649,9 +1662,55 @@ async def main():
     assert sends(r_p19_po, FAN_A, "homeassistant.turn_off") == 1, r_p19_po.calls
     assert sends(r_p19_po, FAN_B, "homeassistant.turn_off") == 2, r_p19_po.calls
     assert r_p19_po.finals[FAN_A] == "on" and r_p19_po.finals[FAN_B] == "off", r_p19_po.finals
-    assert r_p19_po.record["o"] == [] and r_p19_po.logs == [], (r_p19_po.record, r_p19_po.logs)
+    assert r_p19_po.record["o"] == [] and len(r_p19_po.logs) == 1, (r_p19_po.record, r_p19_po.logs)
+    assert (
+        r_p19_po.logs[0]["level"] == "warning"
+        and THIS in r_p19_po.logs[0]["message"]
+        and FAN_A in r_p19_po.logs[0]["message"]
+        and FAN_B not in r_p19_po.logs[0]["message"]
+        and "left on: changed outside this automation during pending-off" in r_p19_po.logs[0]["message"]
+    ), r_p19_po.logs
 
-    # Pending-off recovery on fan_change (unavailable -> on) where person turns FAN_A back on immediately -> not re-sent, dropped from o
+    # Pending-off ha_start with FAN_B failing both attempts and FAN_A reversed -> 2 distinct warnings, no double-logging
+    r_p19_po_fail_b = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=dropped(FAN_B),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert r_p19_po_fail_b.record["o"] == [FAN_B] and len(r_p19_po_fail_b.logs) == 2, (
+        r_p19_po_fail_b.record, r_p19_po_fail_b.logs,
+    )
+    po_unres_logs = [m for m in r_p19_po_fail_b.logs if "unresolved pending-off" in m["message"]]
+    po_left_logs = [m for m in r_p19_po_fail_b.logs if "left on: changed outside this automation during pending-off" in m["message"]]
+    assert len(po_unres_logs) == 1 and FAN_B in po_unres_logs[0]["message"] and FAN_A not in po_unres_logs[0]["message"], (
+        r_p19_po_fail_b.logs,
+    )
+    assert len(po_left_logs) == 1 and THIS in po_left_logs[0]["message"] and FAN_A in po_left_logs[0]["message"] and FAN_B not in po_left_logs[0]["message"], (
+        r_p19_po_fail_b.logs,
+    )
+
+    # Pending-off manual run reversal -> logs left-on warning
+    r_p19_po_manual = await run(
+        text,
+        full_inputs(in_window=True),
+        None,
+        manual=True,
+        states=base_states(fan_a="on", fan_b="off", run_state={"f": [], "o": [FAN_A], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}, fan_ts=now_ts - 2000),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0),
+    )
+    assert sends(r_p19_po_manual, FAN_A, "homeassistant.turn_off") == 1, r_p19_po_manual.calls
+    assert r_p19_po_manual.record["o"] == [] and len(r_p19_po_manual.logs) == 1, (r_p19_po_manual.record, r_p19_po_manual.logs)
+    assert (
+        THIS in r_p19_po_manual.logs[0]["message"]
+        and FAN_A in r_p19_po_manual.logs[0]["message"]
+        and "left on: changed outside this automation during pending-off" in r_p19_po_manual.logs[0]["message"]
+    ), r_p19_po_manual.logs
+
+    # Pending-off recovery on fan_change (unavailable -> on) where person turns FAN_A back on immediately
+    # -> not re-sent, dropped from o, logs left-on warning
     rec_po_fc_p19 = {"f": [], "o": [FAN_A], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
     r_p19_po_fc = await run(
         text,
@@ -1661,8 +1720,41 @@ async def main():
         on_call=reverse_during_verify(FAN_A, "on", delay=0),
     )
     assert sends(r_p19_po_fc, FAN_A, "homeassistant.turn_off") == 1, r_p19_po_fc.calls
-    assert r_p19_po_fc.finals[FAN_A] == "on" and r_p19_po_fc.record["o"] == [] and r_p19_po_fc.logs == [], (
+    assert r_p19_po_fc.finals[FAN_A] == "on" and r_p19_po_fc.record["o"] == [] and len(r_p19_po_fc.logs) == 1, (
         r_p19_po_fc.finals, r_p19_po_fc.record, r_p19_po_fc.logs,
+    )
+    assert (
+        r_p19_po_fc.logs[0]["level"] == "warning"
+        and THIS in r_p19_po_fc.logs[0]["message"]
+        and FAN_A in r_p19_po_fc.logs[0]["message"]
+        and "left on: changed outside this automation during pending-off recovery" in r_p19_po_fc.logs[0]["message"]
+    ), r_p19_po_fc.logs
+
+    # Device flap inside stop verify (command lost, node goes unavailable then revives at 'on' with fresh context)
+    # -> looks like foreign reversal, dropped from ownership, left on with warning
+    async def flap_during_stop(service, target_e, cnt, hass, call):
+        if target_e == FAN_B and cnt == 1:
+            async def _flap():
+                await asyncio.sleep(0.005)
+                hass.states.async_set(FAN_A, "unavailable", {}, context=Context(), timestamp=fake_now().timestamp())
+                await asyncio.sleep(0.005)
+                hass.states.async_set(FAN_A, "on", {}, context=Context(), timestamp=fake_now().timestamp())
+            hass.async_create_task(_flap())
+
+    r_p19_flap = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_A, 1),
+        on_call=flap_during_stop,
+    )
+    assert sends(r_p19_flap, FAN_A, "homeassistant.turn_off") == 1, r_p19_flap.calls
+    assert r_p19_flap.finals[FAN_A] == "on" and r_p19_flap.record["f"] == [] and r_p19_flap.record["o"] == [], (
+        r_p19_flap.finals, r_p19_flap.record,
+    )
+    assert len(r_p19_flap.logs) == 1 and FAN_A in r_p19_flap.logs[0]["message"] and "left on: changed outside this automation during stop" in r_p19_flap.logs[0]["message"], (
+        r_p19_flap.logs,
     )
 
     # 23g. No-person case still re-sends the failed fan across start, stop, and pending-off

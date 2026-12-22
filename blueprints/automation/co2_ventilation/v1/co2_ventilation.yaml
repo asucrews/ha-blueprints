@@ -75,6 +75,9 @@ blueprint:
         this automation's (reversed by a person or another automation) is
         excluded from the re-send and dropped from ownership (`f` via a
         verified write on start; omitted from `o` on stop/pending-off).
+        Stop and pending-off foreign reversals (fan left "on") log a
+        `system_log` warning (`left on: changed outside this automation ...`);
+        start reversals (fan left "off") do not warn.
         Persistent failures are logged to `system_log` with actual post-retry
         states.
       • Logbook entries (`logbook.log`) are written on start and stop naming
@@ -119,6 +122,14 @@ blueprint:
         → `on`, are seen `off`, or `ha_start` / `automation_reloaded` / manual
         run executes; if the fan instead goes `off` → `on` with a foreign
         context, it is treated as a manual start and dropped from `o`.
+      • Device flap inside the verify window: if a command is lost and the
+        device briefly goes `unavailable` and revives at its old state with a
+        fresh context during the 5 s verify wait, Home Assistant cannot
+        distinguish that from a wall-switch press (device context without
+        `user_id`). On stop or pending-off recovery, the fan looks like an
+        external reversal, is dropped from ownership, and is left "on" with a
+        `system_log` warning (`left on: changed outside this automation ...`);
+        on start, it is dropped without a warning.
       • `co2_low` arriving before `min_run` has elapsed is ignored and does not
         re-fire while CO2 remains below `co2_off_threshold` (`numeric_state` is
         edge-triggered), so that run lasts until `max_run` (`run_end`) or
@@ -1003,6 +1014,21 @@ actions:
                   entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
           - if:
               - condition: template
+                alias: Recovered pending-off fan reversed externally during verify; warn that it was left on
+                value_template: "{{ po_fc_reversed }}"
+            then:
+              - action: system_log.write
+                # Logging failure is non-fatal (assumes system_log is loaded).
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) left on: changed outside this automation during pending-off recovery ({{ trig_id }}):
+                    {{ trig_entity }} ({{ states(trig_entity) }}).
+          - if:
+              - condition: template
                 alias: Pending-off list changed; persist update
                 value_template: "{{ po_fc_new_o != rec_o }}"
             then:
@@ -1277,6 +1303,21 @@ actions:
                 CO2 Ventilation ({{ who }}) has unresolved pending-off fan(s) on {{ trig_id }}:
                 {% for e in po_new_o %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
                 Still on: {{ (po_still_on | join(', ')) if (po_still_on | count > 0) else 'none' }}.
+      - if:
+          - condition: template
+            alias: Pending-off fans reversed externally during verify; warn that they were left on
+            value_template: "{{ po_reversed | count > 0 }}"
+        then:
+          - action: system_log.write
+            # Logging failure is non-fatal (assumes system_log is loaded).
+            continue_on_error: true
+            data:
+              level: warning
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                CO2 Ventilation ({{ who }}) left on: changed outside this automation during pending-off ({{ trig_id }}):
+                {% for e in po_reversed %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
       - if:
           - condition: template
             alias: Pending-off list changed; persist update
@@ -1629,6 +1670,21 @@ actions:
                 CO2 Ventilation ({{ who }}) unresolved stop for fan(s) (kept in pending-off):
                 {% for e in stop_new_o %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
                 Still on: {{ (stop_failed_on | join(', ')) if (stop_failed_on | count > 0) else 'none' }}.
+      - if:
+          - condition: template
+            alias: Owned or pending-off fans reversed externally during stop verify; warn that they were left on
+            value_template: "{{ stop_reversed | count > 0 }}"
+        then:
+          - action: system_log.write
+            # Logging failure is non-fatal (assumes system_log is loaded).
+            continue_on_error: true
+            data:
+              level: warning
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                CO2 Ventilation ({{ who }}) left on: changed outside this automation during stop ({{ stop_reason }}):
+                {% for e in stop_reversed %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
 
       - action: input_text.set_value
         target:
@@ -1669,7 +1725,7 @@ actions:
         data:
           name: CO2 Ventilation
           message: >-
-            Stopped ({{ stop_reason }}, CO2 {{ co2_display }}): {{ (stop_turned_off | join(', ')) if (stop_turned_off | count > 0) else 'none (already off or unresolved)' }}{{ ('; pending off: ' ~ (stop_new_o | join(', '))) if (stop_new_o | count > 0) else '' }}{{ ('; dropped (external): ' ~ (stop_reversed | join(', '))) if (stop_reversed | count > 0) else '' }}
+            Stopped ({{ stop_reason }}, CO2 {{ co2_display }}): {{ (stop_turned_off | join(', ')) if (stop_turned_off | count > 0) else ('none' if (stop_reversed | count > 0 and stop_new_o | count == 0) else 'none (already off or unresolved)') }}{{ ('; pending off: ' ~ (stop_new_o | join(', '))) if (stop_new_o | count > 0) else '' }}{{ ('; dropped (external): ' ~ (stop_reversed | join(', '))) if (stop_reversed | count > 0) else '' }}
           entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
       - stop: "Stopped ventilation ({{ stop_reason }})."
 
