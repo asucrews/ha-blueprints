@@ -34,6 +34,7 @@ versions, minimum Home Assistant versions and per-blueprint doc pages are in the
 - [`lights_at_sunset/`](lights_at_sunset/README.md) — Lights Based on Sun (Offset Restore) (v1)
 - [`light_flash_alert/`](light_flash_alert/README.md) — Light Flash Alert (v1)
 - [`door_open_light/`](door_open_light/README.md) — Door Open Light (v1)
+- [`halo_display_sync/`](halo_display_sync/README.md) — Halo Display Sync (v1)
 - [`holiday_lights/`](holiday_lights/README.md) — Holiday Lights (v1)
 - [`lux_sensor/`](lux_sensor/README.md) — LUX Sensor Stable (v1)
 - [`lux_sensor_sync/`](lux_sensor_sync/README.md) — Light Inferred From Lux Delta (v1)

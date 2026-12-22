@@ -77,6 +77,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - UPS automation instance and NUT status template sensors (UPS Alerts v1 blueprint).
 - `door_open_light/`
   - Door Open Light automation instance (Door Open Light v1 blueprint).
+- `halo_display_sync/`
+  - Halo Display Sync automation instance (Halo Display Sync v1 blueprint).
 
 Blueprints with no example folder: Air Purifier, Camera Person Alert, HVAC Smart Vent by Room Temperature,
 Proximity Garage Opener and Proximity Test, and the WITB+ Actions Tag Cleanup and deprecated Lights-only variants.
