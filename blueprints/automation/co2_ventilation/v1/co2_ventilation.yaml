@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
   author: asucrews
-  name: CO2 Ventilation (1.2.0)
+  name: CO2 Ventilation (1.3.0)
   description: |
-    Version: 1.2.0 — see CHANGELOG_co2_ventilation.md for full version history.
+    Version: 1.3.0 — see CHANGELOG_co2_ventilation.md for full version history.
 
     Runs one or more exhaust fans and/or thermostat / HVAC fans when room CO2
     rises above a threshold during a sleep window, on an optional daily
@@ -36,7 +36,8 @@ blueprint:
         touched. If an owned thermostat's `fan_mode` changes (`hvac_fan_change`)
         and its current `fan_mode` at execution is not `hvac_fan_on_mode` (and
         the entity is available), it is dropped from `h`/`ho`. Stop resets only
-        owned thermostats still at `hvac_fan_on_mode` back to `hvac_fan_off_mode`.
+        owned or pending-reset thermostats in `h`/`ho` still at
+        `hvac_fan_on_mode` back to `hvac_fan_off_mode`.
       • Persistent run state (`run_state` input_text): stores compact JSON
         `{"f":[...],"o":[...],"h":[...],"ho":[...],"r":"co2"|"sched"|"open","s":<start>,"a":<last_actuation>,"u":<end_by>,"n":<cooldown_until>,"x":0|1}`
         (`h` and `ho` are omitted when `hvac_fans` is empty and no HVAC keys
@@ -56,7 +57,7 @@ blueprint:
         sent a start command stays in `f`/`h` (confirmed or not) so late
         confirmations are still turned off/reset at stop and unstarted devices
         are skipped. If both `fans` and `hvac_fans` are empty, the automation
-        does nothing and writes one `system_log` warning.
+        does nothing and writes one `system_log` warning per trigger.
       • Pending-off (`o`) and pending-reset (`ho`) tracking: at stop, any owned
         fan in `f` that is `unavailable`/`unknown` or still "on" after stop
         verify + one re-send moves to `o`, and any owned thermostat in `h` that
@@ -89,34 +90,42 @@ blueprint:
         `co2_floor_high`): when `open_sensors` is configured, any sensor in
         state `"on"` counts as open (`unavailable`/`unknown` counts as not open).
         When an open sensor stays `"on"` for `open_for` (or on `override_off` /
-        `blocker_released` / `ha_start` / `automation_reloaded` / manual /
-        `co2_floor_high` when a sensor has been `"on"` for `>= open_for`), if
-        not spent (`x == 0`), override is off, no blocker is active, and the
-        optional CO2 floor (`open_co2_floor`) passes (`co2_sensor >= floor`,
-        fail-open if `unavailable`/`unknown`), ignores both sleep window and
-        `cooldown`: idle starts an `"open"` run until `now + open_max_run`; an
-        active `"co2"` or `"sched"` run (except on `co2_floor_high`) extends
-        `end_by` to `max(end_by, now + open_max_run)`, switches reason to
-        `"open"`, and adds eligible newly started devices. If
-        `open_co2_floor > 0` with no `co2_sensor` configured, logs one
-        `system_log` warning per trigger and ignores the floor.
+        `blocker_released` / `automation_reloaded` / manual / `co2_floor_high`
+        when a sensor has been `"on"` for `>= open_for`, or immediately on a cold
+        Home Assistant start `homeassistant` `start` when idle and any open
+        sensor is `"on"`), if not spent (`x == 0`), override is off, no blocker
+        is active, and the optional CO2 floor passes (`co2_sensor >=
+        open_co2_floor` for `opened`, or `>= open_co2_floor + open_co2_floor_band`
+        for every other open start/restart; fail-open if `unavailable`/`unknown`),
+        ignores both sleep window and `cooldown`: idle starts an `"open"` run
+        until `now + open_max_run`; an active `"co2"` or `"sched"` run (except on
+        `co2_floor_high`) extends `end_by` to `max(end_by, now + open_max_run)`,
+        switches reason to `"open"` (so `all_closed` or `co2_floor_low` can end
+        it before the original duration), and adds eligible newly started
+        devices. If `open_co2_floor > 0` with no `co2_sensor` configured, logs
+        one `system_log` warning per trigger and ignores the floor.
       • Stop paths: `run_end` (`now >= end_by` or missing/`<= 0` `end_by`,
         ~1 minute template resolution) always stops (and if an `"open"` run hits
         `run_end` while any open sensor is still `"on"`, sets `x = 1` "spent" so
         no new `"open"` run starts until `all_closed`); `co2_low` (`co2_sensor
-        < co2_off_threshold` for `co2_off_for`) stops only `"co2"` runs after
-        `min_run`; `window_end` stops only `"co2"` runs (when `window_start !=
-        window_end`); `all_closed` (all `open_sensors` not `"on"` for
-        `closed_for`, or `ha_start` / `automation_reloaded` / manual when every
-        open sensor is currently not `"on"`) stops `"open"` runs and clears
-        `x` without stopping `"co2"`/`"sched"` runs; `co2_floor_low` (`co2_sensor <
-        open_co2_floor` for `open_co2_floor_for`) stops only `"open"` runs and
-        does not set `x` (`co2_floor_high` restarts when CO2 returns
-        `>= open_co2_floor` for `open_co2_floor_for`). Scheduled runs always
-        finish their full duration. Stopping turns off owned fans still "on"
-        (within `a + 120 s` or own context), resets owned thermostats still at
-        `hvac_fan_on_mode` to `hvac_fan_off_mode`, moves unresolved devices to
-        `o`/`ho`, clears `f`/`h`, and writes cooldown `n = now + cooldown`.
+        < co2_off_threshold` for `co2_off_for`, or immediately on `ha_start` /
+        `automation_reloaded` / manual without waiting `co2_off_for`) stops only
+        `"co2"` runs when `co2_enabled` and `min_run` has elapsed; `window_end`
+        stops only `"co2"` runs (when `window_start != window_end`);
+        `all_closed` (all `open_sensors` not `"on"` for `closed_for`, or
+        `ha_start` / `automation_reloaded` / manual when every open sensor is
+        currently not `"on"`) stops `"open"` runs and clears `x` without stopping
+        `"co2"`/`"sched"` runs; `co2_floor_low` (`co2_sensor < open_co2_floor`
+        for `open_co2_floor_for`, or immediately on `ha_start` /
+        `automation_reloaded` / manual without waiting `open_co2_floor_for`)
+        stops only `"open"` runs and does not set `x` (`co2_floor_high` restarts
+        when CO2 returns `>= open_co2_floor + open_co2_floor_band` for
+        `open_co2_floor_for`). Scheduled runs always finish their full duration
+        unless extended into an `"open"` run. Stopping turns off owned fans
+        still "on" (within `a + 120 s` or own context), resets owned/pending
+        thermostats in `h`/`ho` still at `hvac_fan_on_mode` to
+        `hvac_fan_off_mode`, moves unresolved devices to `o`/`ho`, clears
+        `f`/`h`, and writes cooldown `n = now + cooldown`.
       • Verify and retry: exhaust fan commands use `homeassistant.turn_on` /
         `turn_off` and thermostat commands use `climate.set_fan_mode` per
         entity with `continue_on_error: true`, a 5 s verify wait (exiting early
@@ -163,7 +172,7 @@ blueprint:
          runs still finish normally. Reconciles when the last blocker clears.
       3. Extra Conditions → optional user conditions checked before starting.
 
-    KNOWN LIMITS (v1.2.0)
+    KNOWN LIMITS (v1.3.0)
       • Home Assistant `input_text` helpers are limited to 255 characters (or
         the helper's `max` attribute, whichever is smaller), which holds roughly
         4 entity IDs depending on entity ID length (less when pending-off `o` /
@@ -183,14 +192,25 @@ blueprint:
         immediately and any active `"open"` run is stopped right away (without
         waiting for `closed_for`); if any open sensor is `"on"`, both `x` and
         any active `"open"` run stay as they are.
-      • Open-sensor CO2 floor fail-open: when `open_co2_floor > 0` and
-        `co2_sensor` is `unavailable`/`unknown` (or not numeric), open-sensor
-        starts are allowed (fail-open) so a missing sensor reading never blocks
-        ventilation; `co2_floor_low` requires a numeric reading `< floor` for
-        `open_co2_floor_for` before stopping an `"open"` run.
+      • Open-sensor CO2 floor & hysteresis band (`open_co2_floor` /
+        `open_co2_floor_band`): when `open_co2_floor > 0` and `co2_sensor` is
+        `unavailable`/`unknown` (or not numeric), open-sensor starts are allowed
+        (fail-open) and restart `co2_floor_low` checks do not stop active runs,
+        so a missing reading never blocks ventilation; `co2_floor_low` stops an
+        `"open"` run on a numeric reading `< open_co2_floor` (`co2_floor_high`
+        and automatic open starts/restarts require `>= open_co2_floor +
+        open_co2_floor_band`; `0` band uses time-only hysteresis via
+        `open_co2_floor_for`).
       • `unavailable`/`unknown` open sensors count as not open: they cannot
         start an `"open"` run, do not block `all_closed`, and do not set `x` on
-        `run_end`.
+        `run_end`. Sensors that are `unavailable`/`unknown` at `ha_start` /
+        `automation_reloaded` (for example slow to load at startup) count as
+        closed, so any active `"open"` run stops and `x` clears; once the sensor
+        reports `"on"`, `opened` restarts the run after `open_for` (if gates
+        pass).
+      • Extending a `"sched"` run with an open start switches reason `r` to
+        `"open"`, so `all_closed` (or `co2_floor_low`) can end that run before
+        the original scheduled duration finishes.
       • HVAC fan verify window: if a person sets a thermostat's `fan_mode` to
         `hvac_fan_off_mode` and back to `hvac_fan_on_mode` (or sets it to
         `hvac_fan_off_mode` and leaves it there, indistinguishable from a lost
@@ -200,6 +220,10 @@ blueprint:
         (moved to `ho`) and a person sets `hvac_fan_on_mode` before it returns
         or while it remains in `ho`, that `hvac_fan_on_mode` is treated as the
         unresolved run and turned back to `hvac_fan_off_mode`.
+      • Thermostat queued `hvac_fan_change`: if a person flips `fan_mode` from
+        `hvac_fan_on_mode` to `hvac_fan_off_mode` and back to `hvac_fan_on_mode`
+        while a queued `hvac_fan_change` waits, execution sees `hvac_fan_on_mode`
+        and retains ownership in `h`.
       • 120 s actuation window guard (exhaust `fans` only): stop never turns off
         an owned fan whose current "on" state began more than `120 s` after the
         latest actuation `a` (start, extend that turned fans on, owned-fan
@@ -247,8 +271,12 @@ blueprint:
       • Unavailable/unknown `co2_sensor` blocks CO2 starts and `co2_low` stops;
         `run_end`, `window_end`, and scheduled runs still operate normally.
       • If Home Assistant is down across `co2_high` or `schedule_time`, `ha_start`
-        reconciles CO2 conditions (if inside window) and stops expired active
-        runs, but does not retroactively start a missed scheduled flush.
+        reconciles CO2 conditions (if inside window), stops expired runs, stops
+        active `"open"` runs below `open_co2_floor` and `"co2"` runs past
+        `min_run` below `co2_off_threshold` without waiting hold durations, and
+        (on cold `homeassistant` `start` when idle) starts an `"open"` run if
+        any open sensor is `"on"` and gates pass, but does not retroactively
+        start a missed scheduled flush.
       • Sub-second external `off` after actuation (exhaust `fans`): because `a`
         rounds up to the next whole second (`ceil`), a genuine external `off`
         occurring less than `1 s` after this automation's own actuation is
@@ -289,7 +317,8 @@ blueprint:
             Optional switch, fan, or light entities to run. Only fans that
             are off and available at start are turned on and tracked for turn-off.
             At least one of Exhaust fans or Thermostat / HVAC fans must be set
-            (when both are empty, the automation logs a warning and does nothing).
+            (when both are empty, the automation logs one warning per trigger and
+            does nothing).
           default: []
           selector:
             entity:
@@ -323,7 +352,7 @@ blueprint:
             Only thermostats that are available and at the HVAC fan off mode at
             start are commanded and tracked for reset. At least one of Exhaust
             fans or Thermostat / HVAC fans must be set (when both are empty,
-            the automation logs a warning and does nothing).
+            the automation logs one warning per trigger and does nothing).
           default: []
           selector:
             entity:
@@ -575,8 +604,8 @@ blueprint:
           description: >
             Optional hysteresis band (ppm) added above open_co2_floor for
             automatic open-sensor starts and restarts (co2_floor_high,
-            ha_start/reload, manual run, override_off, and blocker_released).
-            Fresh opened events still start at >= floor, and active open runs
+            ha_start cold start/reload, manual run, override_off, and
+            blocker_released). Fresh opened events still start at >= floor, and active open runs
             still stop below floor. Set to 0 to disable the band. Ignored when
             open_co2_floor is 0.
           default: 0

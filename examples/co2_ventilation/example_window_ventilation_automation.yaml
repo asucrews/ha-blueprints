@@ -33,6 +33,7 @@
         minutes: 0
         seconds: 0
       open_co2_floor: 500
+      open_co2_floor_band: 50
       open_co2_floor_for:
         hours: 0
         minutes: 5

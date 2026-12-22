@@ -51,6 +51,7 @@
       # open_sensors:
       #   - binary_sensor.bedroom_window
       # open_co2_floor: 500
+      # open_co2_floor_band: 50
       cooldown:
         hours: 0
         minutes: 30
