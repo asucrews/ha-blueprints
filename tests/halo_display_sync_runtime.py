@@ -12,10 +12,8 @@ Fixtures use generic entities only.
 
 import asyncio
 from datetime import timedelta
-import logging
 from pathlib import Path
 import tempfile
-import time
 
 from homeassistant import core, loader
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
@@ -23,7 +21,7 @@ from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
 from homeassistant.const import __version__ as HA_VERSION
 from homeassistant.core import Context, State
 from homeassistant.exceptions import HomeAssistantError
-from homeassistant.helpers import condition as condition_helper, trigger as trigger_helper
+from homeassistant.helpers import condition as condition_helper, script as script_mod, trace as trace_mod, trigger as trigger_helper
 from homeassistant.helpers.script import Script, async_validate_actions_config
 from homeassistant.helpers.trigger import async_initialize_triggers, async_validate_trigger_config
 from homeassistant.util import dt as dt_util
@@ -44,19 +42,22 @@ THIS = "automation.example_halo_display_sync"
 SLUG = "example_halo_display_sync"
 
 _real_now = dt_util.now
-_offset = [0.0]
+_clock = [None]  # (base_utc_datetime, offset_s) when frozen inside run()
 
 
 def fake_now(time_zone=None):
-    return _real_now(time_zone) + timedelta(seconds=_offset[0])
+    if _clock[0] is not None:
+        base, offset_s = _clock[0]
+        tz = time_zone or dt_util.get_default_time_zone()
+        return (base + timedelta(seconds=offset_s)).astimezone(tz)
+    return _real_now(time_zone)
 
 
 dt_util.now = fake_now
 
 
 def hms_at(hours=0, minutes=0, seconds=0):
-    base = _real_now() + timedelta(seconds=_offset[0])
-    return (base + timedelta(hours=hours, minutes=minutes, seconds=seconds)).strftime("%H:%M:%S")
+    return (fake_now() + timedelta(hours=hours, minutes=minutes, seconds=seconds)).strftime("%H:%M:%S")
 
 
 def off_window(active=False):
@@ -157,7 +158,10 @@ class Result:
     def __init__(self):
         self.calls = []
         self.logs = []
-        self.elapsed = 0.0
+        self.delays = []
+        self.waits = []
+        self.stop = None
+        self.trace = {}
         self.finals = {}
         self.cond_passed = None
 
@@ -234,15 +238,17 @@ async def run(
     trigger,
     *,
     states,
+    ages=None,
     drop=None,
     after=None,
     events=(),
+    on_wait=None,
+    on_delay=None,
     settle=0.15,
     interval=0.35,
     manual=False,
     skip_conditions=False,
     offset_s=0.0,
-    pre_wait_s=0.02,
 ):
     """Run the blueprint once for `trigger` and return a Result."""
     for old, new in (
@@ -250,7 +256,7 @@ async def run(
         ("verify_interval_s: 60", f"verify_interval_s: {interval}"),
     ):
         text = text.replace(old, new)
-    _offset[0] = offset_s
+    _clock[0] = (_real_now(dt_util.UTC), offset_s)
     with tempfile.TemporaryDirectory(prefix="hds-runtime-") as config:
         hass = core.HomeAssistant(config)
         core._hass.hass = hass
@@ -259,12 +265,12 @@ async def run(
         await trigger_helper.async_setup(hass)
         rig = Rig(hass, drop or (lambda *a: False), after)
         rig.register()
+        now_ts = fake_now().timestamp()
         for entity_id, (state, attrs, ctx) in states.items():
-            hass.states.async_set(entity_id, state, attrs, context=ctx)
-        hass.states.async_set(THIS, "on", {"id": SLUG})
+            age_s = (ages or {}).get(entity_id, 0.0)
+            hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=now_ts - age_s)
+        hass.states.async_set(THIS, "on", {"id": SLUG}, timestamp=now_ts)
         await hass.async_block_till_done()
-        if pre_wait_s > 0:
-            await asyncio.sleep(pre_wait_s)
 
         valid = expand(text, bp_inputs)
         actions = await async_validate_actions_config(hass, valid["actions"])
@@ -285,13 +291,37 @@ async def run(
 
             tasks.append(asyncio.ensure_future(later()))
 
-        started = time.monotonic()
+        orig_delay = script_mod._ScriptRun._async_step_delay
+        orig_wait = script_mod._ScriptRun._async_step_wait_template
+
+        async def rec_delay(self):
+            delay_s = self._get_pos_time_period_template(script_mod.CONF_DELAY).total_seconds()
+            rig.res.delays.append(delay_s)
+            if on_delay is not None:
+                on_delay(len(rig.res.delays), delay_s, hass)
+            return await orig_delay(self)
+
+        async def rec_wait(self):
+            timeout_s = self._get_timeout_seconds_from_action()
+            rig.res.waits.append(timeout_s)
+            if on_wait is not None:
+                on_wait(len(rig.res.waits), timeout_s, hass)
+            return await orig_wait(self)
+
+        script_mod._ScriptRun._async_step_delay = rec_delay
+        script_mod._ScriptRun._async_step_wait_template = rec_wait
         try:
+            trace_mod.trace_clear()
             passed = True if skip_conditions else cond_fn(variables)
             rig.res.cond_passed = passed
             if passed:
                 await script.async_run(variables, Context())
-            rig.res.elapsed = time.monotonic() - started
+            rig.res.trace = trace_mod.trace_get(clear=False) or {}
+            for elems in rig.res.trace.values():
+                for el in elems:
+                    res_d = el.as_dict().get("result") or {}
+                    if "stop" in res_d:
+                        rig.res.stop = res_d["stop"]
             await asyncio.gather(*tasks)
             await hass.async_block_till_done()
             for entity_id in states:
@@ -303,14 +333,16 @@ async def run(
                 )
             return rig.res
         finally:
-            _offset[0] = 0.0
+            script_mod._ScriptRun._async_step_delay = orig_delay
+            script_mod._ScriptRun._async_step_wait_template = orig_wait
+            _clock[0] = None
             await script.async_stop()
             await hass.async_stop()
 
 
 async def run_triggers(text, bp_inputs, *, states, steps):
     """Attach real HA triggers and replay state transitions; return fired trigger ids/entities."""
-    _offset[0] = 0.0
+    _clock[0] = None
     with tempfile.TemporaryDirectory(prefix="hds-trig-") as config:
         hass = core.HomeAssistant(config)
         core._hass.hass = hass
@@ -465,7 +497,7 @@ async def main():
     assert r.cond_passed is True and r.finals[RING][:2] == ("on", 127), (r.cond_passed, r.finals)
     ok("manual change corrected: off-target screen or ring reconciled")
 
-    # 6. Unavailable/unknown/offline -> fast logged no-op
+    # 6. Unavailable/unknown/offline -> immediate no-op with zero settle wait
     for desc, mod in (
         ("ring unavailable", {RING: ("unavailable", {}, None)}),
         ("screen unknown", {SCREEN: ("unknown", {}, None)}),
@@ -474,30 +506,49 @@ async def main():
     ):
         r = await run(text, full_inputs(off_active=False, boot_settle=5), trig("ha_start"),
                       states=base_states(**mod))
-        assert r.calls == [] and r.elapsed < 0.5 and r.logs == [], (desc, r.calls, r.elapsed, r.logs)
+        assert r.calls == [] and r.delays == [] and r.waits == [] and r.logs == [], (
+            desc, r.calls, r.delays, r.waits, r.logs,
+        )
+        assert r.stop == "Online sensor or light is unavailable/unknown/offline; no-op.", (desc, r.stop)
     ok("unavailable/unknown/offline: immediate no-op with zero settle wait")
 
     # 7. Boot/connect settle computed from last_changed (with and without online_entity)
     r_wait = await run(text, full_inputs(off_active=False, boot_settle=0.6), trig("device_back", ONLINE),
-                       states=base_states(ring=("off", None)), offset_s=0.0, pre_wait_s=0.0)
-    assert 0.42 <= r_wait.elapsed < 0.75 and r_wait.finals[RING][:2] == ("on", 127), (r_wait.elapsed, r_wait.finals)
+                       states=base_states(ring=("off", None)), ages={ONLINE: 0.0})
+    assert len(r_wait.delays) == 1 and abs(r_wait.delays[0] - 0.6) <= 0.01, r_wait.delays
+    assert r_wait.finals[RING][:2] == ("on", 127), r_wait.finals
 
-    # Restarted run 0.4 s later only waits remaining ~0.2 s (not a fresh 0.6 s)
+    # Restarted run 0.4 s later only waits remaining 0.2 s (not a fresh 0.6 s)
     r_rest = await run(text, full_inputs(off_active=False, boot_settle=0.6), trig("device_back", ONLINE),
-                       states=base_states(ring=("off", None)), offset_s=0.4, pre_wait_s=0.0)
-    assert r_rest.elapsed < r_wait.elapsed - 0.25 and r_rest.finals[RING][:2] == ("on", 127), (r_rest.elapsed, r_wait.elapsed, r_rest.finals)
+                       states=base_states(ring=("off", None)), ages={ONLINE: 0.4})
+    assert len(r_rest.delays) == 1 and abs(r_rest.delays[0] - 0.2) <= 0.01, r_rest.delays
+    assert r_rest.finals[RING][:2] == ("on", 127), r_rest.finals
 
-    # Without online_entity, uses lights' last_changed
+    # Already past boot_settle -> zero settle delay requested
+    r_done = await run(text, full_inputs(off_active=False, boot_settle=0.6), trig("device_back", ONLINE),
+                       states=base_states(ring=("off", None)), ages={ONLINE: 0.7})
+    assert r_done.delays == [] and r_done.finals[RING][:2] == ("on", 127), (r_done.delays, r_done.finals)
+
+    # Without online_entity, uses newest last_changed of the two lights
     no_online_cfg = inputs(off_active=False, boot_settle=0.6)
     r_no_on = await run(text, no_online_cfg, trig("device_back", RING),
-                        states=base_states(ring=("off", None)), offset_s=0.35, pre_wait_s=0.0)
-    assert 0.05 <= r_no_on.elapsed < 0.40 and r_no_on.finals[RING][:2] == ("on", 127), (r_no_on.elapsed, r_no_on.finals)
+                        states=base_states(ring=("off", None)), ages={RING: 0.35, SCREEN: 1.0})
+    assert len(r_no_on.delays) == 1 and abs(r_no_on.delays[0] - 0.25) <= 0.01, r_no_on.delays
+    assert r_no_on.finals[RING][:2] == ("on", 127), r_no_on.finals
 
     # Override activated during settle aborts after settle
-    r_ov_settle = await run(text, full_inputs(off_active=False, boot_settle=0.4), trig("device_back", ONLINE),
-                            states=base_states(ring=("off", None)),
-                            events=[(0.1, set_state(OVERRIDE, "on"))], pre_wait_s=0.0)
-    assert r_ov_settle.calls == [], r_ov_settle.calls
+    r_ov_settle = await run(
+        text,
+        full_inputs(off_active=False, boot_settle=0.4),
+        trig("device_back", ONLINE),
+        states=base_states(ring=("off", None)),
+        ages={ONLINE: 0.0},
+        on_delay=lambda idx, sec, hass: hass.loop.call_soon(set_state(OVERRIDE, "on"), hass) if idx == 1 else None,
+    )
+    assert len(r_ov_settle.delays) == 1 and abs(r_ov_settle.delays[0] - 0.4) <= 0.01, r_ov_settle.delays
+    assert r_ov_settle.calls == [] and r_ov_settle.stop == "Automation override became active; no-op.", (
+        r_ov_settle.calls, r_ov_settle.stop,
+    )
     ok("boot/connect settle: computed from last_changed, handles restart and mid-settle abort")
 
     # 8. night_mode_select: set to Off, already Off, no Off option / unavailable
@@ -648,6 +699,205 @@ async def main():
         ("device_back", RING, None),
     ], f"unexpected fired triggers: {fired}"
     ok("real HA triggers: rgb_color & sun elevation ignored; dim_change, manual_change, device_back fire cleanly")
+
+    # 14. Regression (1): failed write + rgb_color-only change during verify wait -> 4 sends + warning
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("ha_start"),
+        states=base_states(ring=("on", 200), screen=("on", 255)),
+        drop=dropped(RING),
+        on_wait=lambda idx, sec, hass: hass.loop.call_soon(
+            set_state(RING, "on", brightness=200, rgb_color=(0, 0, 255)), hass
+        ) if idx == 1 else None,
+    )
+    assert sends(r, RING, "light.turn_on") == 4, r.calls
+    assert len(r.waits) == 4 and all(abs(w - 0.15) <= 0.01 for w in r.waits), r.waits
+    assert len(r.delays) == 3 and all(abs(d - 0.20) <= 0.01 for d in r.delays), r.delays
+    assert len(r.logs) == 1 and r.logs[0]["level"] == "warning" and "4 sends" in r.logs[0]["message"], r.logs
+    assert r.finals[RING][2] == (0, 0, 255), r.finals[RING]
+    ok("regression 1: rgb_color-only change during verify wait still retries 4 sends and warns")
+
+    # 15. Regression (2): failed write + rgb_color-only change during retry delay -> 4 sends + warning
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("ha_start"),
+        states=base_states(ring=("on", 200), screen=("on", 255)),
+        drop=dropped(RING),
+        on_delay=lambda idx, sec, hass: hass.loop.call_soon(
+            set_state(RING, "on", brightness=200, rgb_color=(128, 0, 255)), hass
+        ) if idx == 1 else None,
+    )
+    assert sends(r, RING, "light.turn_on") == 4, r.calls
+    assert len(r.waits) == 4 and all(abs(w - 0.15) <= 0.01 for w in r.waits), r.waits
+    assert len(r.delays) == 3 and all(abs(d - 0.20) <= 0.01 for d in r.delays), r.delays
+    assert len(r.logs) == 1 and r.logs[0]["level"] == "warning" and "4 sends" in r.logs[0]["message"], r.logs
+    assert r.finals[RING][2] == (128, 0, 255), r.finals[RING]
+    ok("regression 2: rgb_color-only change during retry delay still retries 4 sends and warns")
+
+    # 16. Regression (3): real brightness change during verify -> dropped, no warning
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("ha_start"),
+        states=base_states(ring=("on", 200), screen=("on", 255)),
+        drop=dropped(RING),
+        on_wait=lambda idx, sec, hass: hass.loop.call_soon(
+            set_state(RING, "on", brightness=150), hass
+        ) if idx == 1 else None,
+    )
+    assert sends(r, RING) == 1 and r.logs == [] and r.delays == [] and r.finals[RING][:2] == ("on", 150), (
+        r.calls, r.logs, r.delays, r.finals,
+    )
+    ok("regression 3: real brightness change during verify drops retry with no warning")
+
+    # 17. Regression (4): sun.sun unavailable outside off window with lights at dim -> no writes, stop reason
+    for bad_sun in ("unavailable", "unknown"):
+        r = await run(
+            text,
+            full_inputs(off_active=False),
+            trig("ha_start"),
+            states=base_states(sun=bad_sun, ring=("on", 26), screen=("on", 38)),
+        )
+        assert r.calls == [] and r.logs == [] and r.delays == [] and r.waits == [], (bad_sun, r.calls, r.delays)
+        assert r.stop == "Dim source unavailable; no-op.", (bad_sun, r.stop)
+        assert r.finals[RING][:2] == ("on", 26) and r.finals[SCREEN][:2] == ("on", 38), r.finals
+        r_mc = await run(
+            text,
+            full_inputs(off_active=False),
+            trig("manual_change", RING, "on", "on"),
+            states=base_states(sun=bad_sun, ring=("on", 26), screen=("on", 38)),
+        )
+        assert r_mc.cond_passed is False and r_mc.calls == [], (bad_sun, r_mc.cond_passed, r_mc.calls)
+    ok("regression 4: sun.sun unavailable/unknown outside off window holds dim levels with stop reason")
+
+    # 18. Regression (5): dim_entity unavailable/unknown outside off window -> no writes, stop reason
+    for bad_dim in ("unavailable", "unknown"):
+        r = await run(
+            text,
+            full_inputs(off_active=False, dim_entity=DIM_SENSOR),
+            trig("ha_start"),
+            states=base_states(dim=bad_dim, ring=("on", 26), screen=("on", 38)),
+        )
+        assert r.calls == [] and r.logs == [] and r.delays == [] and r.waits == [], (bad_dim, r.calls, r.delays)
+        assert r.stop == "Dim source unavailable; no-op.", (bad_dim, r.stop)
+        assert r.finals[RING][:2] == ("on", 26) and r.finals[SCREEN][:2] == ("on", 38), r.finals
+        r_mc = await run(
+            text,
+            full_inputs(off_active=False, dim_entity=DIM_SENSOR),
+            trig("manual_change", RING, "on", "on"),
+            states=base_states(dim=bad_dim, ring=("on", 26), screen=("on", 38)),
+        )
+        assert r_mc.cond_passed is False and r_mc.calls == [], (bad_dim, r_mc.cond_passed, r_mc.calls)
+    ok("regression 5: dim_entity unavailable/unknown outside off window holds dim levels with stop reason")
+
+    # 19. Regression (6): sun.sun unavailable inside off window -> lights still turned off
+    r = await run(
+        text,
+        full_inputs(off_active=True),
+        trig("off_start"),
+        states=base_states(sun="unavailable", ring=("on", 26), screen=("on", 38)),
+    )
+    assert r.stop is None and sends(r, RING, "light.turn_off") == 1 and sends(r, SCREEN, "light.turn_off") == 1, (
+        r.stop, r.calls,
+    )
+    assert r.finals[RING][:2] == ("off", None) and r.finals[SCREEN][:2] == ("off", None), r.finals
+    ok("regression 6: sun.sun unavailable inside off window still turns both lights off")
+
+    # 20. Regression (7): sun.sun (and dim_entity) unavailable -> valid fires real dim_change and reconciles
+    fired_sun_rec = await run_triggers(
+        text,
+        full_inputs(off_active=False),
+        states=base_states(sun="unavailable"),
+        steps=[
+            ("set", "sun.sun", "below_horizon", {"elevation": -1.0}),
+            ("sleep", 0.05),
+        ],
+    )
+    assert fired_sun_rec == [("dim_change", "sun.sun", None)], fired_sun_rec
+    fired_dim_rec = await run_triggers(
+        text,
+        full_inputs(off_active=False, dim_entity=DIM_SENSOR),
+        states=base_states(dim="unavailable"),
+        steps=[
+            ("set", DIM_SENSOR, "on", {}),
+            ("sleep", 0.05),
+        ],
+    )
+    assert fired_dim_rec == [("dim_change", DIM_SENSOR, None)], fired_dim_rec
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("dim_change", "sun.sun", "unavailable", "below_horizon"),
+        states=base_states(sun="below_horizon", ring=("on", 128), screen=("on", 255)),
+    )
+    assert r.finals[RING][:2] == ("on", 26) and r.finals[SCREEN][:2] == ("on", 38), r.finals
+    ok("regression 7: unavailable -> valid fires real dim_change trigger and reconciles")
+
+    # 21. Regression (8): dim source goes unavailable during retry delay -> entry dropped
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("ha_start"),
+        states=base_states(sun="above_horizon", ring=("off", None), screen=("on", 255)),
+        drop=dropped(RING),
+        on_delay=lambda idx, sec, hass: hass.loop.call_soon(set_state("sun.sun", "unavailable"), hass) if idx == 1 else None,
+    )
+    assert sends(r, RING) == 1 and r.logs == [] and len(r.delays) == 1 and abs(r.delays[0] - 0.20) <= 0.01, (
+        r.calls, r.logs, r.delays,
+    )
+    r_dim = await run(
+        text,
+        full_inputs(off_active=False, dim_entity=DIM_SENSOR),
+        trig("ha_start"),
+        states=base_states(dim="off", ring=("off", None), screen=("on", 255)),
+        drop=dropped(RING),
+        on_delay=lambda idx, sec, hass: hass.loop.call_soon(set_state(DIM_SENSOR, "unavailable"), hass) if idx == 1 else None,
+    )
+    assert sends(r_dim, RING) == 1 and r_dim.logs == [] and len(r_dim.delays) == 1, (
+        r_dim.calls, r_dim.logs, r_dim.delays,
+    )
+    ok("regression 8: dim source becoming unavailable during retry delay drops entry without warning")
+
+    # 22. Regression (9): tolerance 0 agrees across reconcile, manual_change condition, and verify
+    for pct, br_on, br_off_by_1 in ((10, 26, 23), (15, 38, 36), (50, 127, 125), (100, 255, 252)):
+        tol0_cfg = full_inputs(
+            off_active=False,
+            day_ring_pct=pct,
+            day_screen_pct=pct,
+            dim_ring_pct=pct,
+            dim_screen_pct=pct,
+            tolerance_pct=0,
+        )
+        # On-target round-trip: reconcile skips, condition blocks, succeeded write exits verify early
+        for br_cur in (br_on, 128) if pct == 50 else (br_on,):
+            r_ok = await run(text, tol0_cfg, trig("ha_start"),
+                             states=base_states(ring=("on", br_cur), screen=("on", br_cur)))
+            assert r_ok.calls == [] and r_ok.delays == [], (pct, br_cur, r_ok.calls, r_ok.delays)
+            r_mc_ok = await run(text, tol0_cfg, trig("manual_change", RING, "on", "on"),
+                                states=base_states(ring=("on", br_cur), screen=("on", br_cur)))
+            assert r_mc_ok.cond_passed is False and r_mc_ok.calls == [], (pct, br_cur, r_mc_ok.cond_passed)
+
+        # Off-by-1%: reconcile sends, condition passes, verify retries if dropped
+        r_fix = await run(text, tol0_cfg, trig("ha_start"),
+                          states=base_states(ring=("on", br_off_by_1), screen=("on", br_on)))
+        assert sends(r_fix, RING, "light.turn_on") == 1 and r_fix.delays == [] and r_fix.logs == [], (
+            pct, br_off_by_1, r_fix.calls, r_fix.delays, r_fix.logs,
+        )
+        assert r_fix.finals[RING][:2] == ("on", br_on), (pct, r_fix.finals[RING])
+        r_mc_bad = await run(text, tol0_cfg, trig("manual_change", RING, "on", "on"),
+                             states=base_states(ring=("on", br_off_by_1), screen=("on", br_on)))
+        assert r_mc_bad.cond_passed is True and sends(r_mc_bad, RING, "light.turn_on") == 1, (
+            pct, br_off_by_1, r_mc_bad.cond_passed, r_mc_bad.calls,
+        )
+        r_drop = await run(text, tol0_cfg, trig("ha_start"),
+                           states=base_states(ring=("on", br_off_by_1), screen=("on", br_on)),
+                           drop=dropped(RING))
+        assert sends(r_drop, RING, "light.turn_on") == 4 and len(r_drop.logs) == 1, (
+            pct, br_off_by_1, r_drop.calls, r_drop.logs,
+        )
+    ok("regression 9: tolerance 0 agrees across reconcile, condition, and verify for 10/15/50/100%")
 
     print(f"{count} scenario groups passed")
 
