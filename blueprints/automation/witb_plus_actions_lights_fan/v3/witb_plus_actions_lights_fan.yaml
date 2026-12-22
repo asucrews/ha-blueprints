@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.7.1)
+  name: V3 WITB+ Actions - Lights + Fan (3.7.2)
   description: |
-    Version: 3.7.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.7.2 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -128,6 +128,11 @@ blueprint:
       • Turns fan OFF on vacancy with configurable run-on timer.
       • Day and night speed/preset profiles.
       • Vacancy gate: delays fan-off while fan_vacancy_gate_entity is OFF.
+      • Ownership sync (v3.7.2): when auto_tag_fan is set and ON, a confirmed
+        fan transition to 'off' (not from unknown/unavailable, and no remaining
+        fan target is ON) clears auto_tag_fan and cancels an active
+        fan_runon_timer so a subsequent manual turn-on is not turned off at
+        vacancy.
 
     GATING
       • blocking_entities: if a blocking entity turns OFF while the room is
@@ -663,6 +668,12 @@ blueprint:
 
         auto_tag_fan:
           name: Auto-tag boolean for fan
+          description: >
+            Optional input_boolean tracking automation ownership of the fan.
+            When set and ON, a confirmed fan transition to 'off' (not from
+            unknown/unavailable, with all configured fan targets off) clears
+            this tag and cancels an active fan_runon_timer so a later manual
+            turn-on is not turned off at vacancy. Leave empty to disable.
           default: ''
           selector:
             entity:
@@ -932,6 +943,9 @@ trigger_variables:
     {%- endif -%}
 
   blocking_entities_raw: !input blocking_entities
+  _tv_auto_tag_fan: !input auto_tag_fan
+  _tv_fan_entity: !input fan_entity
+  _tv_fan_switches: !input fan_switches
 
 triggers:
   - trigger: state
@@ -999,6 +1013,27 @@ triggers:
     to: "off"
     id: blocker_released
     enabled: "{{ blocking_entities_raw is iterable and (blocking_entities_raw | length > 0) }}"
+
+  - trigger: state
+    entity_id: !input fan_switches
+    to: "off"
+    not_from:
+      - unknown
+      - unavailable
+    id: fan_off
+    enabled: >-
+      {{ (_tv_auto_tag_fan | default('', true)) != ''
+         and (_tv_fan_switches is iterable)
+         and (_tv_fan_switches | length > 0) }}
+
+  - trigger: template
+    value_template: >-
+      {{ (_tv_fan_entity | default('', true)) != ''
+         and is_state(_tv_fan_entity, 'off') }}
+    id: fan_off
+    enabled: >-
+      {{ (_tv_auto_tag_fan | default('', true)) != ''
+         and (_tv_fan_entity | default('', true)) != '' }}
 
   - trigger: homeassistant
     event: start
@@ -1451,7 +1486,7 @@ variables:
 
 conditions:
   - condition: template
-    alias: Gate blocker_released, manual_hold_release, and timer-finished triggers by occupancy state
+    alias: Gate blocker_released, manual_hold_release, timer-finished, and fan_off triggers
     value_template: >-
       {%- set tid = trigger.id if (trigger is defined and trigger.id is defined) else '' -%}
       {%- if tid == 'blocker_released' -%}
@@ -1465,6 +1500,13 @@ conditions:
         {{ is_state(occ, 'on') }}
       {%- elif tid == 'lights_on_verify_done' -%}
         {{ (lights_on_verify_configured | bool(false)) and is_state(occ, 'on') }}
+      {%- elif tid == 'fan_off' -%}
+        {{ (auto_tag_fan | default('', true)) != ''
+           and is_state(auto_tag_fan, 'on')
+           and (not (fan_currently_on | bool(false)))
+           and (trigger.from_state is defined
+                and trigger.from_state is not none
+                and trigger.from_state.state not in ['unknown', 'unavailable']) }}
       {%- else -%}
         {{ true }}
       {%- endif -%}
@@ -2797,6 +2839,29 @@ actions:
                   - action: input_boolean.turn_off
                     target:
                       entity_id: "{{ auto_tag_fan }}"
+
+      # ==========================================================================
+      # FAN OFF -> CLEAR OWNERSHIP TAG + CANCEL ACTIVE RUN-ON TIMER
+      # ==========================================================================
+      - conditions:
+          - condition: trigger
+            id: fan_off
+          - condition: template
+            value_template: "{{ (auto_tag_fan | default('', true)) != '' and is_state(auto_tag_fan, 'on') }}"
+          - condition: template
+            value_template: "{{ not (fan_currently_on | bool(false)) }}"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: "{{ auto_tag_fan }}"
+          - choose:
+              - conditions:
+                  - condition: template
+                    value_template: "{{ fan_runon_active }}"
+                sequence:
+                  - action: timer.cancel
+                    target:
+                      entity_id: "{{ fan_runon_t }}"
 
       # ==========================================================================
       # STARTUP — VALIDATION + CLEANUP
