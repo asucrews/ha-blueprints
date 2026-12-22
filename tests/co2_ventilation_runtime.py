@@ -367,7 +367,7 @@ async def main():
     r = await run(text, full_inputs(in_window=True), trig("co2_high", CO2), states=base_states(co2="1050"))
     assert r.finals[FAN_A] == "on" and r.finals[FAN_B] == "on", r.finals
     assert r.record is not None and set(r.record["f"]) == {FAN_A, FAN_B}, r.record
-    assert r.record["r"] == "co2" and r.record["u"] == r.record["s"] + 1800, r.record
+    assert r.record["r"] == "co2" and r.record["a"] == r.record["s"] and r.record["u"] == r.record["s"] + 1800, r.record
     assert len(r.logbook) == 1 and "co2" in r.logbook[0]["message"] and "1050 ppm" in r.logbook[0]["message"], r.logbook
 
     # Outside window -> no start
@@ -490,7 +490,7 @@ async def main():
     )
     assert sends(r_ext, FAN_A) == 0 and sends(r_ext, FAN_B, "homeassistant.turn_on") == 1, r_ext.calls
     assert r_ext.record["r"] == "sched" and set(r_ext.record["f"]) == {FAN_A, FAN_B}, r_ext.record
-    assert r_ext.record["u"] >= now_ts + 1790 and r_ext.record["s"] == rec_short_co2["s"], r_ext.record
+    assert r_ext.record["u"] >= now_ts + 1790 and r_ext.record["s"] == rec_short_co2["s"] and r_ext.record["a"] >= now_ts, r_ext.record
     assert "Extended" in r_ext.logbook[0]["message"], r_ext.logbook
     ok("schedule: ignores window & cooldown, extends active co2 run and adds newly turned-on fans")
 
@@ -542,7 +542,7 @@ async def main():
     assert r_drop2.record["f"] == [] and r_drop2.record["n"] >= now_ts + 1790, r_drop2.record
     assert len(r_drop2.logbook) == 1 and FAN_B in r_drop2.logbook[0]["message"], r_drop2.logbook
 
-    # Transient unavailable -> on does NOT drop owned fan
+    # Transient unavailable -> on does NOT drop owned fan, and updates actuation timestamp `a` = now (CV-P17)
     r_recov = await run(
         text,
         full_inputs(in_window=True),
@@ -550,7 +550,9 @@ async def main():
         states=base_states(fan_a="on", fan_b="on", run_state=rec_two),
         this_ctx=Context(id="auto-run-1"),
     )
-    assert r_recov.calls == [] and set(r_recov.record["f"]) == {FAN_A, FAN_B}, (r_recov.calls, r_recov.record)
+    assert sends(r_recov, FAN_A) == 0 and sends(r_recov, FAN_B) == 0, r_recov.calls
+    assert sends(r_recov, RUN_STATE, "input_text.set_value") == 1, r_recov.calls
+    assert set(r_recov.record["f"]) == {FAN_A, FAN_B} and r_recov.record["a"] >= now_ts, r_recov.record
 
     # Foreign-context off -> on (e.g. slow Z-Wave confirm or context mismatch) keeps ownership and turns off at run_end
     r_slow_on = await run(
@@ -910,8 +912,8 @@ async def main():
         fan_c="off",
         run_state={"f": [FAN_A], "r": "co2", "s": now_ts - 600, "u": now_ts + 300, "n": 0},
     )
-    # Fits [FAN_A, FAN_B] (~106 chars with "o":[]) but not [FAN_A, FAN_B, FAN_C] (~123 chars)
-    ext_fit_states[RUN_STATE] = (ext_fit_states[RUN_STATE][0], {"max": 115}, None)
+    # Fits [FAN_A, FAN_B] (~120 chars with "o":[] and "a":...) but not [FAN_A, FAN_B, FAN_C] (~137 chars)
+    ext_fit_states[RUN_STATE] = (ext_fit_states[RUN_STATE][0], {"max": 130}, None)
     r_ext_fit = await run(
         text,
         full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
@@ -971,16 +973,16 @@ async def main():
         r_ext_fail.record, r_ext_fail.logbook, r_ext_fail.logs,
     )
 
-    # Pre-check includes pending-off `o`: f=[FAN_A, FAN_C], o=[] (99 chars) fits max=110,
-    # but adding o=[FAN_B] makes 117 chars > 110 -> turns nothing on and logs warning
+    # Pre-check includes pending-off `o` and `a`: f=[FAN_A, FAN_C], o=[] (~117 chars) fits max=125,
+    # but adding o=[FAN_B] makes ~135 chars > 125 -> turns nothing on and logs warning
     o_limit_states = base_states(
         co2="1100",
         fan_a="off",
         fan_b="on",
         fan_c="off",
-        run_state={"f": [], "o": [FAN_B], "r": "co2", "s": now_ts - 3600, "u": now_ts - 1800, "n": 0},
+        run_state={"f": [], "o": [FAN_B], "r": "co2", "s": now_ts - 3600, "a": now_ts - 3600, "u": now_ts - 1800, "n": 0},
     )
-    o_limit_states[RUN_STATE] = (o_limit_states[RUN_STATE][0], {"max": 110}, None)
+    o_limit_states[RUN_STATE] = (o_limit_states[RUN_STATE][0], {"max": 125}, None)
     r_o_limit = await run(
         text,
         full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
@@ -988,7 +990,7 @@ async def main():
         states=o_limit_states,
     )
     assert r_o_limit.calls == [] and r_o_limit.finals[FAN_A] == "off" and r_o_limit.finals[FAN_C] == "off", r_o_limit.calls
-    assert len(r_o_limit.logs) == 1 and "110-char" in r_o_limit.logs[0]["message"], r_o_limit.logs
+    assert len(r_o_limit.logs) == 1 and "125-char" in r_o_limit.logs[0]["message"], r_o_limit.logs
     ok("payload pre-check (incl. o) & write-before-actuate: failed write turns nothing on, retry recovers")
 
     # 16. CV-P12: restart/reload after record write before verify & delayed confirmation after both waits
@@ -1220,6 +1222,151 @@ async def main():
     assert len(r_stop_write_fail.logs) == 2, r_stop_write_fail.logs
     assert any(FAN_A in m["message"] and "still on" in m["message"].lower() for m in r_stop_write_fail.logs), r_stop_write_fail.logs
     ok("CV-P16: stop and write-failure warnings report post-retry states and list fans still on")
+
+    # 21. CV-P17: actuation anchor `a` on start, extend turning fans on, and unavailable->on recovery; fallback to `s`
+    # 21a. CO2 run starts FAN_A (FAN_B unavailable), 15 min later schedule extend turns on FAN_B -> both turned off at run_end
+    r_p17_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="unavailable"),
+    )
+    assert r_p17_start.record["f"] == [FAN_A] and r_p17_start.record["a"] == r_p17_start.record["s"], r_p17_start.record
+
+    ext_15m_states = base_states(
+        co2="950",
+        fan_a="on",
+        fan_b="off",
+        run_state=r_p17_start.record,
+        fan_ts=r_p17_start.record["s"],
+    )
+    r_p17_ext = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("schedule"),
+        states=ext_15m_states,
+        offset_s=900,
+    )
+    assert set(r_p17_ext.record["f"]) == {FAN_A, FAN_B}, r_p17_ext.record
+    assert r_p17_ext.record["s"] == r_p17_start.record["s"] and r_p17_ext.record["a"] >= r_p17_start.record["s"] + 900, (
+        r_p17_ext.record,
+    )
+
+    # At run_end (30 min after extend), FAN_B has foreign-context state from extend time (a, NOT s+120) -> BOTH turned off!
+    ext_end_states = base_states(
+        fan_a="on",
+        fan_b="on",
+        run_state=r_p17_ext.record,
+    )
+    ext_end_states[FAN_A] = ("on", {}, Context(), r_p17_start.record["s"])
+    ext_end_states[FAN_B] = ("on", {}, Context(), r_p17_ext.record["a"])
+    r_p17_ext_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=ext_end_states,
+        offset_s=2705,
+    )
+    assert r_p17_ext_end.finals[FAN_A] == "off" and r_p17_ext_end.finals[FAN_B] == "off", r_p17_ext_end.finals
+    assert r_p17_ext_end.record["f"] == [] and r_p17_ext_end.logs == [], (r_p17_ext_end.record, r_p17_ext_end.logs)
+
+    # Extend that turns on NO new fans does NOT bump `a`
+    no_new_ext_rec = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 900, "a": now_ts - 900, "u": now_ts + 300, "n": 0}
+    r_p17_ext_noop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("schedule"),
+        states=base_states(fan_a="on", fan_b="on", run_state=no_new_ext_rec, fan_ts=no_new_ext_rec["s"]),
+    )
+    assert r_p17_ext_noop.record["a"] == no_new_ext_rec["a"] and r_p17_ext_noop.record["r"] == "sched", r_p17_ext_noop.record
+
+    # 21b. Owned fan recovers unavailable -> on 10 min into the run -> updates `a`, then turned off at run_end
+    rec_10m = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    r_p17_recov = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", run_state=rec_10m),
+        offset_s=600,
+    )
+    assert sends(r_p17_recov, RUN_STATE, "input_text.set_value") == 1, r_p17_recov.calls
+    assert r_p17_recov.record["f"] == [FAN_A] and r_p17_recov.record["a"] >= now_ts + 600, r_p17_recov.record
+
+    recov_end_states = base_states(run_state=r_p17_recov.record)
+    recov_end_states[FAN_A] = ("on", {}, Context(), r_p17_recov.record["a"])
+    r_p17_recov_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=recov_end_states,
+        offset_s=1805,
+    )
+    assert r_p17_recov_end.finals[FAN_A] == "off" and r_p17_recov_end.record["f"] == [], (
+        r_p17_recov_end.finals, r_p17_recov_end.record,
+    )
+
+    # Recovery write failure retries once and logs warning if retry also fails
+    r_p17_recov_fail = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", run_state=rec_10m),
+        drop=dropped(RUN_STATE),
+        offset_s=600,
+    )
+    assert sends(r_p17_recov_fail, RUN_STATE, "input_text.set_value") == 2, r_p17_recov_fail.calls
+    assert len(r_p17_recov_fail.logs) == 1 and FAN_A in r_p17_recov_fail.logs[0]["message"], r_p17_recov_fail.logs
+
+    # 21c. Person turns an externally-dropped fan (failed drop write) on 10 min after last actuation `a` -> NOT turned off
+    rec_after_ext = {"f": [FAN_A, FAN_B], "o": [], "r": "sched", "s": now_ts - 1500, "a": now_ts - 600, "u": now_ts - 5, "n": 0}
+    manual_after_a_states = base_states(run_state=rec_after_ext)
+    manual_after_a_states[FAN_A] = ("on", {}, Context(), now_ts - 1500)
+    manual_after_a_states[FAN_B] = ("on", {}, Context(), now_ts)  # 10 min (600 s > 120 s) after `a`
+    r_p17_manual_after_a = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=manual_after_a_states,
+    )
+    assert r_p17_manual_after_a.finals[FAN_A] == "off" and r_p17_manual_after_a.finals[FAN_B] == "on", (
+        r_p17_manual_after_a.finals,
+    )
+    assert sends(r_p17_manual_after_a, FAN_B) == 0 and len(r_p17_manual_after_a.logs) == 1, (
+        r_p17_manual_after_a.calls, r_p17_manual_after_a.logs,
+    )
+
+    # 21d. Old record without `a` (and invalid `a`) falls back to `s`
+    for legacy_rec in (
+        {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "u": now_ts - 5, "n": 0},
+        {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": "bad", "u": now_ts - 5, "n": 0},
+        {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": 0, "u": now_ts - 5, "n": 0},
+    ):
+        legacy_states = base_states(run_state=legacy_rec)
+        legacy_states[FAN_A] = ("on", {}, Context(), legacy_rec["s"])
+        legacy_states[FAN_B] = ("on", {}, Context(), legacy_rec["s"] + 600)
+        r_legacy = await run(
+            text,
+            full_inputs(in_window=True),
+            trig("run_end"),
+            states=legacy_states,
+        )
+        assert r_legacy.finals[FAN_A] == "off" and r_legacy.finals[FAN_B] == "on", (legacy_rec, r_legacy.finals)
+        assert sends(r_legacy, FAN_B) == 0 and len(r_legacy.logs) == 1, (legacy_rec, r_legacy.calls, r_legacy.logs)
+
+    # Record length sanity check for 2 fans with 50-char entity IDs in `f` plus `a`
+    fan50_1 = "switch." + "a" * 43
+    fan50_2 = "switch." + "b" * 43
+    assert len(fan50_1) == 50 and len(fan50_2) == 50
+    r_50 = await run(
+        text,
+        full_inputs(in_window=True, fans=[fan50_1, fan50_2]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{fan50_1: ("off", {}, None), fan50_2: ("off", {}, None)}),
+    )
+    rec50_raw = json.dumps(r_50.record, separators=(",", ":"))
+    assert len(rec50_raw) <= 255 and set(r_50.record["f"]) == {fan50_1, fan50_2}, (len(rec50_raw), r_50.record)
+    print(f"50-char 2-fan record length: {len(rec50_raw)} chars", flush=True)
+    ok("CV-P17: actuation anchor a on start/extend/recovery, manual guard after a+120s, and legacy fallback to s")
 
     print(f"{count} scenario groups passed")
 
