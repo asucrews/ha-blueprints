@@ -88,7 +88,10 @@ blueprint:
         read-modify-write updates to `run_state` so concurrent fan changes,
         boundary triggers, and schedule/CO2 events never overwrite each other.
         Own fan writes are ignored by `fan_change` via exact context ID
-        matching (`this.context.id`).
+        matching (`this.context.id`), and `fan_change` `'off'` drops from
+        `f`/`o` only if the fan's current runtime state is `"off"` and
+        `to_state.last_changed` is newer than `a` (fallback `s`) so stale
+        queued `'off'` events cannot drop re-owned fans.
 
     CONTROLS (priority order)
       1. Automation Override ON → blocks new starts and reconciles; active
@@ -802,11 +805,17 @@ actions:
       - variables:
           fc_from: "{{ trigger.from_state.state if (trigger is defined and trigger.from_state is defined and trigger.from_state is not none) else '' }}"
           fc_to: "{{ trigger.to_state.state if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none) else '' }}"
-          fc_drop_f: "{{ rec_active and not is_own_fan_write and (trig_entity in rec_f) and fc_to == 'off' }}"
+          fc_to_ts: >-
+            {%- set lc = trigger.to_state.last_changed if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none and trigger.to_state.last_changed is defined) else none -%}
+            {{ as_timestamp(lc, 0) | float(0) }}
+          fc_cur_state: "{{ states(trig_entity) if trig_entity != '' else '' }}"
+          # Only drop on 'off' if the fan is still 'off' when this queued run executes and the event is newer than `a` (fallback `s`).
+          fc_off_is_current: "{{ fc_to == 'off' and fc_cur_state == 'off' and (fc_to_ts | float(0)) > (rec_a | float(0)) }}"
+          fc_drop_f: "{{ rec_active and not is_own_fan_write and (trig_entity in rec_f) and fc_off_is_current }}"
           fc_f_recover_on: "{{ rec_active and not is_own_fan_write and (trig_entity in rec_f) and (fc_from in ['unavailable', 'unknown']) and fc_to == 'on' }}"
           fc_in_o: "{{ not is_own_fan_write and (trig_entity in rec_o) }}"
           fc_o_recover_on: "{{ fc_in_o and (fc_from in ['unavailable', 'unknown']) and fc_to == 'on' }}"
-          fc_o_drop: "{{ fc_in_o and (fc_to == 'off' or (fc_from == 'off' and fc_to == 'on')) }}"
+          fc_o_drop: "{{ fc_in_o and (fc_off_is_current or (fc_from == 'off' and fc_to == 'on')) }}"
       - if:
           - condition: template
             alias: Owned fan in f turned off externally; drop from record

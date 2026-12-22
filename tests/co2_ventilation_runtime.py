@@ -9,7 +9,7 @@ Fixtures use generic placeholder entities only.
 """
 
 import asyncio
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import tempfile
@@ -140,12 +140,13 @@ def expand(text, bp_inputs):
     return PLATFORM_SCHEMA(bound.async_substitute())
 
 
-def trig(trig_id, entity=None, frm=None, to=None, to_ctx=None, frm_ctx=None):
+def trig(trig_id, entity=None, frm=None, to=None, to_ctx=None, frm_ctx=None, to_ts=None):
     out = {"platform": "test", "id": trig_id, "entity_id": entity}
     if frm is not None:
         out["from_state"] = State(entity or FAN_A, frm, context=frm_ctx)
     if to is not None:
-        out["to_state"] = State(entity or FAN_A, to, context=to_ctx)
+        lc = datetime.fromtimestamp(to_ts, tz=dt_util.UTC) if to_ts is not None else None
+        out["to_state"] = State(entity or FAN_A, to, last_changed=lc, context=to_ctx)
     return out
 
 
@@ -2135,6 +2136,178 @@ async def main():
     assert r_p20c_start.logs == [], r_p20c_start.logs
     assert len(r_p20c_start.logbook) == 1 and f"dropped (external): {FAN_B}" in r_p20c_start.logbook[0]["message"], r_p20c_start.logbook
     ok("CV-P20c: sticky reversal set keeps reversed fans out of f/o even if they later go unavailable")
+
+    # 27. CV-P21a: stale fan_change 'off' never drops current ownership (queued Script race + timestamp guard)
+    # 27a. Queued regression reproducing Codex's sequence with HA's queued Script runtime and real fan_change trigger:
+    #      During a stop (run_end), schedule queues after FAN_A turns off; FAN_B's own 'off' event then passes the
+    #      fan_change context filter because `this.context` belongs to the schedule run; schedule starts both fans,
+    #      then the queued stale 'off' event executes -> both fans stay owned and both turn off at the next deadline.
+    async def test_queued_stop_then_schedule():
+        bp_text = text.replace("verify_settle_s: 5", "verify_settle_s: 0.05")
+        _clock[0] = (_real_now(dt_util.UTC), 0.0, time.monotonic())
+        with tempfile.TemporaryDirectory(prefix="co2-queued-") as config:
+            hass = core.HomeAssistant(config)
+            core._hass.hass = hass
+            hass.config.time_zone = "UTC"
+            loader.async_setup(hass)
+            await trigger_helper.async_setup(hass)
+
+            t0 = int(fake_now().timestamp()) - 1805
+            init_rec = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": t0, "a": t0, "u": t0 + 1800, "n": 0}
+            init_states = base_states(co2="750", fan_a="on", fan_b="on", run_state=init_rec, fan_ts=t0)
+            for entity_id, entry in init_states.items():
+                state, attrs, ctx = entry[:3]
+                ts = entry[3] if len(entry) > 3 and entry[3] is not None else fake_now().timestamp()
+                hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=ts)
+            hass.states.async_set(THIS, "on", {"id": SLUG}, context=Context(id="init-ctx"), timestamp=fake_now().timestamp())
+            await hass.async_block_till_done()
+
+            valid = expand(bp_text, full_inputs(in_window=True))
+            actions = await async_validate_actions_config(hass, valid["actions"])
+            conditions = await condition_helper.async_validate_conditions_config(hass, valid.get("conditions", []))
+            triggers = await async_validate_trigger_config(hass, valid["triggers"])
+            trigger_vars = valid["trigger_variables"].async_render(hass, {}, limited=True)
+            cond_fn = await condition_helper.async_conditions_from_config(hass, conditions, None, "co2-queued")
+            script = Script(hass, actions, "co2-queued", "automation", script_mode=valid["mode"], max_runs=valid["max"])
+
+            run_order = []
+            sched_tasks = []
+
+            async def dispatch(run_variables, context=None):
+                trigger_ctx = Context(parent_id=context.id if context is not None else None)
+                this_st = hass.states.get(THIS)
+                vars_rendered = valid["variables"].async_render(hass, {**trigger_vars, "this": this_st, **run_variables})
+                if not cond_fn(vars_rendered):
+                    return None
+                # Mirror AutomationEntity._async_trigger: set `this` context and clear script_stack_cv before queueing on script.async_run.
+                hass.states.async_set(THIS, "on", {"id": SLUG}, context=trigger_ctx, timestamp=fake_now().timestamp())
+                script_mod.script_stack_cv.set([])
+                t = vars_rendered.get("trigger", {})
+                run_order.append(("queued", t.get("id"), t.get("entity_id")))
+                res = await script.async_run(vars_rendered, trigger_ctx)
+                run_order.append(("ran", t.get("id"), t.get("entity_id")))
+                return res
+
+            async def on_call(service, entity, cnt, hass_ref, call):
+                if service == "turn_off" and entity == FAN_A and cnt == 1:
+                    # Queue schedule right after A turns off, before B turns off.
+                    sched_tasks.append(hass_ref.async_create_task(dispatch({"trigger": trig("schedule")})))
+                    await asyncio.sleep(0)
+                elif service == "turn_off" and entity == FAN_B and cnt == 1:
+                    # Yield so the real fan_change trigger for B's 'off' evaluates with `this.context` == schedule's ctx and queues after schedule.
+                    await asyncio.sleep(0)
+                    await asyncio.sleep(0)
+
+            rig = Rig(hass, lambda *a: False, on_call=on_call)
+            rig.register()
+
+            async def on_ha_trigger(run_variables, context=None):
+                t = run_variables.get("trigger", {})
+                if t.get("id") == "fan_change":
+                    sched_tasks.append(hass.async_create_task(dispatch(run_variables, context)))
+
+            unsub = await async_initialize_triggers(
+                hass, triggers, on_ha_trigger, "automation", "co2-queued", lambda *a, **kw: None, variables=trigger_vars,
+            )
+            try:
+                await dispatch({"trigger": trig("run_end")})
+                if sched_tasks:
+                    await asyncio.gather(*sched_tasks)
+                await hass.async_block_till_done()
+
+                # Verify the queued race actually happened in order: run_end queued -> schedule queued -> fan_change queued -> ran in order
+                assert ("queued", "fan_change", FAN_B) in run_order, f"expected fan_change for {FAN_B} to pass condition and queue: {run_order}"
+                assert run_order.index(("ran", "schedule", None)) < run_order.index(("ran", "fan_change", FAN_B)), run_order
+
+                assert hass.states.get(FAN_A).state == "on" and hass.states.get(FAN_B).state == "on", (
+                    hass.states.get(FAN_A).state, hass.states.get(FAN_B).state,
+                )
+                rec_after_sched = json.loads(hass.states.get(RUN_STATE).state)
+                assert set(rec_after_sched["f"]) == {FAN_A, FAN_B} and rec_after_sched["r"] == "sched", rec_after_sched
+
+                # Advance clock past the schedule deadline u and fire run_end -> both fans turn off cleanly
+                _clock[0] = (_real_now(dt_util.UTC), 1805.0, time.monotonic())
+                await dispatch({"trigger": trig("run_end")})
+                await hass.async_block_till_done()
+
+                assert hass.states.get(FAN_A).state == "off" and hass.states.get(FAN_B).state == "off", (
+                    hass.states.get(FAN_A).state, hass.states.get(FAN_B).state,
+                )
+                rec_after_end = json.loads(hass.states.get(RUN_STATE).state)
+                assert rec_after_end["f"] == [] and rec_after_end["o"] == [], rec_after_end
+            finally:
+                if unsub:
+                    unsub()
+                _clock[0] = None
+                await script.async_stop()
+                await hass.async_stop()
+
+    await test_queued_stop_then_schedule()
+
+    # 27b. Stale 'off' event does NOT drop from f or o even when fan is currently 'off' if to_state.last_changed <= a (and fallback s)
+    stale_rec_f = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 100, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    r_p21_stale_f = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts - 1),
+        states=base_states(fan_a="off", fan_b="on", run_state=stale_rec_f),
+    )
+    assert r_p21_stale_f.calls == [] and set(r_p21_stale_f.record["f"]) == {FAN_A, FAN_B}, (
+        r_p21_stale_f.calls, r_p21_stale_f.record,
+    )
+
+    # Fallback to `s` when `a` is absent: to_state.last_changed <= s must NOT drop
+    stale_rec_s = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}
+    r_p21_stale_s = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts),
+        states=base_states(fan_a="off", run_state=stale_rec_s),
+    )
+    assert r_p21_stale_s.calls == [] and r_p21_stale_s.record["f"] == [FAN_A], (
+        r_p21_stale_s.calls, r_p21_stale_s.record,
+    )
+
+    # Stale 'off' event for pending-off `o`: current state 'on' OR to_state.last_changed <= a must NOT drop from o
+    stale_rec_o = {"f": [], "o": [FAN_A], "r": "co2", "s": now_ts - 100, "a": now_ts, "u": now_ts - 5, "n": now_ts + 1800}
+    r_p21_stale_o_on = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts + 5),
+        states=base_states(fan_a="on", run_state=stale_rec_o),
+    )
+    assert r_p21_stale_o_on.calls == [] and r_p21_stale_o_on.record["o"] == [FAN_A], (
+        r_p21_stale_o_on.calls, r_p21_stale_o_on.record,
+    )
+    r_p21_stale_o_ts = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts - 1),
+        states=base_states(fan_a="off", run_state=stale_rec_o),
+    )
+    assert r_p21_stale_o_ts.calls == [] and r_p21_stale_o_ts.record["o"] == [FAN_A], (
+        r_p21_stale_o_ts.calls, r_p21_stale_o_ts.record,
+    )
+
+    # 27c. Real external 'off' AFTER last actuation `a` (and fallback `s`) STILL drops from f and from o
+    live_rec_f = {"f": [FAN_A, FAN_B], "o": [], "r": "sched", "s": now_ts - 100, "a": now_ts - 5, "u": now_ts + 1700, "n": 0}
+    r_p21_ext_f = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts - 1),
+        states=base_states(fan_a="off", fan_b="on", run_state=live_rec_f),
+    )
+    assert r_p21_ext_f.record["f"] == [FAN_B], r_p21_ext_f.record
+
+    live_rec_o = {"f": [], "o": [FAN_A], "r": "co2", "s": now_ts - 100, "a": now_ts - 5, "u": now_ts - 10, "n": now_ts + 1700}
+    r_p21_ext_o = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=now_ts - 1),
+        states=base_states(fan_a="off", run_state=live_rec_o),
+    )
+    assert r_p21_ext_o.record["o"] == [], r_p21_ext_o.record
+    ok("CV-P21a: stale fan_change 'off' never drops current ownership; real external off after a still drops from f and o")
 
     print(f"{count} scenario groups passed")
 
