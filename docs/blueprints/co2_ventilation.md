@@ -76,17 +76,17 @@ Turns on one or more configured exhaust fans (`switch`, `fan`, or `light`) when 
 ## Behavior
 
 - **Mode:** `queued` (`max: 10`, `max_exceeded: silent`) so concurrent `fan_change`, boundary, and trigger events update the `run_state` JSON in order without clobbering each other.
-- **Persistent state (`run_state`):** Compact JSON `{"f":[<owned fan ids>],"r":"co2"|"sched","s":<start ts>,"u":<end-by ts>,"n":<cooldown-until ts>}`. Empty or corrupt JSON is treated as idle. If `run_state` itself is `unavailable`, the automation logs a warning and stops without turning on any fans.
+- **Persistent state (`run_state`):** Compact JSON `{"f":[<owned fan ids>],"r":"co2"|"sched","s":<start ts>,"u":<end-by ts>,"n":<cooldown-until ts>}`. Empty or corrupt JSON is treated as idle, and an active record with missing or `<= 0` `u` is treated as expired. If `run_state` itself is `unavailable`, the automation logs a warning and stops without turning on any fans. Before any `homeassistant.turn_on`, projected JSON length is checked against `min(255, helper max)`: over-limit new starts turn nothing on and log a warning (`system_log.write`), and scheduled extends add only fans that fit (logging any skipped fans). After turning fans on, `input_text.set_value` is verified against the helper state; if the write failed, only the fans started by that run are turned back off and a warning is logged.
 - **Triggers:**
   - `co2_high`: `numeric_state` of `co2_sensor` above `co2_on_threshold` for `co2_on_for` (enabled when `co2_enabled`).
   - `window_start`: `time` at `window_start` (starts a CO2 run if idle, CO2 is already above `co2_on_threshold`, and not in cooldown).
   - `schedule`: `time` at `schedule_time` (enabled when `schedule_enabled`; ignores sleep window and cooldown; extends active CO2 runs).
   - `co2_low`: `numeric_state` of `co2_sensor` below `co2_off_threshold` for `co2_off_for` (stops only `"co2"` runs after `min_run` when `co2_off_threshold < co2_on_threshold`).
-  - `run_end`: `template` (`now() >= u` when `f` is non-empty, ~1-minute resolution; stops any active run).
+  - `run_end`: `template` (`now() >= u` or `u <= 0` when `f` is non-empty, ~1-minute resolution; stops any active run).
   - `window_end`: `time` at `window_end` (stops active `"co2"` runs when `window_start != window_end`; never stops `"sched"` runs).
-  - `fan_change`: `state` of `fans` (`not_to: [unavailable, unknown]`, ignoring attribute-only updates). Drops externally changed owned fans from `f`; if the last owned fan is dropped, clears `f`, sets `n = now + cooldown`, and logs to Logbook. Own fan writes are dropped by the top-level condition matching `this.context.id`.
+  - `fan_change`: `state` of `fans` (`not_to: [unavailable, unknown]`, ignoring attribute-only updates). Drops owned fans from `f` only when they transition to `off` externally (non-off transitions such as `off` → `on` or `unavailable` → `on` keep ownership); if the last owned fan is dropped, clears `f`, sets `n = now + cooldown`, and logs to Logbook. Own fan writes are dropped by the top-level condition matching `this.context.id`.
   - `override_off` and `blocker_released`: reconcile idle state like `window_start`.
-  - `ha_start` (`homeassistant` `start` and `automation_reloaded`) and manual runs (`Run actions`): stop expired active runs (`now >= u`), preserve live active runs, and reconcile idle state like `window_start`.
+  - `ha_start` (`homeassistant` `start` and `automation_reloaded`) and manual runs (`Run actions`): stop expired active runs (`now >= u` or missing/`<= 0` `u`), preserve live active runs, and reconcile idle state like `window_start`.
 - **Fan commands & verify:** Uses `homeassistant.turn_on` / `homeassistant.turn_off` per entity with `continue_on_error: true`, waits up to `5 s` (early exit once all targets match), and re-sends once for any fan still not in target state. Fans that still fail to turn on are not recorded in `f` (and logged via `system_log.write`); fans that still fail to turn off are logged via `system_log.write` (`logger: blueprints.co2_ventilation`), while `f` is cleared and cooldown `n` is set.
 - **Sensor unavailable:** `unavailable`/`unknown` `co2_sensor` blocks CO2 starts and `co2_low` stops; `run_end`, `window_end`, and `schedule` still operate normally.
 
@@ -114,7 +114,9 @@ Turns on one or more configured exhaust fans (`switch`, `fan`, or `light`) when 
 
 ## Known Limits (v1.0.0)
 
-- Home Assistant `input_text` helpers are limited to `255` characters, which fits roughly `4` fan entity IDs depending on entity ID length.
+- **`input_text` 255-character limit (fails safe):** Home Assistant `input_text` helpers are limited to `255` characters (or the helper's `max` attribute, whichever is smaller), which fits roughly `4` fan entity IDs depending on entity ID length. The blueprint checks projected JSON length before turning any fan on and fails safe: an over-limit new start turns nothing on and logs a `system_log.write` warning naming the automation, and a scheduled extend adds only fans that fit (logging any skipped fans). If `input_text.set_value` still fails after turning fans on, newly started fans are turned back off and a warning is logged.
+- **`co2_low` arriving before `min_run`:** Because `co2_low` is a `numeric_state` trigger (`below: co2_off_threshold` for `co2_off_for`), if it arrives before `min_run` has elapsed it is ignored and does not re-fire while CO2 stays below `co2_off_threshold`, so that run lasts until `max_run` (`run_end`) or `window_end` (unless CO2 rises to or above `co2_off_threshold` and drops below it again).
+- **Edge-triggered `co2_high` (`numeric_state`):** `co2_high` fires only when CO2 crosses from `<= co2_on_threshold` to `> co2_on_threshold`. After a run ends with CO2 still above `co2_on_threshold`, a new CO2 run waits for CO2 to drop to or below `co2_on_threshold` and cross above it again, even after `cooldown` expires (unless a boundary/reconcile trigger such as `window_start` or `override_off` fires).
 - `run_end` uses a `now()` template trigger with ~1-minute resolution, so runs may finish up to ~1 minute after `end_by`.
 - If `co2_off_threshold >= co2_on_threshold`, `co2_low` early stops are suppressed and `max_run` bounds the run.
 - `co2_sensor` returning from `unavailable` above `co2_on_threshold` re-arms `numeric_state`; the active-run and cooldown checks prevent duplicate starts.
