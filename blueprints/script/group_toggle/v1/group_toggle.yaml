@@ -1,0 +1,129 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/group_toggle/v1/group_toggle.yaml
+  author: asucrews
+  name: Group toggle (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_group_toggle.md for full version history.
+
+    Toggles a group of lights together so they never drift out of sync: if any
+    light in the group is `on`, all lights turn off; otherwise all lights turn
+    on with optional brightness and color temperature.
+
+    HOW IT WORKS
+      • Normalizes `lights` into a non-empty list of entity IDs (stops cleanly
+        if empty).
+      • Checks whether any entity in `lights` is currently in state `'on'`.
+      • If at least one light is `'on'`, calls `light.turn_off` on the entire
+        `lights` list.
+      • Otherwise (all lights `'off'`, `'unavailable'`, or `'unknown'`), calls
+        `light.turn_on` on the entire `lights` list, including `brightness_pct`
+        and/or `color_temp_kelvin` only when their configured values are
+        greater than `0`.
+      • Runs in `mode: single` (`max_exceeded: silent`) so overlapping toggles
+        are dropped rather than reversing mid-call.
+
+    KNOWN LIMITS (v1.0.0)
+      • A light in `unavailable` or `unknown` state does not count as `'on'`,
+        so if all other lights are `'off'`, toggling turns the group on.
+      • Both `brightness_pct` and `color_temp_kelvin` use `0` as the sentinel
+        for "do not send"; `brightness_pct` cannot be used to command `0%`
+        brightness on turn-on.
+  input:
+    general:
+      name: Lights
+      icon: mdi:lightbulb-group
+      description: Lights to toggle together as a synchronized group.
+      collapsed: false
+      input:
+        lights:
+          name: Lights
+          description: >
+            One or more `light` entities to toggle together. If any is `on`,
+            all turn off; otherwise all turn on.
+          selector:
+            entity:
+              domain: light
+              multiple: true
+
+    turn_on_options:
+      name: Turn-on settings (optional)
+      icon: mdi:brightness-6
+      description: Optional brightness and color temperature sent when turning the group on.
+      collapsed: true
+      input:
+        brightness_pct:
+          name: Brightness percentage (optional)
+          description: >
+            Brightness percentage (1–100) sent to `light.turn_on` when turning
+            the group on. Set to `0` to omit `brightness_pct`.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 100
+              step: 1
+              mode: box
+              unit_of_measurement: "%"
+
+        color_temp_kelvin:
+          name: Color temperature (optional)
+          description: >
+            Color temperature in Kelvin (2000–6500 K) sent to `light.turn_on`
+            when turning the group on. Set to `0` to omit `color_temp_kelvin`.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 6500
+              step: 1
+              mode: box
+              unit_of_measurement: K
+
+# Group toggles must not overlap; a concurrent second press would invert the action.
+mode: single
+max_exceeded: silent
+
+sequence:
+  - variables:
+      raw_lights: !input lights
+      cfg_brightness_pct: !input brightness_pct
+      cfg_color_temp_kelvin: !input color_temp_kelvin
+      light_list: >-
+        {% set items = [raw_lights] if raw_lights is string else (raw_lights | default([], true)) %}
+        {% set ns = namespace(out=[]) %}
+        {% for item in items %}
+          {% if item is string and (item | trim) != '' %}
+            {% set ns.out = ns.out + [item | trim] %}
+          {% endif %}
+        {% endfor %}
+        {{ ns.out }}
+      bp: "{{ cfg_brightness_pct | default(0, true) | int(0) }}"
+      ct: "{{ cfg_color_temp_kelvin | default(0, true) | int(0) }}"
+      turn_on_data: >-
+        {% set d = {} %}
+        {% if bp > 0 %}
+          {% set d = dict(d, brightness_pct=bp) %}
+        {% endif %}
+        {% if ct > 0 %}
+          {% set d = dict(d, color_temp_kelvin=ct) %}
+        {% endif %}
+        {{ d }}
+  - if:
+      - condition: template
+        value_template: "{{ light_list | count > 0 }}"
+    then:
+      - if:
+          - condition: template
+            value_template: "{{ light_list | select('is_state', 'on') | list | count > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ light_list }}"
+        else:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ light_list }}"
+            data: "{{ turn_on_data }}"

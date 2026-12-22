@@ -13,3 +13,6 @@ Active script blueprints.
 
 3. [`group_set_state/`](group_set_state/README.md) — Set group state (v1)
    - Turns a group of `light`, `fan`, `switch`, or `input_boolean` entities on or off, with optional opposite-state filtering for toggle-controlled devices.
+
+4. [`group_toggle/`](group_toggle/README.md) — Group toggle (v1)
+   - Toggles a group of lights together (any on turns all off; otherwise all on with optional brightness and color temperature).
