@@ -323,22 +323,26 @@ manually (`owner_tag` is `off`).
 
 ---
 
-## UC-23 — Dropped automatic `turn_on` and stale `owner_tag` recovery
+## UC-23 — Dropped automatic `turn_on`, context attribution, and stale `owner_tag` recovery
 
 **Setup:** `owner_tag` is configured (with or without `manual_cap_timer`).
-Automatic `turn_on` (or `ha_start` turn-on) sets `owner_tag` to `on` and calls
-`homeassistant.turn_on`, but the switch/device drops the command so
-`fan_entity` remains `off`. Later, a user turns the fan `on` manually.
+Automatic `turn_on` (or `ha_start` turn-on) sets `owner_tag` to `on` with the
+run's context and calls `homeassistant.turn_on`, or `owner_tag` is already `on`
+from an earlier run.
 
 **Expected:**
-- The 30-second `wait_template` times out, sees `fan_entity` is not `on`, and
-  rolls `owner_tag` back to `off`.
-- If `owner_tag` was still `on` and older than 30 seconds (stale) when a real
-  `off` → `on` manual transition occurs, `fan_on` treats `_owned_start` as
-  `false`, turns `owner_tag` `off`, and starts `manual_cap_timer` (if configured).
-- If an automatic start runs while a stale `owner_tag` is already `on`, it
-  cycles `owner_tag` `off` → `on` before `homeassistant.turn_on` so `fan_on`
-  sees a fresh `last_changed` (`<= 30 s`) and does not start `manual_cap_timer`.
+- **Dropped `turn_on` timeout:** if `fan_entity` remains `off`, the 30-second
+  `wait_template` times out and rolls `owner_tag` back to `off`.
+- **Dropped `turn_on` followed by manual start inside 30 s (or late/fresh
+  report, old-run tag, or user-context start):** the `off` → `on` transition on
+  `fan_entity` carries a different context id than `states[owner_tag].context.id`.
+  `fan_on` evaluates `_owned_start` as `false`, clears `owner_tag` to `off`,
+  and starts `manual_cap_timer` (if configured). Subsequent low delta does not
+  turn the fan off.
+- **Automatic start with a stale `owner_tag` already `on`:** `turn_on` (or
+  `ha_start` turn-on) cycles `owner_tag` `off` → `on` with the run's context
+  before `homeassistant.turn_on`, so `fan_on` sees matching context ids and
+  does not start `manual_cap_timer`.
 
 ---
 

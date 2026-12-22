@@ -436,10 +436,14 @@ actions:
           - variables:
               _owned_start: >
                 {% set st = states[_owner_tag] %}
-                {{ st is not none and
-                   st.state == 'on' and
-                   st.last_changed is not none and
-                   (now() - st.last_changed).total_seconds() <= 30 }}
+                {{ _has_owner_tag and
+                   is_state(_owner_tag, 'on') and
+                   st is not none and
+                   st.context is not none and
+                   st.context.id is not none and
+                   trigger.to_state is not none and
+                   trigger.to_state.context is not none and
+                   trigger.to_state.context.id == st.context.id }}
           - if:
               - condition: template
                 value_template: "{{ is_state(_owner_tag, 'on') and not _owned_start }}"

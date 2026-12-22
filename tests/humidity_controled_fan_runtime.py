@@ -73,7 +73,7 @@ async def run(
     """Attach triggers, apply `steps` under deterministic virtual time, return results.
 
     `steps` items:
-      - ("state", entity_id, state[, attrs])
+      - ("state", entity_id, state[, attrs[, context]])
       - ("advance", seconds) — advance virtual time and fire due scheduled timers
       - ("start",) — fire EVENT_HOMEASSISTANT_START
       - ("timer_finished", timer_entity_id) — set timer idle and fire timer.finished
@@ -181,14 +181,14 @@ async def run(
             e = call.data.get("entity_id")
             return [e] if isinstance(e, str) else list(e or [])
 
-        def _schedule_fan_state(ent, state):
+        def _schedule_fan_state(ent, state, ctx):
             nonlocal pending_soon
             pending_soon += 1
 
             def _apply():
                 nonlocal pending_soon
                 pending_soon -= 1
-                hass.states.async_set(ent, state, context=contextvars.Context())
+                hass.states.async_set(ent, state, context=ctx)
 
             hass.loop.call_soon(_apply, context=contextvars.Context())
 
@@ -197,26 +197,26 @@ async def run(
             for ent in _extract_entities(call):
                 calls.append(("homeassistant.turn_on", ent, {}))
                 if apply_fan_state:
-                    _schedule_fan_state(ent, "on")
+                    _schedule_fan_state(ent, "on", call.context)
 
         @core.callback
         def svc_ha_turn_off(call):
             for ent in _extract_entities(call):
                 calls.append(("homeassistant.turn_off", ent, {}))
                 if apply_fan_state:
-                    _schedule_fan_state(ent, "off")
+                    _schedule_fan_state(ent, "off", call.context)
 
         @core.callback
         def svc_bool_turn_on(call):
             for ent in _extract_entities(call):
                 calls.append(("input_boolean.turn_on", ent, {}))
-                hass.states.async_set(ent, "on")
+                hass.states.async_set(ent, "on", context=call.context)
 
         @core.callback
         def svc_bool_turn_off(call):
             for ent in _extract_entities(call):
                 calls.append(("input_boolean.turn_off", ent, {}))
-                hass.states.async_set(ent, "off")
+                hass.states.async_set(ent, "off", context=call.context)
 
         @core.callback
         def svc_timer_start(call):
@@ -225,13 +225,13 @@ async def run(
             attrs = {"finishes_at": (fake_now + timedelta(seconds=dur)).isoformat()} if dur else {}
             for ent in _extract_entities(call):
                 calls.append(("timer.start", ent, data))
-                hass.states.async_set(ent, "active", attrs)
+                hass.states.async_set(ent, "active", attrs, context=call.context)
 
         @core.callback
         def svc_timer_cancel(call):
             for ent in _extract_entities(call):
                 calls.append(("timer.cancel", ent, {}))
-                hass.states.async_set(ent, "idle", {})
+                hass.states.async_set(ent, "idle", {}, context=call.context)
 
         hass.services.async_register("homeassistant", "turn_on", svc_ha_turn_on)
         hass.services.async_register("homeassistant", "turn_off", svc_ha_turn_off)
@@ -331,7 +331,8 @@ async def run(
                 if kind == "state":
                     entity_id, state = step[1], step[2]
                     attrs = step[3] if len(step) > 3 else {}
-                    hass.states.async_set(entity_id, state, attrs)
+                    ctx = step[4] if len(step) > 4 else None
+                    hass.states.async_set(entity_id, state, attrs, context=ctx)
                     await drain()
                 elif kind == "advance":
                     seconds = step[1]
@@ -527,7 +528,11 @@ async def main():
     # failsafe only fires when TAG is on
     r = await run(owned, {DELTA: "10.0", FAN: "off", TAG: "off"}, [("state", FAN, "on"), ("advance", 5400)])
     assert r["calls"] == [], r["calls"]
-    r = await run(owned, {DELTA: "10.0", FAN: "off", TAG: "on"}, [("state", FAN, "on"), ("advance", 5400)])
+    r = await run(
+        owned,
+        {DELTA: "10.0", FAN: "off", TAG: "off"},
+        [("state", FAN, "on"), ("state", TAG, "on"), ("advance", 5400)],
+    )
     assert r["calls"] == [
         ("homeassistant.turn_off", FAN, {}),
         ("input_boolean.turn_off", TAG, {}),
@@ -758,7 +763,7 @@ async def main():
         assert r["states"][TAG] == "off", r["states"]
 
     async def test_stale_tag_manual_start():
-        """Stale tag forced on (>30s old) + manual start -> tag cleared and cap started."""
+        """Stale tag from an earlier run + manual start -> tag cleared and cap started."""
         # With cap enabled
         r = await run(
             capped,
@@ -784,17 +789,8 @@ async def main():
         assert r["calls"] == [("input_boolean.turn_off", TAG, {})], r["calls"]
         assert r["states"][TAG] == "off", r["states"]
 
-        # Boundary: exactly 30s old is still considered fresh (owned)
-        r = await run(
-            capped,
-            {DELTA: "2.0", FAN: "off", TAG: ("on", 30), CAP_TIMER: "idle"},
-            [("state", FAN, "on")],
-        )
-        assert r["calls"] == [], r["calls"]
-        assert r["states"][TAG] == "on" and r["states"][CAP_TIMER] == "idle", r["states"]
-
     async def test_auto_start_with_stale_tag():
-        """Automatic start with stale tag already on -> tag off->on, fan_on sees fresh tag, no cap."""
+        """Automatic start with stale tag already on -> tag off->on, fan_on sees matching context, no cap."""
         # turn_on path
         r = await run(
             capped,
@@ -931,6 +927,159 @@ async def main():
     await test_ha_start_reconciles_off_fan()
     await test_legacy_parity_round2()
     ok("(e) round 2 regressions (dropped turn_on P1, stale tag, reconnect P2, ha_start reconcile, legacy)")
+
+    # ── (f) Round 3 context attribution (HM-D11) ────────────────────────────
+    async def test_attribution_success():
+        """Automatic start -> fan on with run context -> tag stays on, no cap; low delta -> off."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+            [
+                ("state", DELTA, "9.5"),
+                ("advance", 120),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["triggered"] == ["turn_on", "fan_on", "turn_off", "fan_off"], r["triggered"]
+        assert r["calls"] == [
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+            ("homeassistant.turn_off", FAN, {}),
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.cancel", CAP_TIMER, {}),
+        ], r["calls"]
+        assert r["states"][TAG] == "off" and r["states"][FAN] == "off" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    async def test_dropped_turn_on_then_manual_20s():
+        """Codex r2 regression: dropped turn_on then manual physical start 20s later -> manual (cap, no off)."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+            [
+                ("state", DELTA, "9.5"),
+                ("advance", 120),   # turn_on: tag on, turn_on(fan) dropped (apply_fan_state=False)
+                ("advance", 20),    # 20s later (tag still on inside 30s wait)
+                ("state", FAN, "on"),  # physical press -> fresh context
+                ("state", DELTA, "1.5"),
+                ("advance", 600),   # low delta for 600s -> must NOT turn off
+            ],
+            apply_fan_state=False,
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.start", CAP_TIMER, {"duration": 7200}),
+        ], r["calls"]
+        assert r["states"][FAN] == "on" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active", r["states"]
+
+    async def test_ambiguous_late_or_fresh_context():
+        """Late report (>5s) or fresh context without command context -> classified manual (tag off, cap started)."""
+        for delay_s in (6, 0):
+            r = await run(
+                capped,
+                {DELTA: "2.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+                [
+                    ("state", DELTA, "9.5"),
+                    ("advance", 120),
+                    ("advance", delay_s),
+                    ("state", FAN, "on"),  # fresh context, not call.context
+                    ("state", DELTA, "1.5"),
+                    ("advance", 600),
+                ],
+                apply_fan_state=False,
+            )
+            assert r["calls"] == [
+                ("input_boolean.turn_on", TAG, {}),
+                ("homeassistant.turn_on", FAN, {}),
+                ("input_boolean.turn_off", TAG, {}),
+                ("timer.start", CAP_TIMER, {"duration": 7200}),
+            ], (delay_s, r["calls"])
+            assert r["states"][FAN] == "on" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active", (
+                delay_s,
+                r["states"],
+            )
+
+    async def test_ambiguous_old_run_tag():
+        """Old-run tag still on (even 5s old) + physical start -> tag cleared, cap started, no off."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 5), CAP_TIMER: "idle"},
+            [
+                ("state", FAN, "on"),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.start", CAP_TIMER, {"duration": 7200}),
+        ], r["calls"]
+        assert r["states"][FAN] == "on" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active", r["states"]
+
+    async def test_ambiguous_user_context_while_tag_on():
+        """UI/user-context start while tag is on -> tag cleared, cap started, no off."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", TAG: ("on", 5), CAP_TIMER: "idle"},
+            [
+                ("state", FAN, "on", {}, core.Context(user_id="example_user")),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["calls"] == [
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.start", CAP_TIMER, {"duration": 7200}),
+        ], r["calls"]
+        assert r["states"][FAN] == "on" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "active", r["states"]
+
+    async def test_missing_tag_state_treated_as_manual():
+        """Missing owner_tag state in HA state machine -> safely treated as manual, cap started."""
+        r = await run(
+            capped,
+            {DELTA: "2.0", FAN: "off", CAP_TIMER: "idle"},
+            [("state", FAN, "on")],
+        )
+        assert r["calls"] == [("timer.start", CAP_TIMER, {"duration": 7200})], r["calls"]
+        assert r["states"][CAP_TIMER] == "active", r["states"]
+
+    async def test_ha_start_turn_on_attribution():
+        """ha_start turn-on path attributes ownership by context; low delta later turns fan off."""
+        r = await run(
+            bp(text, {
+                **BASE_INPUTS,
+                "owner_tag": TAG,
+                "manual_max_run_minutes": 120,
+                "manual_cap_timer": CAP_TIMER,
+                "ha_start_allow_turn_on": True,
+            }),
+            {DELTA: "10.0", FAN: "off", TAG: "off", CAP_TIMER: "idle"},
+            [
+                ("start",),
+                ("state", DELTA, "1.5"),
+                ("advance", 600),
+            ],
+        )
+        assert r["triggered"] == ["ha_start", "fan_on", "turn_off", "fan_off"], r["triggered"]
+        assert r["calls"] == [
+            ("input_boolean.turn_on", TAG, {}),
+            ("homeassistant.turn_on", FAN, {}),
+            ("homeassistant.turn_off", FAN, {}),
+            ("input_boolean.turn_off", TAG, {}),
+            ("timer.cancel", CAP_TIMER, {}),
+        ], r["calls"]
+        assert r["states"][FAN] == "off" and r["states"][TAG] == "off" and r["states"][CAP_TIMER] == "idle", r["states"]
+
+    await test_attribution_success()
+    await test_dropped_turn_on_then_manual_20s()
+    await test_ambiguous_late_or_fresh_context()
+    await test_ambiguous_old_run_tag()
+    await test_ambiguous_user_context_while_tag_on()
+    await test_missing_tag_state_treated_as_manual()
+    await test_ha_start_turn_on_attribution()
+    ok("(f) round 3 context attribution (success, 20s regression, ambiguous->manual, missing tag, ha_start)")
 
     print(f"{count} scenario groups passed")
 

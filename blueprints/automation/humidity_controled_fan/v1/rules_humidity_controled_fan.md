@@ -19,10 +19,13 @@ invariants the blueprint enforces regardless of which trigger fires.
    delay.
 5. **Fan ON trigger (`fan_on`)** — enabled whenever `owner_tag` is configured.
    Fires only when `fan_entity` transitions `from: "off"` to `"on"`. Treats the
-   start as owned only when `owner_tag` is `on` and its `last_changed` is at
-   most 30 seconds ago; otherwise clears any stale `owner_tag` and, when
-   `manual_cap_timer` and `manual_max_run_minutes > 0` are configured, starts
-   (or restarts) `manual_cap_timer` for the full cap.
+   start as owned only when `owner_tag` is `on` (with a valid state) **and**
+   `trigger.to_state.context.id == states[owner_tag].context.id` (positive
+   attribution within HA's ~5-second entity context window). Anything else —
+   including a missing/stale tag, a late report beyond ~5 seconds, a user
+   context, or a device that does not propagate command context — clears any
+   `on` `owner_tag` and, when `manual_cap_timer` and `manual_max_run_minutes > 0`
+   are configured, starts (or restarts) `manual_cap_timer` for the full cap.
 6. **Fan OFF trigger (`fan_off`)** — enabled when `owner_tag` is configured.
    Fires when `fan_entity` transitions to `off` with `not_from: [unknown,
    unavailable]`; clears `owner_tag` and cancels `manual_cap_timer` (if
@@ -43,12 +46,13 @@ invariants the blueprint enforces regardless of which trigger fires.
    - Either `fan_entity` is currently `off`, or (`owner_tag` is set AND
      `claim_if_already_on` is `true` AND `fan_entity` is `on`)
 6. If `fan_entity` is `off` and `owner_tag` is set, any stale `on` state on
-   `owner_tag` is turned `off` first so `last_changed` updates, then
-   `owner_tag` is turned `on` **before** calling `homeassistant.turn_on` on
-   `fan_entity` (so the resulting `fan_on` trigger sees a fresh owned start
-   under `mode: restart`). The automation then waits up to 30 seconds
-   (`wait_template`, `continue_on_timeout: true`) for `fan_entity` to report
-   `on`; if `fan_entity` is still not `on`, `owner_tag` is rolled back `off`.
+   `owner_tag` is turned `off` first so `owner_tag` is written with the
+   current run's context, then `owner_tag` is turned `on` **before** calling
+   `homeassistant.turn_on` on `fan_entity` (so the resulting `fan_on` trigger
+   sees matching context ids under `mode: restart`). The automation then waits
+   up to 30 seconds (`wait_template`, `continue_on_timeout: true`) for
+   `fan_entity` to report `on`; if `fan_entity` is still not `on`, `owner_tag`
+   is rolled back `off`.
    If `fan_entity` is already `on`:
    - When `owner_tag` is empty or `claim_if_already_on` is `false`, the branch
      exits silently — no service call is made.

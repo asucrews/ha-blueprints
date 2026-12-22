@@ -18,13 +18,19 @@ see the sections at the bottom of this file.
     transition sees an owned fan under `mode: restart`.
   - **Confirmation wait & ownership rollback:** When `owner_tag` is set, both
     automatic turn-on paths cycle a stale `on` tag `off` → `on` first (so
-    `last_changed` updates), call `homeassistant.turn_on`, and wait up to 30 s
-    (`wait_template`, `continue_on_timeout: true`) for `fan_entity` to report
-    `on`, rolling `owner_tag` back `off` if it does not.
-  - **Stale-tag handling (`fan_on`):** `fan_on` is enabled whenever
-    `owner_tag` is set (requires `from: "off"` → `"on"`). An owned start
-    requires `owner_tag` to be `on` with `last_changed` within 30 s; an older
-    `on` tag is treated as stale, cleared `off`, and handled as a manual start.
+    `owner_tag` is written with the current run's context), call
+    `homeassistant.turn_on`, and wait up to 30 s (`wait_template`,
+    `continue_on_timeout: true`) for `fan_entity` to report `on`, rolling
+    `owner_tag` back `off` if it does not.
+  - **Context-based ownership attribution (`fan_on`):** `fan_on` is enabled
+    whenever `owner_tag` is set (requires `from: "off"` → `"on"`). A start is
+    owned only when `owner_tag` is `on` and `trigger.to_state.context.id`
+    matches `states[owner_tag].context.id` (positive attribution within Home
+    Assistant's ~5 s entity context window). Any unattributed start — a stale
+    `on` tag from another run, a late report beyond the ~5 s window, a
+    user/UI call, or a device that does not propagate the command context — is
+    treated as manual (`owner_tag` cleared `off` and `manual_cap_timer`
+    started if enabled).
   - When `owner_tag` is set, `turn_off`, `failsafe`, and `ha_start` turn-OFF
     correction only run when `owner_tag` is `on` — keeping manually started
     fans running through humidity drops and template reloads.

@@ -42,16 +42,20 @@ treats every fan run the same regardless of who started it.
 When `owner_tag` (`input_boolean`) is configured:
 - **Ownership separation & confirmed start:** The automation turns `owner_tag`
   ON right before calling `homeassistant.turn_on` (cycling a stale `on` tag
-  `off` → `on` first so `last_changed` updates), then waits up to 30 seconds
-  for `fan_entity` to report `on` and rolls `owner_tag` back `off` if the
-  turn-on is dropped. `turn_off`, `failsafe`, and `ha_start` turn-OFF correction
-  only turn the fan off when `owner_tag` is `on`, so a fan turned on manually
-  (wall switch, dashboard, group) is left alone.
-- **Stale-tag defence on `fan_on`:** `fan_on` is enabled whenever `owner_tag`
-  is set (on `off` → `on` transitions). An owned start requires `owner_tag` to
-  be `on` with `last_changed` within 30 seconds; an older `on` tag (for
-  example if a confirmation wait was interrupted) is treated as stale, turned
-  `off`, and handled as manual.
+  `off` → `on` first so `owner_tag` carries the current run's context), then
+  waits up to 30 seconds for `fan_entity` to report `on` and rolls `owner_tag`
+  back `off` if the turn-on is dropped. `turn_off`, `failsafe`, and `ha_start`
+  turn-OFF correction only turn the fan off when `owner_tag` is `on`, so a fan
+  turned on manually (wall switch, dashboard, group) is left alone.
+- **Context-based attribution on `fan_on`:** `fan_on` is enabled whenever
+  `owner_tag` is set (on `off` → `on` transitions). A start is treated as owned
+  only when `owner_tag` is `on` and `trigger.to_state.context.id` matches
+  `states[owner_tag].context.id`. Because Home Assistant attaches the calling
+  context to a device state write made within ~5 seconds of the service call,
+  the fan must report `on` within that ~5-second window; anything else (an
+  older `on` tag, a late report, a user/UI call, or a device that does not
+  report the command context) is treated as manual (`owner_tag` cleared `off`
+  and `manual_cap_timer` started if configured).
 - **No accidental takeover (`claim_if_already_on: false`, default):** If the
   fan is already `on` when humidity crosses `on_threshold`, it remains manual.
   Set `claim_if_already_on: true` if you want high humidity to claim ownership
@@ -175,6 +179,13 @@ then reconciles and corrects fan state:
   trigger fire after reconnect is suppressed. Turn-on proceeds normally after
   the sensor makes another state change (which is typical during an active
   shower). Disable `suppress_turn_on_after_sensor_restore` if this is a concern.
+- **Devices without command context or >5 s report delay read as manual (`owner_tag`):**
+  ownership attribution relies on Home Assistant's ~5-second entity context
+  window. If a fan integration reports `on` more than ~5 seconds after
+  `homeassistant.turn_on`, or writes state without propagating the command
+  context (such as cloud-polling or decoupled optimistic devices), `fan_on`
+  treats the start as manual, clears `owner_tag`, and starts `manual_cap_timer`
+  if configured.
 - **Midnight-spanning `on_for_seconds`/`off_for_seconds` not an issue** — these
   use HA's native `for:` duration on `numeric_state` triggers, not time
   comparisons, so no midnight-spanning edge case applies.
