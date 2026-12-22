@@ -384,7 +384,7 @@ async def main():
     r = await run(text, full_inputs(in_window=True), trig("co2_high", CO2), states=base_states(co2="1050"))
     assert r.finals[FAN_A] == "on" and r.finals[FAN_B] == "on", r.finals
     assert r.record is not None and set(r.record["f"]) == {FAN_A, FAN_B}, r.record
-    assert r.record["r"] == "co2" and r.record["a"] == r.record["s"] and r.record["u"] == r.record["s"] + 1800, r.record
+    assert r.record["r"] == "co2" and r.record["s"] <= r.record["a"] <= r.record["s"] + 2 and r.record["u"] == r.record["s"] + 1800, r.record
     assert len(r.logbook) == 1 and "co2" in r.logbook[0]["message"] and "1050 ppm" in r.logbook[0]["message"], r.logbook
 
     # Outside window -> no start
@@ -1270,7 +1270,7 @@ async def main():
         trig("co2_high", CO2),
         states=base_states(co2="1100", fan_a="off", fan_b="unavailable"),
     )
-    assert r_p17_start.record["f"] == [FAN_A] and r_p17_start.record["a"] == r_p17_start.record["s"], r_p17_start.record
+    assert r_p17_start.record["f"] == [FAN_A] and r_p17_start.record["s"] <= r_p17_start.record["a"] <= r_p17_start.record["s"] + 2, r_p17_start.record
 
     ext_15m_states = base_states(
         co2="950",
@@ -2142,9 +2142,11 @@ async def main():
     #      During a stop (run_end), schedule queues after FAN_A turns off; FAN_B's own 'off' event then passes the
     #      fan_change context filter because `this.context` belongs to the schedule run; schedule starts both fans,
     #      then the queued stale 'off' event executes -> both fans stay owned and both turn off at the next deadline.
-    async def test_queued_stop_then_schedule():
+    async def test_queued_stop_then_schedule(delay_b_confirm=False):
         bp_text = text.replace("verify_settle_s: 5", "verify_settle_s: 0.05")
-        _clock[0] = (_real_now(dt_util.UTC), 0.0, time.monotonic())
+        base_dt = _real_now(dt_util.UTC).replace(microsecond=100_000)
+        sec_ts = int(base_dt.timestamp())
+        _clock[0] = (base_dt, 0.0, time.monotonic())
         with tempfile.TemporaryDirectory(prefix="co2-queued-") as config:
             hass = core.HomeAssistant(config)
             core._hass.hass = hass
@@ -2152,7 +2154,7 @@ async def main():
             loader.async_setup(hass)
             await trigger_helper.async_setup(hass)
 
-            t0 = int(fake_now().timestamp()) - 1805
+            t0 = sec_ts - 1805
             init_rec = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": t0, "a": t0, "u": t0 + 1800, "n": 0}
             init_states = base_states(co2="750", fan_a="on", fan_b="on", run_state=init_rec, fan_ts=t0)
             for entity_id, entry in init_states.items():
@@ -2198,7 +2200,8 @@ async def main():
                     await asyncio.sleep(0)
                     await asyncio.sleep(0)
 
-            rig = Rig(hass, lambda *a: False, on_call=on_call)
+            drop_fn = (lambda e, n, k: e == FAN_B and k == "turn_on") if delay_b_confirm else (lambda *a: False)
+            rig = Rig(hass, drop_fn, on_call=on_call)
             rig.register()
 
             async def on_ha_trigger(run_variables, context=None):
@@ -2219,14 +2222,25 @@ async def main():
                 assert ("queued", "fan_change", FAN_B) in run_order, f"expected fan_change for {FAN_B} to pass condition and queue: {run_order}"
                 assert run_order.index(("ran", "schedule", None)) < run_order.index(("ran", "fan_change", FAN_B)), run_order
 
+                rec_after_sched = json.loads(hass.states.get(RUN_STATE).state)
+                assert set(rec_after_sched["f"]) == {FAN_A, FAN_B} and rec_after_sched["r"] == "sched", rec_after_sched
+                assert rec_after_sched["a"] >= sec_ts + 1, (sec_ts, rec_after_sched)
+
+                if delay_b_confirm:
+                    assert hass.states.get(FAN_A).state == "on" and hass.states.get(FAN_B).state == "off", (
+                        hass.states.get(FAN_A).state, hass.states.get(FAN_B).state,
+                    )
+                    # Delayed turn_on confirmation for FAN_B arrives after schedule and queued stale fan_change finished.
+                    b_turn_on_ctx = rig.res.sends(FAN_B, "homeassistant.turn_on")[0][2]
+                    hass.states.async_set(FAN_B, "on", {}, context=b_turn_on_ctx, timestamp=fake_now().timestamp())
+                    await hass.async_block_till_done()
+
                 assert hass.states.get(FAN_A).state == "on" and hass.states.get(FAN_B).state == "on", (
                     hass.states.get(FAN_A).state, hass.states.get(FAN_B).state,
                 )
-                rec_after_sched = json.loads(hass.states.get(RUN_STATE).state)
-                assert set(rec_after_sched["f"]) == {FAN_A, FAN_B} and rec_after_sched["r"] == "sched", rec_after_sched
 
                 # Advance clock past the schedule deadline u and fire run_end -> both fans turn off cleanly
-                _clock[0] = (_real_now(dt_util.UTC), 1805.0, time.monotonic())
+                _clock[0] = (base_dt, 1805.0, time.monotonic())
                 await dispatch({"trigger": trig("run_end")})
                 await hass.async_block_till_done()
 
@@ -2242,7 +2256,7 @@ async def main():
                 await script.async_stop()
                 await hass.async_stop()
 
-    await test_queued_stop_then_schedule()
+    await test_queued_stop_then_schedule(delay_b_confirm=False)
 
     # 27b. Stale 'off' event does NOT drop from f or o even when fan is currently 'off' if to_state.last_changed <= a (and fallback s)
     stale_rec_f = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 100, "a": now_ts, "u": now_ts + 1800, "n": 0}
@@ -2308,6 +2322,92 @@ async def main():
     )
     assert r_p21_ext_o.record["o"] == [], r_p21_ext_o.record
     ok("CV-P21a: stale fan_change 'off' never drops current ownership; real external off after a still drops from f and o")
+
+    # 28. CV-P22a: every write of `a` rounds UP to the next whole second (ceil) so same-second stale 'off' never drops unconfirmed fans
+    # 28a. Sub-second stale 'off' later in the same wall-clock second as `a`'s write (with B still off) keeps B in `f`
+    #      Tested across all 3 `a`-writing paths: start/extend, owned-fan unavailable->on recovery, and ha_start refresh.
+    def subsec_anchor():
+        snap = _real_now(dt_util.UTC)
+        return int(snap.timestamp()), 0.2 - (snap.microsecond / 1_000_000.0)
+
+    sec_start, off_start = subsec_anchor()
+    r_p22_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("schedule"),
+        states=base_states(co2="750", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B),
+        offset_s=off_start,
+    )
+    assert r_p22_start.record["s"] == sec_start and r_p22_start.record["a"] == sec_start + 1, (
+        sec_start, r_p22_start.record,
+    )
+    assert set(r_p22_start.record["f"]) == {FAN_A, FAN_B}, r_p22_start.record
+
+    r_p22_same_sec_off = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_start + 0.4),
+        states=base_states(fan_a="on", fan_b="off", run_state=r_p22_start.record),
+    )
+    assert r_p22_same_sec_off.calls == [] and set(r_p22_same_sec_off.record["f"]) == {FAN_A, FAN_B}, (
+        r_p22_same_sec_off.calls, r_p22_same_sec_off.record,
+    )
+
+    # Real external 'off' >= 1 s after `a` still drops FAN_B from `f`
+    r_p22_real_off = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=r_p22_start.record["a"] + 1.0),
+        states=base_states(fan_a="on", fan_b="off", run_state=r_p22_start.record),
+    )
+    assert r_p22_real_off.record["f"] == [FAN_A], r_p22_real_off.record
+
+    # Owned-fan recovery (unavailable -> on) rounds `a` up -> same-second stale 'off' for unconfirmed FAN_B keeps FAN_B in `f`
+    sec_recov, off_recov = subsec_anchor()
+    rec_before_recov = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": sec_recov - 600, "a": sec_recov - 600, "u": sec_recov + 1200, "n": 0}
+    r_p22_recov = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_before_recov),
+        offset_s=off_recov,
+    )
+    assert r_p22_recov.record["a"] == sec_recov + 1, (sec_recov, r_p22_recov.record)
+    r_p22_recov_stale = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_recov + 0.4),
+        states=base_states(fan_a="on", fan_b="off", run_state=r_p22_recov.record),
+    )
+    assert r_p22_recov_stale.calls == [] and set(r_p22_recov_stale.record["f"]) == {FAN_A, FAN_B}, (
+        r_p22_recov_stale.calls, r_p22_recov_stale.record,
+    )
+
+    # ha_start refresh rounds `a` up -> same-second stale 'off' for unconfirmed FAN_B keeps FAN_B in `f`
+    sec_ha, off_ha = subsec_anchor()
+    rec_before_ha = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": sec_ha - 600, "a": sec_ha - 600, "u": sec_ha + 1200, "n": 0}
+    r_p22_ha = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_before_ha, fan_ts=sec_ha),
+        offset_s=off_ha,
+    )
+    assert r_p22_ha.record["a"] == sec_ha + 1, (sec_ha, r_p22_ha.record)
+    r_p22_ha_stale = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_ha + 0.4),
+        states=base_states(fan_a="on", fan_b="off", run_state=r_p22_ha.record),
+    )
+    assert r_p22_ha_stale.calls == [] and set(r_p22_ha_stale.record["f"]) == {FAN_A, FAN_B}, (
+        r_p22_ha_stale.calls, r_p22_ha_stale.record,
+    )
+
+    # 28b. 27a queued stop+schedule sequence with B's turn_on confirmation delayed past the schedule run and stale fan_change
+    await test_queued_stop_then_schedule(delay_b_confirm=True)
+    ok("CV-P22a: ceil(now) on all `a` writes blocks same-second stale 'off' (incl. delayed B confirm in queued 27a) while external off >= 1 s after `a` still drops")
 
     print(f"{count} scenario groups passed")
 

@@ -90,8 +90,10 @@ blueprint:
         Own fan writes are ignored by `fan_change` via exact context ID
         matching (`this.context.id`), and `fan_change` `'off'` drops from
         `f`/`o` only if the fan's current runtime state is `"off"` and
-        `to_state.last_changed` is newer than `a` (fallback `s`) so stale
-        queued `'off'` events cannot drop re-owned fans.
+        `to_state.last_changed` is newer than `a` (fallback `s`) — and every
+        write of `a` rounds up to the next whole second (`ceil`) so stale
+        queued `'off'` events later in the same second cannot drop unconfirmed
+        fans.
 
     CONTROLS (priority order)
       1. Automation Override ON → blocks new starts and reconciles; active
@@ -154,6 +156,17 @@ blueprint:
       • If Home Assistant is down across `co2_high` or `schedule_time`, `ha_start`
         reconciles CO2 conditions (if inside window) and stops expired active
         runs, but does not retroactively start a missed scheduled flush.
+      • Sub-second external `off` after actuation: because `a` rounds up to
+        the next whole second (`ceil`), a genuine external `off` occurring less
+        than `1 s` after this automation's own actuation is treated as stale, so
+        the fan remains recorded in `f` while `off` (harmless at stop because
+        stop only turns off fans that are `on`).
+      • Single per-run actuation timestamp (`a`): `a` is one timestamp for the
+        whole run, so with a busy queue a later extend or another owned fan's
+        `unavailable` → `on` recovery can advance `a` past a person's genuine
+        `off` of an owned fan and cause that `off` to be ignored; if the person
+        turns that fan back `on` within `~120 s` of the last actuation, stop
+        will turn it off.
 
   input:
     targets:
@@ -889,8 +902,9 @@ actions:
             value_template: "{{ fc_f_recover_on }}"
         then:
           - variables:
+              fc_recov_a: "{{ as_timestamp(now()) | round(0, 'ceil') | int }}"
               fc_recov_rec: >-
-                {{ {'f': rec_f, 'o': rec_o, 'r': rec_r, 's': rec_s | int, 'a': now_ts | int, 'u': rec_u | int, 'n': rec_n | int} }}
+                {{ {'f': rec_f, 'o': rec_o, 'r': rec_r, 's': rec_s | int, 'a': fc_recov_a | int, 'u': rec_u | int, 'n': rec_n | int} }}
           - if:
               - condition: template
                 alias: Recovery record exceeds helper limit
@@ -1421,7 +1435,7 @@ actions:
         value_template: "{{ trig_id == 'ha_start' and rec_active }}"
     then:
       - variables:
-          ha_now_ts: "{{ as_timestamp(now()) | int }}"
+          ha_now_ts: "{{ as_timestamp(now()) | round(0, 'ceil') | int }}"
           ha_parsed: "{{ states(run_state_e) | from_json({}) }}"
           ha_valid: "{{ ha_parsed is mapping }}"
           ha_f: >-
@@ -1818,6 +1832,8 @@ actions:
         then:
           - variables:
               start_ts: "{{ as_timestamp(now()) | int }}"
+              # Round `a` up to the next whole second so sub-second stale 'off' events cannot beat CV-P21a.
+              start_a_ts: "{{ as_timestamp(now()) | round(0, 'ceil') | int }}"
               # Re-read `o` from run_state in case step 2b updated it.
               cur_parsed: "{{ states(run_state_e) | from_json({}) }}"
               current_o: >-
@@ -1843,7 +1859,7 @@ actions:
                 {{ ns.out }}
               dur_s: "{{ sched_dur_s if start_reason == 'sched' else max_run_s }}"
               new_s: "{{ rec_s | int if rec_active else start_ts }}"
-              projected_a: "{{ start_ts if (not rec_active or (raw_start_targets | count > 0)) else (rec_a | int) }}"
+              projected_a: "{{ start_a_ts if (not rec_active or (raw_start_targets | count > 0)) else (rec_a | int) }}"
               target_u: "{{ start_ts + dur_s }}"
               new_u: "{{ ([rec_u | int, target_u] | max) if rec_active else target_u }}"
               projected_fans: "{{ (rec_f + raw_start_targets) | unique | list }}"
@@ -1887,7 +1903,7 @@ actions:
                         {%- set cand_o_ns.out = cand_o_ns.out + [oe] -%}
                       {%- endif -%}
                     {%- endfor -%}
-                    {%- set cand_p = {'f': cand_f, 'o': cand_o_ns.out, 'r': start_reason, 's': new_s | int, 'a': start_ts | int, 'u': new_u | int, 'n': rec_n | int} | to_json -%}
+                    {%- set cand_p = {'f': cand_f, 'o': cand_o_ns.out, 'r': start_reason, 's': new_s | int, 'a': start_a_ts | int, 'u': new_u | int, 'n': rec_n | int} | to_json -%}
                     {%- if (cand_p | length) <= limit -%}
                       {%- set ns.keep = ns.keep + [e] -%}
                     {%- endif -%}
@@ -1901,7 +1917,7 @@ actions:
                   {{ raw_start_targets | reject('in', fit_extend_targets) | list }}
                 {%- endif -%}
               start_targets: "{{ fit_extend_targets if rec_active else ([] if projected_over_limit else raw_start_targets) }}"
-              new_a: "{{ start_ts if (not rec_active or (start_targets | count > 0)) else (rec_a | int) }}"
+              new_a: "{{ start_a_ts if (not rec_active or (start_targets | count > 0)) else (rec_a | int) }}"
               new_f: "{{ (rec_f + start_targets) | unique | list }}"
               new_o: >-
                 {%- set ns = namespace(out=[]) -%}
