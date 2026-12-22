@@ -19,10 +19,14 @@ blueprint:
              lights `off`.
           2. Else dim period (`dim_enabled` ON, and `dim_entity` ON when set or
              `sun.sun` is `below_horizon` when empty) → both lights `on` at
-             `dim_ring_pct` and `dim_screen_pct`.
+             `dim_ring_pct` and `dim_screen_pct`. Outside the off window, if
+             `dim_enabled` is ON and the dim source is invalid/unavailable, the
+             run stops cleanly as a no-op (holds current levels) and catches up
+             on `dim_change` when the source becomes valid.
           3. Else → both lights `on` at `day_ring_pct` and `day_screen_pct`.
-      • Reconciles on `off_start`, `off_end`, `dim_change`, Home Assistant
-        start / automation reload (`ha_start`), device or light return from
+      • Reconciles on `off_start`, `off_end`, `dim_change` (including source
+        recovery from `unavailable`/`unknown`), Home Assistant start /
+        automation reload (`ha_start`), device or light return from
         unavailable/unknown (`device_back`), `manual_change` (state or
         brightness held for `manual_grace`), override turning off
         (`override_off`), blocker release (`blocker_released`), and manual runs.
@@ -44,10 +48,12 @@ blueprint:
       • `mode: restart` (latest wins): every run recomputes desired state from
         `now()`, so a newer event replacing an older run is always correct.
       • Verify and retry: records every sent command (`select.select_option`,
-        `light.turn_off`, `light.turn_on`), waits up to 5 s, then re-sends
-        only writes that did not take (state unchanged since the send and
-        still off target), up to 4 sends 60 s apart. Drops entries whose
-        target changed or controls blocked, and writes one `system_log.write`
+        `light.turn_off`, `light.turn_on`) with its pre-write state/brightness,
+        waits up to 5 s, then re-sends only writes that did not take (power
+        state and brightness unchanged since the send — ignoring colour/effect
+        updates — and still off target), up to 4 sends 60 s apart. Drops
+        entries whose target changed, controls blocked, or dim source became
+        unavailable outside the off window, and writes one `system_log.write`
         warning (logger `blueprints.halo_display_sync`) if anything is still
         off target after the last send.
 
@@ -67,9 +73,11 @@ blueprint:
         `blocking_entities` to pause sync temporarily.
       • `manual_change` ignores `unavailable`/`unknown` transitions so device
         reboots go through `device_back` and `boot_settle`.
-      • If a device refreshes state attributes without changing brightness/state
-        after a failed write, verification treats the entity as changed and
-        stops retrying.
+      • If a write half-takes (e.g. turns on at the wrong brightness), verify
+        treats the entity as changed externally and stops retrying; the next
+        `manual_change` corrects it.
+      • Outside the off window with `dim_enabled` ON, an unavailable/unknown
+        dim source holds current levels (no writes) until the source recovers.
 
   input:
     targets:
@@ -330,15 +338,12 @@ triggers:
     at: !input off_end
     id: off_end
 
-  # Restrict to horizon states so elevation/azimuth updates never fire dim_change.
+  # Restrict to horizon states so elevation/azimuth updates never fire dim_change; allow recovery from unavailable/unknown.
   - trigger: state
     entity_id: sun.sun
     to:
       - below_horizon
       - above_horizon
-    not_from:
-      - unavailable
-      - unknown
     id: dim_change
     enabled: "{{ (dim_enabled_tv | bool(true)) and not has_dim_entity_tv }}"
 
@@ -347,9 +352,6 @@ triggers:
     to:
       - "on"
       - "off"
-    not_from:
-      - unavailable
-      - unknown
     id: dim_change
     enabled: "{{ (dim_enabled_tv | bool(true)) and has_dim_entity_tv }}"
 
@@ -519,6 +521,11 @@ variables:
          or (off_start_hms > off_end_hms and (now_hms >= off_start_hms or now_hms < off_end_hms))
        ) }}
 
+  dim_source_ok: >-
+    {{ not (dim_enabled_in | bool(true))
+       or (states(dim_entity_e) in ['on', 'off'] if dim_entity_e != ''
+           else states('sun.sun') in ['above_horizon', 'below_horizon']) }}
+
   is_dim: >-
     {{ (dim_enabled_in | bool(true))
        and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
@@ -549,14 +556,15 @@ variables:
       false
     {%- elif desired_state == 'off' -%}
       {{ states(trig_entity) != 'off' }}
+    {%- elif not dim_source_ok -%}
+      false
     {%- else -%}
       {%- set tgt = (desired_ring_pct | int) if trig_entity == ring_light_e else (desired_screen_pct | int) -%}
       {%- set br = state_attr(trig_entity, 'brightness') -%}
       {%- if states(trig_entity) != 'on' -%}
         true
       {%- elif is_number(br) and not (br is boolean) -%}
-        {%- set cur_pct = ((br | float) / 2.55) | round -%}
-        {{ ((cur_pct | int) - tgt) | abs > (tol | int) }}
+        {{ ((((br | float) / 2.55) | round) - tgt) | abs > (tol | int) }}
       {%- else -%}
         true
       {%- endif -%}
@@ -656,6 +664,10 @@ actions:
              (off_start_hms < off_end_hms and off_start_hms <= now_hms_post and now_hms_post < off_end_hms)
              or (off_start_hms > off_end_hms and (now_hms_post >= off_start_hms or now_hms_post < off_end_hms))
            ) }}
+      dim_source_ok_now: >-
+        {{ not (dim_enabled_in | bool(true))
+           or (states(dim_entity_e) in ['on', 'off'] if dim_entity_e != ''
+               else states('sun.sun') in ['above_horizon', 'below_horizon']) }}
       is_dim_now: >-
         {{ (dim_enabled_in | bool(true))
            and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
@@ -685,6 +697,13 @@ actions:
         value_template: "{{ not online_ok_now or not lights_avail_now }}"
     then:
       - stop: Online sensor or light unavailable/offline after settle; no-op.
+
+  - if:
+      - condition: template
+        alias: Dim source unavailable outside off window
+        value_template: "{{ not in_off_window_now and not dim_source_ok_now }}"
+    then:
+      - stop: "Dim source unavailable; no-op."
 
   # Log disabled off-window in trace; off_start/off_end stops as no-op, while other triggers still reconcile day/dim.
   - if:
@@ -721,7 +740,7 @@ actions:
             value_template: "{{ nm_needs_set }}"
         then:
           - variables:
-              hds_ts: "{{ as_timestamp(now()) }}"
+              hds_ps: "{{ states(night_mode_select_e) }}"
           - action: select.select_option
             target:
               entity_id: "{{ night_mode_select_e }}"
@@ -732,7 +751,7 @@ actions:
           - variables:
               hds_sent: >-
                 {{ hds_sent + [{'e': night_mode_select_e, 'k': 'select', 't': 'Off', 'pct': 0,
-                                'role': 'select', 'ts': hds_ts, 'n': 1}] }}
+                                'role': 'select', 'ps': hds_ps, 'n': 1}] }}
         else:
           - if:
               - condition: template
@@ -763,23 +782,21 @@ actions:
             avail_ok_step: "{{ (online_entity_e == '' or is_state(online_entity_e, 'on')) and has_value(tgt_entity) }}"
             cur_state: "{{ states(tgt_entity) }}"
             br: "{{ state_attr(tgt_entity, 'brightness') }}"
-            cur_pct: >-
-              {{ ((br | float) / 2.55) | round
-                 if (is_number(br) and not (br is boolean)) else '' }}
             at_target: >-
               {%- if desired_state_now == 'off' -%}
                 {{ cur_state == 'off' }}
               {%- else -%}
                 {{ cur_state == 'on'
-                   and is_number(cur_pct)
-                   and ((cur_pct | int) - (tgt_pct | int)) | abs <= (tol | int) }}
+                   and is_number(br) and not (br is boolean)
+                   and ((((br | float) / 2.55) | round) - (tgt_pct | int)) | abs <= (tol | int) }}
               {%- endif -%}
         - if:
             - condition: template
               value_template: "{{ override_ok_step and blockers_clear_step and avail_ok_step and not at_target }}"
           then:
             - variables:
-                hds_ts: "{{ as_timestamp(now()) }}"
+                hds_ps: "{{ states(tgt_entity) }}"
+                hds_pb: "{{ state_attr(tgt_entity, 'brightness') if states(tgt_entity) == 'on' else none }}"
             - if:
                 - condition: template
                   value_template: "{{ desired_state_now == 'off' }}"
@@ -792,7 +809,7 @@ actions:
                 - variables:
                     hds_sent: >-
                       {{ hds_sent + [{'e': tgt_entity, 'k': 'light_off', 't': 'off', 'pct': 0,
-                                      'role': tgt_role, 'ts': hds_ts, 'n': 1}] }}
+                                      'role': tgt_role, 'ps': hds_ps, 'pb': hds_pb, 'n': 1}] }}
               else:
                 - action: light.turn_on
                   target:
@@ -804,7 +821,7 @@ actions:
                 - variables:
                     hds_sent: >-
                       {{ hds_sent + [{'e': tgt_entity, 'k': 'light_on', 't': 'on', 'pct': tgt_pct | int,
-                                      'role': tgt_role, 'ts': hds_ts, 'n': 1}] }}
+                                      'role': tgt_role, 'ps': hds_ps, 'pb': hds_pb, 'n': 1}] }}
 
   # 3. Verify recorded writes and re-send only what did not take.
   - if:
@@ -819,21 +836,22 @@ actions:
                 {%- set ns = namespace(out=[]) -%}
                 {%- for x in hds_sent -%}
                   {%- set cur = states(x.e) -%}
-                  {%- set st = states[x.e] -%}
-                  {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                  {%- if has_value(x.e) -%}
                     {%- if x.k == 'select' -%}
-                      {%- if cur != 'Off' -%}
+                      {%- if cur == x.ps and cur != 'Off' -%}
                         {%- set ns.out = ns.out + [x] -%}
                       {%- endif -%}
                     {%- elif x.k == 'light_off' -%}
-                      {%- if cur != 'off' -%}
+                      {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
+                      {%- if cur == x.ps and cur_br == x.pb and cur != 'off' -%}
                         {%- set ns.out = ns.out + [x] -%}
                       {%- endif -%}
                     {%- else -%}
+                      {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
                       {%- set br = state_attr(x.e, 'brightness') -%}
                       {%- set off_br = not is_number(br) or (br is boolean)
-                            or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
-                      {%- if cur != 'on' or off_br -%}
+                            or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > (tol | int) -%}
+                      {%- if cur == x.ps and cur_br == x.pb and (cur != 'on' or off_br) -%}
                         {%- set ns.out = ns.out + [x] -%}
                       {%- endif -%}
                     {%- endif -%}
@@ -851,21 +869,22 @@ actions:
                   {%- set ns = namespace(out=[]) -%}
                   {%- for x in hds_sent -%}
                     {%- set cur = states(x.e) -%}
-                    {%- set st = states[x.e] -%}
-                    {%- if has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
+                    {%- if has_value(x.e) -%}
                       {%- if x.k == 'select' -%}
-                        {%- if cur != 'Off' -%}
+                        {%- if cur == x.ps and cur != 'Off' -%}
                           {%- set ns.out = ns.out + [x] -%}
                         {%- endif -%}
                       {%- elif x.k == 'light_off' -%}
-                        {%- if cur != 'off' -%}
+                        {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
+                        {%- if cur == x.ps and cur_br == x.pb and cur != 'off' -%}
                           {%- set ns.out = ns.out + [x] -%}
                         {%- endif -%}
                       {%- else -%}
+                        {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
                         {%- set br = state_attr(x.e, 'brightness') -%}
                         {%- set off_br = not is_number(br) or (br is boolean)
-                              or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
-                        {%- if cur != 'on' or off_br -%}
+                              or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > (tol | int) -%}
+                        {%- if cur == x.ps and cur_br == x.pb and (cur != 'on' or off_br) -%}
                           {%- set ns.out = ns.out + [x] -%}
                         {%- endif -%}
                       {%- endif -%}
@@ -897,6 +916,10 @@ actions:
                                  (off_start_hms < off_end_hms and off_start_hms <= hds_now_hms and hds_now_hms < off_end_hms)
                                  or (off_start_hms > off_end_hms and (hds_now_hms >= off_start_hms or hds_now_hms < off_end_hms))
                                ) }}
+                          hds_dim_source_ok: >-
+                            {{ not (dim_enabled_in | bool(true))
+                               or (states(dim_entity_e) in ['on', 'off'] if dim_entity_e != ''
+                                   else states('sun.sun') in ['above_horizon', 'below_horizon']) }}
                           hds_is_dim: >-
                             {{ (dim_enabled_in | bool(true))
                                and (is_state(dim_entity_e, 'on') if dim_entity_e != '' else is_state('sun.sun', 'below_horizon')) }}
@@ -915,24 +938,28 @@ actions:
                           hds_ok: >-
                             {%- set x = hds_item -%}
                             {%- set cur = states(x.e) -%}
-                            {%- set st = states[x.e] -%}
-                            {%- set unchanged = has_value(x.e) and st is not none and as_timestamp(st.last_updated) < x.ts -%}
                             {%- if x.k == 'select' -%}
+                              {%- set unchanged = has_value(x.e) and cur == x.ps -%}
                               {%- set opts = state_attr(x.e, 'options') -%}
                               {%- set off_target = cur != 'Off' and opts is iterable and opts is not string and 'Off' in opts -%}
                               {%- set target_matches = true -%}
                             {%- elif x.k == 'light_off' -%}
+                              {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
+                              {%- set unchanged = has_value(x.e) and cur == x.ps and cur_br == x.pb -%}
                               {%- set off_target = cur != 'off' -%}
                               {%- set target_matches = hds_desired_state == 'off' -%}
                             {%- else -%}
+                              {%- set cur_br = state_attr(x.e, 'brightness') if cur == 'on' else none -%}
+                              {%- set unchanged = has_value(x.e) and cur == x.ps and cur_br == x.pb -%}
                               {%- set br = state_attr(x.e, 'brightness') -%}
                               {%- set off_br = not is_number(br) or (br is boolean)
-                                    or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > ([tol | int, 1] | max) -%}
+                                    or ((((br | float) / 2.55) | round) - (x.pct | int)) | abs > (tol | int) -%}
                               {%- set off_target = cur != 'on' or off_br -%}
                               {%- set live_pct = (hds_live_ring_pct | int) if x.role == 'ring' else (hds_live_screen_pct | int) -%}
                               {%- set target_matches = hds_desired_state == 'on' and live_pct == (x.pct | int) -%}
                             {%- endif -%}
-                            {{ unchanged and off_target and hds_override_ok and hds_blockers_clear and hds_avail_ok and target_matches }}
+                            {{ unchanged and off_target and hds_override_ok and hds_blockers_clear and hds_avail_ok
+                               and (hds_in_off_window or hds_dim_source_ok) and target_matches }}
                       - if:
                           - condition: template
                             value_template: "{{ hds_ok }}"
@@ -942,7 +969,8 @@ actions:
                                 value_template: "{{ hds_pass < verify_max_sends }}"
                             then:
                               - variables:
-                                  hds_ts: "{{ as_timestamp(now()) }}"
+                                  hds_ps: "{{ states(hds_item.e) }}"
+                                  hds_pb: "{{ state_attr(hds_item.e, 'brightness') if (hds_item.k != 'select' and states(hds_item.e) == 'on') else none }}"
                               - choose:
                                   - conditions:
                                       - condition: template
@@ -972,14 +1000,18 @@ actions:
                                       brightness_pct: "{{ hds_item.pct | int }}"
                                     # A failed re-send is checked again by the next pass.
                                     continue_on_error: true
-                              # Refresh the send time and count so the next check compares against this send.
+                              # Refresh the pre-write state/brightness and send count so the next check compares against this send.
                               - variables:
                                   hds_resent: "{{ hds_resent + 1 }}"
                                   hds_sent: >-
                                     {%- set ns = namespace(out=[]) -%}
                                     {%- for x in hds_sent -%}
                                       {%- if x.e == hds_item.e and x.k == hds_item.k -%}
-                                        {%- set ns.out = ns.out + [dict(x, ts=hds_ts, n=x.n + 1)] -%}
+                                        {%- if x.k == 'select' -%}
+                                          {%- set ns.out = ns.out + [dict(x, ps=hds_ps, n=x.n + 1)] -%}
+                                        {%- else -%}
+                                          {%- set ns.out = ns.out + [dict(x, ps=hds_ps, pb=hds_pb, n=x.n + 1)] -%}
+                                        {%- endif -%}
                                       {%- else -%}
                                         {%- set ns.out = ns.out + [x] -%}
                                       {%- endif -%}
