@@ -13,6 +13,7 @@ from datetime import timedelta
 import json
 from pathlib import Path
 import tempfile
+import time
 
 from homeassistant import core, loader
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
@@ -42,14 +43,14 @@ THIS = "automation.example_co2_ventilation"
 SLUG = "example_co2_ventilation"
 
 _real_now = dt_util.now
-_clock = [None]  # (base_utc_datetime, offset_s) when frozen inside run()
+_clock = [None]  # (base_utc_datetime, offset_s, mono_start) when shifted inside run()
 
 
 def fake_now(time_zone=None):
     if _clock[0] is not None:
-        base, offset_s = _clock[0]
+        base, offset_s, mono_start = _clock[0]
         tz = time_zone or dt_util.get_default_time_zone()
-        return (base + timedelta(seconds=offset_s)).astimezone(tz)
+        return (base + timedelta(seconds=offset_s + (time.monotonic() - mono_start))).astimezone(tz)
     return _real_now(time_zone)
 
 
@@ -163,9 +164,10 @@ class Result:
 
 
 class Rig:
-    def __init__(self, hass, drop):
+    def __init__(self, hass, drop, on_call=None):
         self.hass = hass
         self.drop = drop
+        self.on_call = on_call
         self.n = {}
         self.res = Result()
 
@@ -183,30 +185,39 @@ class Rig:
         async def ha_turn_on(call):
             for e in self.ents(call):
                 self.res.calls.append(("homeassistant.turn_on", e, call.context))
-                if self.drop(e, self.bump(e), "turn_on"):
+                cnt = self.bump(e)
+                if self.drop(e, cnt, "turn_on"):
                     raise HomeAssistantError("device did not respond")
                 st = hass.states.get(e)
-                hass.states.async_set(e, "on", st.attributes if st else {}, context=call.context)
+                hass.states.async_set(e, "on", st.attributes if st else {}, context=call.context, timestamp=fake_now().timestamp())
+                if self.on_call:
+                    await self.on_call("turn_on", e, cnt, hass, call)
 
         async def ha_turn_off(call):
             for e in self.ents(call):
                 self.res.calls.append(("homeassistant.turn_off", e, call.context))
-                if self.drop(e, self.bump(e), "turn_off"):
+                cnt = self.bump(e)
+                if self.drop(e, cnt, "turn_off"):
                     raise HomeAssistantError("device did not respond")
                 st = hass.states.get(e)
-                hass.states.async_set(e, "off", st.attributes if st else {}, context=call.context)
+                hass.states.async_set(e, "off", st.attributes if st else {}, context=call.context, timestamp=fake_now().timestamp())
+                if self.on_call:
+                    await self.on_call("turn_off", e, cnt, hass, call)
 
         async def text_set_value(call):
             val = str(call.data["value"])
             for e in self.ents(call):
                 self.res.calls.append(("input_text.set_value", e, val))
-                if len(val) > 255 or self.drop(e, self.bump(e), "set_value"):
+                cnt = self.bump(e)
+                if len(val) > 255 or self.drop(e, cnt, "set_value"):
                     raise HomeAssistantError("input_text.set_value failed")
                 st = hass.states.get(e)
                 max_attr = st.attributes.get("max") if st else None
                 if isinstance(max_attr, (int, float)) and not isinstance(max_attr, bool) and max_attr > 0 and len(val) > int(max_attr):
                     raise HomeAssistantError(f"value exceeds max length {int(max_attr)}")
-                hass.states.async_set(e, val, st.attributes if st else {}, context=call.context)
+                hass.states.async_set(e, val, st.attributes if st else {}, context=call.context, timestamp=fake_now().timestamp())
+                if self.on_call:
+                    await self.on_call("set_value", e, cnt, hass, call)
 
         async def log_write(call):
             self.res.logs.append(dict(call.data))
@@ -228,6 +239,7 @@ async def run(
     *,
     states,
     drop=None,
+    on_call=None,
     settle=0.05,
     manual=False,
     skip_conditions=False,
@@ -237,21 +249,22 @@ async def run(
 ):
     """Run the blueprint once for `trigger` and return a Result."""
     text = text.replace("verify_settle_s: 5", f"verify_settle_s: {settle}")
-    _clock[0] = (_real_now(dt_util.UTC), offset_s)
+    _clock[0] = (_real_now(dt_util.UTC), offset_s, time.monotonic())
     with tempfile.TemporaryDirectory(prefix="co2-runtime-") as config:
         hass = core.HomeAssistant(config)
         core._hass.hass = hass
         hass.config.time_zone = "UTC"
         loader.async_setup(hass)
         await trigger_helper.async_setup(hass)
-        rig = Rig(hass, drop or (lambda *a: False))
+        rig = Rig(hass, drop or (lambda *a: False), on_call=on_call)
         rig.register()
         now_ts = fake_now().timestamp()
+        effective_ctx = run_ctx or Context()
         for entity_id, entry in states.items():
             state, attrs, ctx = entry[:3]
             ts = entry[3] if len(entry) > 3 and entry[3] is not None else now_ts
             hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=ts)
-        hass.states.async_set(THIS, "on", {"id": SLUG}, context=this_ctx, timestamp=now_ts)
+        hass.states.async_set(THIS, "on", {"id": SLUG}, context=this_ctx or effective_ctx, timestamp=now_ts)
         await hass.async_block_till_done()
 
         valid = expand(text, bp_inputs)
@@ -269,7 +282,7 @@ async def run(
             passed = True if skip_conditions else cond_fn(variables)
             rig.res.cond_passed = passed
             if passed:
-                await script.async_run(variables, run_ctx or Context())
+                await script.async_run(variables, effective_ctx)
             trace_d = trace_mod.trace_get(clear=False) or {}
             for elems in trace_d.values():
                 for el in elems:
@@ -295,7 +308,7 @@ async def run(
 
 async def run_triggers(text, bp_inputs, *, states, steps, offset_s=0.0):
     """Attach real HA triggers and replay state changes; return fired trigger tuples."""
-    _clock[0] = (_real_now(dt_util.UTC), offset_s)
+    _clock[0] = (_real_now(dt_util.UTC), offset_s, time.monotonic())
     with tempfile.TemporaryDirectory(prefix="co2-trig-") as config:
         hass = core.HomeAssistant(config)
         core._hass.hass = hass
@@ -1527,6 +1540,200 @@ async def main():
     )
     assert "100-char" in r_p18_over.logs[0]["message"], r_p18_over.logs
     ok("CV-P18: ha_start/reload refreshes a on active runs (expired or not), recreated states turn off, retry/warning/max pre-check")
+
+    # 23. CV-P19: verify re-send never overrides a person / foreign-context reversal during verify wait
+    def reverse_during_verify(entity, to_state, delay=0.01, ctx=None):
+        async def _hook(service, target_e, cnt, hass, call):
+            if target_e == entity and cnt == 1:
+                if delay <= 0:
+                    hass.states.async_set(entity, to_state, {}, context=ctx or Context(), timestamp=fake_now().timestamp())
+                else:
+                    async def _flip():
+                        await asyncio.sleep(delay)
+                        hass.states.async_set(entity, to_state, {}, context=ctx or Context(), timestamp=fake_now().timestamp())
+                    hass.async_create_task(_flip())
+        return _hook
+
+    # 23a. Start direction (two fans): FAN_A turns on ok, FAN_B fails 1st, person turns FAN_A off during verify
+    # -> FAN_A not re-sent and dropped from f; FAN_B re-sent and owned in f
+    r_p19_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B, 1),
+        on_call=reverse_during_verify(FAN_A, "off", delay=0.01),
+    )
+    assert sends(r_p19_start, FAN_A, "homeassistant.turn_on") == 1, r_p19_start.calls
+    assert sends(r_p19_start, FAN_B, "homeassistant.turn_on") == 2, r_p19_start.calls
+    assert r_p19_start.finals[FAN_A] == "off" and r_p19_start.finals[FAN_B] == "on", r_p19_start.finals
+    assert r_p19_start.record["f"] == [FAN_B] and FAN_A not in r_p19_start.record["f"], r_p19_start.record
+    assert r_p19_start.logs == [], r_p19_start.logs
+    assert len(r_p19_start.logbook) == 1 and FAN_B in r_p19_start.logbook[0]["message"], r_p19_start.logbook
+
+    # 23b. Start direction where FAN_B fails both attempts while person turns FAN_A off -> FAN_A dropped, warning lists only FAN_B
+    r_p19_start_fail_b = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B),
+        on_call=reverse_during_verify(FAN_A, "off", delay=0.01),
+    )
+    assert sends(r_p19_start_fail_b, FAN_A, "homeassistant.turn_on") == 1, r_p19_start_fail_b.calls
+    assert sends(r_p19_start_fail_b, FAN_B, "homeassistant.turn_on") == 2, r_p19_start_fail_b.calls
+    assert r_p19_start_fail_b.record["f"] == [FAN_B], r_p19_start_fail_b.record
+    assert len(r_p19_start_fail_b.logs) == 1 and FAN_B in r_p19_start_fail_b.logs[0]["message"] and FAN_A not in r_p19_start_fail_b.logs[0]["message"], (
+        r_p19_start_fail_b.logs,
+    )
+
+    # 23c. Start direction where all fans are reversed by person during verify -> f=[], cooldown n set
+    r_p19_start_single = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off"),
+        on_call=reverse_during_verify(FAN_A, "off", delay=0),
+    )
+    assert sends(r_p19_start_single, FAN_A, "homeassistant.turn_on") == 1, r_p19_start_single.calls
+    assert r_p19_start_single.finals[FAN_A] == "off" and r_p19_start_single.record["f"] == [] and r_p19_start_single.record["n"] >= now_ts + 1790, (
+        r_p19_start_single.finals, r_p19_start_single.record,
+    )
+    assert r_p19_start_single.logs == [], r_p19_start_single.logs
+
+    # 23d. Stop direction (two fans): FAN_A off ok, FAN_B fails 1st, person turns FAN_A on during verify
+    # -> FAN_A not re-sent and not in o; FAN_B re-sent and turns off
+    rec_stop_p19 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_p19_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert sends(r_p19_stop, FAN_A, "homeassistant.turn_off") == 1, r_p19_stop.calls
+    assert sends(r_p19_stop, FAN_B, "homeassistant.turn_off") == 2, r_p19_stop.calls
+    assert r_p19_stop.finals[FAN_A] == "on" and r_p19_stop.finals[FAN_B] == "off", r_p19_stop.finals
+    assert r_p19_stop.record["f"] == [] and r_p19_stop.record["o"] == [] and r_p19_stop.logs == [], (
+        r_p19_stop.record, r_p19_stop.logs,
+    )
+
+    # 23e. Stop direction where FAN_B fails both attempts while person turns FAN_A on -> FAN_A dropped, only FAN_B in o & warning
+    r_p19_stop_fail_b = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert sends(r_p19_stop_fail_b, FAN_A, "homeassistant.turn_off") == 1, r_p19_stop_fail_b.calls
+    assert sends(r_p19_stop_fail_b, FAN_B, "homeassistant.turn_off") == 2, r_p19_stop_fail_b.calls
+    assert r_p19_stop_fail_b.record["f"] == [] and r_p19_stop_fail_b.record["o"] == [FAN_B], r_p19_stop_fail_b.record
+    assert len(r_p19_stop_fail_b.logs) == 1 and FAN_B in r_p19_stop_fail_b.logs[0]["message"] and FAN_A not in r_p19_stop_fail_b.logs[0]["message"], (
+        r_p19_stop_fail_b.logs,
+    )
+
+    # 23f. Pending-off retry direction (step 2b ha_start, two fans in o): FAN_A off ok, FAN_B fails 1st,
+    # person turns FAN_A on during verify -> FAN_A not re-sent and not in o; FAN_B re-sent and turns off
+    rec_po_p19 = {"f": [], "o": [FAN_A, FAN_B], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
+    r_p19_po = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0.01),
+    )
+    assert sends(r_p19_po, FAN_A, "homeassistant.turn_off") == 1, r_p19_po.calls
+    assert sends(r_p19_po, FAN_B, "homeassistant.turn_off") == 2, r_p19_po.calls
+    assert r_p19_po.finals[FAN_A] == "on" and r_p19_po.finals[FAN_B] == "off", r_p19_po.finals
+    assert r_p19_po.record["o"] == [] and r_p19_po.logs == [], (r_p19_po.record, r_p19_po.logs)
+
+    # Pending-off recovery on fan_change (unavailable -> on) where person turns FAN_A back on immediately -> not re-sent, dropped from o
+    rec_po_fc_p19 = {"f": [], "o": [FAN_A], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
+    r_p19_po_fc = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
+        states=base_states(fan_a="on", run_state=rec_po_fc_p19, fan_ts=now_ts - 1),
+        on_call=reverse_during_verify(FAN_A, "on", delay=0),
+    )
+    assert sends(r_p19_po_fc, FAN_A, "homeassistant.turn_off") == 1, r_p19_po_fc.calls
+    assert r_p19_po_fc.finals[FAN_A] == "on" and r_p19_po_fc.record["o"] == [] and r_p19_po_fc.logs == [], (
+        r_p19_po_fc.finals, r_p19_po_fc.record, r_p19_po_fc.logs,
+    )
+
+    # 23g. No-person case still re-sends the failed fan across start, stop, and pending-off
+    r_p19_noperson_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B, 1),
+    )
+    assert sends(r_p19_noperson_start, FAN_A, "homeassistant.turn_on") == 1, r_p19_noperson_start.calls
+    assert sends(r_p19_noperson_start, FAN_B, "homeassistant.turn_on") == 2, r_p19_noperson_start.calls
+    assert set(r_p19_noperson_start.record["f"]) == {FAN_A, FAN_B} and r_p19_noperson_start.finals[FAN_B] == "on", (
+        r_p19_noperson_start.record, r_p19_noperson_start.finals,
+    )
+
+    r_p19_noperson_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B, 1),
+    )
+    assert sends(r_p19_noperson_stop, FAN_A, "homeassistant.turn_off") == 1, r_p19_noperson_stop.calls
+    assert sends(r_p19_noperson_stop, FAN_B, "homeassistant.turn_off") == 2, r_p19_noperson_stop.calls
+    assert r_p19_noperson_stop.finals[FAN_B] == "off" and r_p19_noperson_stop.record["o"] == [], (
+        r_p19_noperson_stop.finals, r_p19_noperson_stop.record,
+    )
+
+    r_p19_noperson_po = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=dropped(FAN_B, 1),
+    )
+    assert sends(r_p19_noperson_po, FAN_A, "homeassistant.turn_off") == 1, r_p19_noperson_po.calls
+    assert sends(r_p19_noperson_po, FAN_B, "homeassistant.turn_off") == 2, r_p19_noperson_po.calls
+    assert r_p19_noperson_po.finals[FAN_B] == "off" and r_p19_noperson_po.record["o"] == [], (
+        r_p19_noperson_po.finals, r_p19_noperson_po.record,
+    )
+
+    # 23h. Unavailable during verify wait is NOT treated as person reversal (CV-P12 / CV-P13 preserved)
+    r_p19_unav_start = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off"),
+        drop=dropped(FAN_B, 1),
+        on_call=reverse_during_verify(FAN_A, "unavailable", delay=0.01),
+    )
+    assert sends(r_p19_unav_start, FAN_A, "homeassistant.turn_on") == 1 and sends(r_p19_unav_start, FAN_B, "homeassistant.turn_on") == 2, (
+        r_p19_unav_start.calls,
+    )
+    assert set(r_p19_unav_start.record["f"]) == {FAN_A, FAN_B}, r_p19_unav_start.record
+
+    r_p19_unav_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=reverse_during_verify(FAN_A, "unavailable", delay=0.01),
+    )
+    assert sends(r_p19_unav_stop, FAN_A, "homeassistant.turn_off") == 1 and sends(r_p19_unav_stop, FAN_B, "homeassistant.turn_off") == 2, (
+        r_p19_unav_stop.calls,
+    )
+    assert r_p19_unav_stop.record["o"] == [FAN_A] and len(r_p19_unav_stop.logs) == 1, (
+        r_p19_unav_stop.record, r_p19_unav_stop.logs,
+    )
+    ok("CV-P19: verify re-send excludes foreign reversals (start drops f, stop/pending-off drop o), still retries failed fans, preserves CV-P12/P13")
 
     print(f"{count} scenario groups passed")
 
