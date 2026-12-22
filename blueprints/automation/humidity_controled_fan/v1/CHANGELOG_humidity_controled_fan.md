@@ -8,6 +8,73 @@ see the sections at the bottom of this file.
 
 ---
 
+## [1.2.0] — 2026-12-21 — Manual-On Ownership Tracking & Manual Runtime Cap (#98)
+
+### Added
+- **Optional ownership tracking (`owner_tag`, `claim_if_already_on`):**
+  - `owner_tag` (`input_boolean`, default `""`): tracks whether this
+    automation turned the fan ON. Set **before** `homeassistant.turn_on` in
+    both the `turn_on` and `ha_start` turn-on paths so the subsequent `fan_on`
+    transition sees an owned fan under `mode: restart`.
+  - **Confirmation wait & ownership rollback:** When `owner_tag` is set, both
+    automatic turn-on paths cycle a stale `on` tag `off` → `on` first (so
+    `owner_tag` is written with the current run's context), call
+    `homeassistant.turn_on`, and wait up to 30 s (`wait_template`,
+    `continue_on_timeout: true`) for `fan_entity` to report `on`, rolling
+    `owner_tag` back `off` if it does not.
+  - **Context-based ownership attribution (`fan_on`):** `fan_on` is enabled
+    whenever `owner_tag` is set (requires `from: "off"` → `"on"`). A start is
+    owned only when `owner_tag` is `on` and `trigger.to_state.context.id`
+    matches `states[owner_tag].context.id` (positive attribution within Home
+    Assistant's ~5 s entity context window). Any unattributed start — a stale
+    `on` tag from another run, a late report beyond the ~5 s window, a
+    user/UI call, or a device that does not propagate the command context — is
+    treated as manual (`owner_tag` cleared `off` and `manual_cap_timer`
+    started if enabled).
+  - When `owner_tag` is set, `turn_off`, `failsafe`, and `ha_start` turn-OFF
+    correction only run when `owner_tag` is `on` — keeping manually started
+    fans running through humidity drops and template reloads.
+  - A `fan_off` trigger (`not_from: [unknown, unavailable]` → `"off"`) clears
+    `owner_tag` and cancels `manual_cap_timer` when the fan turns `off`.
+  - `claim_if_already_on` (`boolean`, default `false`): when `false`, a fan
+    that is already `on` when `turn_on` fires remains manual (`owner_tag`
+    stays `off`). When `true`, `turn_on` sets `owner_tag` without calling
+    `homeassistant.turn_on` again.
+- **Optional manual runtime cap (`manual_max_run_minutes`, `manual_cap_timer`):**
+  - `manual_max_run_minutes` (`number` `0`–`1440`, default `0` = disabled):
+    maximum runtime in minutes for a manually started fan.
+  - `manual_cap_timer` (`timer` with `restore: true`, default `""`): survives
+    HA restarts and automation reloads.
+  - `fan_on` starts (or restarts) `manual_cap_timer` for
+    `manual_max_run_minutes` only on a real `off` → `on` transition that is not
+    an owned start (`unavailable`/`unknown` → `on` reconnects do not trigger
+    `fan_on` and preserve any active restored timer).
+  - `manual_cap_done` (`timer.finished`) turns the fan `off` if it is still
+    `on` and `owner_tag` is not `on`.
+  - `ha_start` (after the 30-second settling delay) reconciles stale state if
+    the fan settled `off` (clears an `on` `owner_tag` and cancels an `active`
+    `manual_cap_timer`), and starts `manual_cap_timer` for the full cap when
+    the fan is `on`, `owner_tag` is not `on`, and the timer is `idle` (an
+    `active` restored timer is left running).
+
+### Backward compatibility
+- Leaving `owner_tag` empty (`""`) preserves exact `1.1.3` behaviour; the new
+  `fan_on`, `fan_off`, and `manual_cap_done` triggers are disabled and
+  `manual_max_run_minutes` / `manual_cap_timer` / `claim_if_already_on` have no
+  effect.
+
+### Known limits
+- With `owner_tag`, ownership is proven by the Home Assistant context of the
+  fan's `off` → `on` change. If the automatic turn-on command is dropped and
+  someone switches the fan on at the device within about 5 s, Home Assistant
+  may give that change the automation's context (the entity keeps the calling
+  context for about 5 s and some integrations, e.g. Z-Wave JS, report device
+  updates without their own origin). That start is then treated as automatic
+  and can be turned off by the humidity logic instead of the manual cap. Later
+  presses are treated as manual.
+
+---
+
 ## [1.1.3] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.

@@ -1,7 +1,7 @@
 # README — humidity_controled_fan v1
 
 **Blueprint:** `humidity_controled_fan.yaml`
-**Version:** 1.1.3 (see `CHANGELOG_humidity_controled_fan.md`)
+**Version:** 1.2.0 (see `CHANGELOG_humidity_controled_fan.md`)
 **Domain:** automation
 **Path:** `blueprints/automation/humidity_controled_fan/v1/humidity_controled_fan.yaml`
 **Author:** asucrews
@@ -29,7 +29,55 @@ a pre-built delta sensor (typically generated via
 |---|---|
 | Delta >= `on_threshold` for `on_for_seconds` | Turn fan ON |
 | Delta <= `off_threshold` for `off_for_seconds` AND fan on >= `min_run_seconds` | Turn fan OFF |
-| Fan on for `max_run_seconds` | Turn fan OFF (failsafe) |
+| Fan on for `max_run_seconds` (owned fans when `owner_tag` is set) | Turn fan OFF (failsafe) |
+| Fan turns `on` from `off` (stale or unowned) with cap enabled | Clear any stale `owner_tag`; start `manual_cap_timer` for `manual_max_run_minutes` |
+| `manual_cap_timer` finishes with fan `on` and `owner_tag` off | Turn fan OFF |
+| Fan turns `off` (not from `unknown`/`unavailable`, when `owner_tag` is set) | Clear `owner_tag` and cancel `manual_cap_timer` |
+
+### Manual-on ownership & runtime cap (optional)
+
+By default (`owner_tag` empty), the blueprint behaves identically to v1.1.3 and
+treats every fan run the same regardless of who started it.
+
+When `owner_tag` (`input_boolean`) is configured:
+- **Ownership separation & confirmed start:** The automation turns `owner_tag`
+  ON right before calling `homeassistant.turn_on` (cycling a stale `on` tag
+  `off` → `on` first so `owner_tag` carries the current run's context), then
+  waits up to 30 seconds for `fan_entity` to report `on` and rolls `owner_tag`
+  back `off` if the turn-on is dropped. `turn_off`, `failsafe`, and `ha_start`
+  turn-OFF correction only turn the fan off when `owner_tag` is `on`, so a fan
+  turned on manually (wall switch, dashboard, group) is left alone.
+- **Context-based attribution on `fan_on`:** `fan_on` is enabled whenever
+  `owner_tag` is set (on `off` → `on` transitions). A start is treated as owned
+  only when `owner_tag` is `on` and `trigger.to_state.context.id` matches
+  `states[owner_tag].context.id`. Because Home Assistant attaches the calling
+  context to a device state write made within ~5 seconds of the service call,
+  the fan must report `on` within that ~5-second window; anything else (an
+  older `on` tag, a late report, a user/UI call, or a device that does not
+  report the command context) is treated as manual (`owner_tag` cleared `off`
+  and `manual_cap_timer` started if configured).
+- **No accidental takeover (`claim_if_already_on: false`, default):** If the
+  fan is already `on` when humidity crosses `on_threshold`, it remains manual.
+  Set `claim_if_already_on: true` if you want high humidity to claim ownership
+  (sets `owner_tag` ON without calling `turn_on`).
+- **Manual runtime cap (`manual_max_run_minutes` + `manual_cap_timer`):**
+  Starts `manual_cap_timer` only on a real `off` → `on` manual transition
+  (restarting any leftover active timer for the full cap) and turns the fan off
+  when the timer finishes.
+  - **Reconnect safety:** Because `fan_on` requires `from: "off"` and `fan_off`
+    ignores `from` `unknown`/`unavailable`, device reconnects (`unavailable` →
+    `on` or `off`) do not restart an active restored cap timer or abort
+    `ha_start` startup sync.
+  - **Important (`restore: true` required):** Configure the `timer` helper with
+    `restore: true` (in YAML or the HA UI helper settings) so a running manual
+    cap survives Home Assistant restarts and automation/template reloads.
+  - If `manual_max_run_minutes > 0` without `manual_cap_timer` (or without
+    `owner_tag`), the manual cap does nothing.
+  - If HA restarts while a manual fan is still `on` and the restored timer is
+    already `idle` (for example, if `timer.finished` fired during startup
+    before automations were listening), `ha_start` restarts the cap timer for
+    the full `manual_max_run_minutes`. An `active` restored timer is left
+    running.
 
 ### Night mode (optional)
 
@@ -44,11 +92,20 @@ Overnight spans are supported (e.g. `night_start: "22:00:00"`,
 ### Startup sync
 
 On every HA restart the blueprint waits 30 seconds for sensors to restore,
-then corrects fan state:
-- **Turn-OFF correction** is always active — if delta is low and fan is on,
-  the fan is turned off.
+then reconciles and corrects fan state:
+- **Startup reconciliation** — if `fan_entity` settled `off`, any `on`
+  `owner_tag` is turned `off` and any `active` `manual_cap_timer` is cancelled
+  (covering `on` → `unavailable` → `off` transitions that `fan_off` filters out).
+- **Turn-OFF correction** is always active (restricted to owned fans when
+  `owner_tag` is set) — if delta is low and fan is on, the fan is turned off.
 - **Turn-ON correction** is opt-in via `ha_start_allow_turn_on: true` — if
-  delta is high and fan is off, the fan is turned on. Night mode is respected.
+  delta is high and fan is off, the fan is turned on (cycling/setting
+  `owner_tag` first and confirming `fan_entity` reaches `on` within 30 s when
+  configured). Night mode is respected.
+- **Manual cap recovery** — when `owner_tag` and `manual_cap_timer` are
+  configured with `manual_max_run_minutes > 0`, if the fan is `on`,
+  `owner_tag` is not `on`, and `manual_cap_timer` is `idle`, the cap timer is
+  started for the full `manual_max_run_minutes`.
 
 ---
 
@@ -60,6 +117,8 @@ then corrects fan state:
 |---|---|---|
 | `delta_sensor` | `sensor` | Humidity above baseline in % |
 | `fan_entity` | `fan`, `switch`, or `light` | Exhaust fan entity to control |
+| `owner_tag` | `input_boolean` (optional, default `""`) | Tracks whether this automation turned the fan ON |
+| `manual_cap_timer` | `timer` (optional, default `""`) | Timer helper (`restore: true` required) enforcing `manual_max_run_minutes` |
 
 ### Thresholds and timing
 
@@ -76,6 +135,8 @@ then corrects fan state:
 |---|---|---|
 | `min_run_seconds` | `300 s` | Minimum ON time before turn-off is allowed |
 | `max_run_seconds` | `5400 s` | Failsafe: force-off after this runtime regardless of humidity |
+| `claim_if_already_on` | `false` | When `owner_tag` is set, claim an already-ON fan on `turn_on` instead of leaving it manual |
+| `manual_max_run_minutes` | `0` | Max runtime (0–1440 min, `0` = disabled) for a manually started fan; requires `owner_tag` and `manual_cap_timer` |
 
 ### Night mode and restart
 
@@ -118,6 +179,22 @@ then corrects fan state:
   trigger fire after reconnect is suppressed. Turn-on proceeds normally after
   the sensor makes another state change (which is typical during an active
   shower). Disable `suppress_turn_on_after_sensor_restore` if this is a concern.
+- **Devices without command context or >5 s report delay read as manual (`owner_tag`):**
+  ownership attribution relies on Home Assistant's ~5-second entity context
+  window. If a fan integration reports `on` more than ~5 seconds after
+  `homeassistant.turn_on`, or writes state without propagating the command
+  context (such as cloud-polling or decoupled optimistic devices), `fan_on`
+  treats the start as manual, clears `owner_tag`, and starts `manual_cap_timer`
+  if configured.
+- **Known limits — physical switch within ~5 s of a dropped automatic turn-on (`owner_tag`):**
+  with `owner_tag`, ownership is proven by the Home Assistant context of the
+  fan's `off` → `on` change. If the automatic turn-on command is dropped and
+  someone switches the fan on at the device within about 5 s, Home Assistant
+  may give that change the automation's context (the entity keeps the calling
+  context for about 5 s and some integrations, e.g. Z-Wave JS, report device
+  updates without their own origin). That start is then treated as automatic
+  and can be turned off by the humidity logic instead of the manual cap; later
+  presses are treated as manual.
 - **Midnight-spanning `on_for_seconds`/`off_for_seconds` not an issue** — these
   use HA's native `for:` duration on `numeric_state` triggers, not time
   comparisons, so no midnight-spanning edge case applies.

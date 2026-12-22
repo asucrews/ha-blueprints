@@ -257,3 +257,107 @@ for `on_for_seconds`.
 > **Note:** With `suppress_turn_on_after_sensor_restore: false`, turn-on
 > proceeds immediately after the sensor reconnects and the `for:` duration
 > elapses regardless of prior state.
+
+---
+
+## UC-19 — Manual fan on with `owner_tag` set stays on across low delta and sensor reloads
+
+**Setup:** `owner_tag` is configured. `manual_max_run_minutes: 0`. User turns
+`fan_entity` ON manually (`owner_tag` stays `off`). `delta_sensor` falls below
+`off_threshold` (or transitions `unavailable` → low numeric value on reload)
+and holds for `off_for_seconds`. `max_run_seconds` also elapses later.
+
+**Expected:**
+- `turn_off` trigger fires, sees `owner_tag` is `off` → does NOT turn fan off.
+- `failsafe` trigger fires, sees `owner_tag` is `off` → does NOT turn fan off.
+- `ha_start` with low delta sees `owner_tag` is `off` → does NOT turn fan off.
+- Fan stays on until turned off manually (or capped by UC-21).
+
+---
+
+## UC-20 — `claim_if_already_on` behaviour when fan is already ON
+
+**Setup:** `owner_tag` is configured. Fan is already `on` manually (`owner_tag`
+is `off`). Humidity rises above `on_threshold` for `on_for_seconds`.
+
+**Expected:**
+- **`claim_if_already_on: false` (default):** `turn_on` branch condition fails
+  → `owner_tag` stays `off`, no service calls made. Fan remains manual.
+- **`claim_if_already_on: true`:** `turn_on` branch runs `else` →
+  `input_boolean.turn_on` called on `owner_tag`; `homeassistant.turn_on` is
+  NOT called on `fan_entity`. Automation now owns turn-OFF and failsafe.
+
+---
+
+## UC-21 — Manual fan runtime cap (`manual_max_run_minutes` + `manual_cap_timer`)
+
+**Setup:** `owner_tag` is configured, `manual_max_run_minutes: 120`,
+`manual_cap_timer` is configured (`restore: true`). User turns `fan_entity` ON
+manually (`owner_tag` is `off`).
+
+**Expected:**
+- `fan_on` trigger fires, sees `owner_tag` is `off` → calls `timer.start` on
+  `manual_cap_timer` with `duration: 7200` seconds.
+- When `manual_cap_timer` emits `timer.finished`, `manual_cap_done` fires →
+  fan is `on` and `owner_tag` is `off` → `homeassistant.turn_off` called.
+- When fan transitions to `off`, `fan_off` fires → clears `owner_tag` and
+  calls `timer.cancel` on `manual_cap_timer`.
+- If the automation starts the fan (`turn_on` or `ha_start` turn-on),
+  `owner_tag` is turned `on` **before** `homeassistant.turn_on`, so `fan_on`
+  sees `owner_tag` is `on` and does **not** start `manual_cap_timer`.
+
+---
+
+## UC-22 — Manual cap survival across HA restart (`ha_start`)
+
+**Setup:** `owner_tag` and `manual_cap_timer` configured with
+`manual_max_run_minutes: 120`. Fan is `on`, `owner_tag` is `off`, HA restarts.
+
+**Expected:**
+- After the 30-second settling delay:
+  - If `manual_cap_timer` is still `active` (restored with remaining time),
+    `ha_start` leaves it running.
+  - If `manual_cap_timer` is `idle` (e.g., `timer.finished` fired during boot
+    before automations listened), `ha_start` calls `timer.start` for the full
+    `manual_max_run_minutes` (7200 s).
+
+---
+
+## UC-23 — Dropped automatic `turn_on`, context attribution, and stale `owner_tag` recovery
+
+**Setup:** `owner_tag` is configured (with or without `manual_cap_timer`).
+Automatic `turn_on` (or `ha_start` turn-on) sets `owner_tag` to `on` with the
+run's context and calls `homeassistant.turn_on`, or `owner_tag` is already `on`
+from an earlier run.
+
+**Expected:**
+- **Dropped `turn_on` timeout:** if `fan_entity` remains `off`, the 30-second
+  `wait_template` times out and rolls `owner_tag` back to `off`.
+- **Dropped `turn_on` followed by manual start inside 30 s (or late/fresh
+  report, old-run tag, or user-context start):** the `off` → `on` transition on
+  `fan_entity` carries a different context id than `states[owner_tag].context.id`.
+  `fan_on` evaluates `_owned_start` as `false`, clears `owner_tag` to `off`,
+  and starts `manual_cap_timer` (if configured). Subsequent low delta does not
+  turn the fan off.
+- **Automatic start with a stale `owner_tag` already `on`:** `turn_on` (or
+  `ha_start` turn-on) cycles `owner_tag` `off` → `on` with the run's context
+  before `homeassistant.turn_on`, so `fan_on` sees matching context ids and
+  does not start `manual_cap_timer`.
+
+---
+
+## UC-24 — Device reconnect and startup reconciliation (`unavailable` / `unknown`)
+
+**Setup:** `owner_tag` and `manual_cap_timer` are configured. A manual fan has
+an `active` restored `manual_cap_timer` with remaining time R, and `fan_entity`
+transitions `unavailable` → `on` (or `unavailable` → `off` during `ha_start`).
+
+**Expected:**
+- `unavailable` → `on` does not match `fan_on` (`from: "off"`): no automation
+  run occurs and `manual_cap_timer` keeps its remaining time R.
+- A real `off` → `on` while a leftover `manual_cap_timer` is `active` restarts
+  the timer for the full `manual_max_run_minutes`.
+- `unavailable` → `off` does not match `fan_off` (`not_from: [unknown,
+  unavailable]`): an in-progress `ha_start` settling delay is not aborted.
+- After the 30-second `ha_start` delay, if `fan_entity` is `off`, `ha_start`
+  clears any `on` `owner_tag` and cancels any `active` `manual_cap_timer`.
