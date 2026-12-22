@@ -2,6 +2,7 @@
 
 Blueprint source:
 - `blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml`
+- [`blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml`](../../blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml)
 
 Files:
 - `example_co2_ventilation_automation.yaml` — one automation instance using placeholder entities.
@@ -17,5 +18,5 @@ input_text:
 ```
 
 How to use:
-1. Create the `input_text` helper above (max length `255`, no `initial:` value) and reload Input texts.
+1. Create the `input_text` helper above (max length `255`, no `initial:` value) from [`blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml`](../../blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml) (replacing `room_slug` / `Room Friendly Name`) and reload Input texts.
 2. Copy `example_co2_ventilation_automation.yaml` into your automations. Replace the WHOLE `use_blueprint.path` with the installed path (for a standard GitHub import: `asucrews/co2_ventilation.yaml`), and replace the placeholder entities with your room's CO2 sensor, fans, and helper.

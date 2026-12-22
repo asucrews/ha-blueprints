@@ -1,0 +1,15 @@
+---
+# CO2 Ventilation (package template) v1.0.0
+# Companion helper for blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml.
+#
+# Copy into your Home Assistant packages folder and replace:
+#   room_slug          -> HA entity slug  (e.g. bedroom)
+#   Room Friendly Name -> Human name      (e.g. Bedroom)
+#
+# Do not set `initial:` so Home Assistant restores the value on restart.
+
+input_text:
+  room_slug_co2_ventilation_state:
+    name: "Room Friendly Name CO2 Ventilation State"
+    icon: mdi:fan-clock
+    max: 255

@@ -5,6 +5,7 @@ Automation blueprint (`v1.0.0`, `min_version: 2026.12.1`) that turns on one or m
 ## Files
 
 - `co2_ventilation.yaml` — automation blueprint (`v1.0.0`).
+- [`co2_ventilation_package_template.yaml`](./co2_ventilation_package_template.yaml) — companion `input_text` helper package template (`max: 255`, no `initial:`).
 - `CHANGELOG_co2_ventilation.md` — version history.
 
 ## What the Blueprint Does
@@ -46,6 +47,8 @@ Automation blueprint (`v1.0.0`, `min_version: 2026.12.1`) that turns on one or m
 
 ## Required Helper
 
+Template: [`co2_ventilation_package_template.yaml`](./co2_ventilation_package_template.yaml)
+
 | Helper | Type | Max | Purpose |
 |---|---|---|---|
 | `run_state` | `input_text` | `255` | Stores active owned fans (`f`), pending-off fans (`o`), run reason (`r`), start (`s`), last actuation (`a`), deadline (`u`), and cooldown (`n`) as compact JSON. Omit `initial:` so state survives restarts. |
@@ -76,7 +79,7 @@ Automation blueprint (`v1.0.0`, `min_version: 2026.12.1`) that turns on one or m
 
 ## Setup
 
-1. Create an `input_text` helper with `max: 255` and no `initial:` value (see `examples/co2_ventilation/README.md`).
+1. Create an `input_text` helper with `max: 255` and no `initial:` value using [`co2_ventilation_package_template.yaml`](./co2_ventilation_package_template.yaml) (replacing `room_slug` / `Room Friendly Name`) or see `examples/co2_ventilation/README.md`.
 2. Install `blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml` (`min_version: 2026.12.1`).
 3. Create an automation instance selecting `co2_sensor`, `fans`, and `run_state`.
 4. Adjust thresholds, sleep window, scheduled flush, and optional controls (`automation_override`, `blocking_entities`, `extra_conditions`).

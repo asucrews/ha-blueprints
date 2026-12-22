@@ -12,6 +12,7 @@ Turns on one or more configured exhaust fans (`switch`, `fan`, or `light`) when 
 ## Source
 
 - Blueprint: `blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml`
+- Package template: [`blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml`](../../blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml)
 - Family README: `blueprints/automation/co2_ventilation/README.md`
 - Version README: `blueprints/automation/co2_ventilation/v1/README_co2_ventilation_v1.md`
 - Changelog: `blueprints/automation/co2_ventilation/v1/CHANGELOG_co2_ventilation.md`
@@ -98,7 +99,7 @@ Turns on one or more configured exhaust fans (`switch`, `fan`, or `light`) when 
 
 ## Setup Order
 
-1. Add the `input_text` helper (`max: 255`, no `initial:` so state survives restarts) to your configuration or packages and reload Input texts:
+1. Add the `input_text` helper (`max: 255`, no `initial:` so state survives restarts) from [`blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml`](../../blueprints/automation/co2_ventilation/v1/co2_ventilation_package_template.yaml) (replacing `room_slug` and `Room Friendly Name`) to your packages or `configuration.yaml` and reload Input texts:
 
    ```yaml
    input_text:
