@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.7.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.7.1)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -215,7 +215,10 @@ Controls lights and fan for a single room based on occupancy state changes from
   `false`, `auto_off_in_flight` is `false`, and any light is already `on`, the
   ON branch is skipped completely).
 - **Fan claim** — `fan_claim_if_already_on` (default `true`): same ownership
-  semantics for the fan. Set `false` to leave a pre-existing fan state unmanaged.
+  semantics for both `fan_entity` and `fan_switches`. Set `false` to leave a
+  pre-existing fan state unmanaged (when `false` and `fan_entity` or any entity
+  in `fan_switches` is already `on`, both the immediate `occupied_on` and
+  delayed `fan_on_delay_done` fan-on branches skip turn-on and `auto_tag_fan`).
 - **Manual-off hold** — if you turn lights off while occupied they stay off until
   vacancy clears `auto_tag_lights`, then re-arm next occupancy. Hold requires
   `auto_tag_lights` on, no listed light `on`, `not auto_off_in_flight`

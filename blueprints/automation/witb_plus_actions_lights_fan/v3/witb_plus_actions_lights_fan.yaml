@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml
-  name: V3 WITB+ Actions - Lights + Fan (3.7.0)
+  name: V3 WITB+ Actions - Lights + Fan (3.7.1)
   description: |
-    Version: 3.7.0 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
+    Version: 3.7.1 — see CHANGELOG_witb_plus_actions_lights_fan.md for full version history.
 
     Action orchestrator for a WITB+ room. Responds to occupancy state changes
     from an occupied_effective sensor and controls lights and a fan accordingly.
@@ -693,10 +693,12 @@ blueprint:
         fan_claim_if_already_on:
           name: 'Fan: claim ownership if already ON'
           description: >
-            If true (default), the blueprint turns the fan ON (taking ownership) even if it
-            was already running when the room became occupied. This ensures the blueprint
-            will also turn it OFF on vacancy. Set false only if you want the blueprint
-            to leave a pre-existing fan state alone and not take ownership.
+            Applies to both fan_entity and fan_switches. If true (default), the
+            blueprint turns the fan ON (taking ownership) even if it (or any switch
+            in fan_switches) was already running when the room became occupied. This
+            ensures the blueprint will also turn it OFF on vacancy. Set false only if
+            you want the blueprint to leave a pre-existing fan state alone and not
+            take ownership.
           default: true
           selector:
             boolean: null
@@ -1795,6 +1797,8 @@ actions:
                               - conditions:
                                   - condition: template
                                     value_template: "{{ (fan_entity == '') and (fan_switches | length > 0) }}"
+                                  - condition: template
+                                    value_template: "{{ fan_claim_if_already_on or (not any_fan_switch_on) }}"
                                 sequence:
                                   - action: homeassistant.turn_on
                                     target:
@@ -1878,6 +1882,8 @@ actions:
               - conditions:
                   - condition: template
                     value_template: "{{ (fan_entity == '') and (fan_switches | length > 0) }}"
+                  - condition: template
+                    value_template: "{{ fan_claim_if_already_on or (not any_fan_switch_on) }}"
                 sequence:
                   - action: homeassistant.turn_on
                     target:
