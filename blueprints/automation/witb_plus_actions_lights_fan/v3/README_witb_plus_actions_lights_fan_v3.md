@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.7.1)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.7.2)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -276,7 +276,13 @@ Controls lights and fan for a single room based on occupancy state changes from
   OFF = hold fan on; ON = ok to turn off. When the gate clears while the room is
   already vacant the fan turns off automatically.
 - **Auto-tag helpers** (`input_boolean`) track automation ownership of lights and fan
-  for safe "only turn off what we turned on" behavior.
+  for safe "only turn off what we turned on" behavior. For `auto_tag_fan`, a
+  confirmed transition of the fan to `off` (not from `unknown`/`unavailable`,
+  with all configured fan targets off) immediately clears `auto_tag_fan` and
+  cancels an active `fan_runon_timer` (v3.7.2+), so a fan turned off manually
+  while occupied or during run-on and then turned back on by hand is not
+  turned off at vacancy. Leaving `auto_tag_fan` empty preserves legacy
+  behaviour.
 - **Hook script payload (v3.1.0+, updated v3.3.0)** — when `lights_on_script` or
   `lights_off_script` is configured, `script.turn_on` passes `variables:` with
   WITB's resolved targets and profile settings (`lights`, `brightness_pct`,

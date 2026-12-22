@@ -5,6 +5,25 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.7.2] — 2026-12-21 — Clear fan ownership tag on confirmed fan-off
+
+### Fixed
+- **`witb_plus_actions_lights_fan.yaml` 3.7.2:** Added a `fan_off` trigger
+  (covering both `fan_switches` and `fan_entity`, enabled only when
+  `auto_tag_fan` and the corresponding fan target are configured) gated in the
+  top-level `conditions:` block so it only runs—and only interrupts an
+  in-flight run under `mode: restart`—when `auto_tag_fan` is `on`, every
+  configured fan target is off (`not fan_currently_on`), and the transition was
+  not from `unknown` or `unavailable`.
+- When triggered, the `fan_off` branch clears `auto_tag_fan` and cancels
+  `fan_runon_timer` if active, so turning a WITB-started fan off manually (while
+  occupied or during run-on) and then turning it back on by hand leaves it on
+  through vacancy instead of letting run-on shut it off.
+- Automations with empty `fan_entity`, `fan_switches`, or `auto_tag_fan`
+  continue to validate and keep legacy behaviour unchanged.
+
+---
+
 ## [3.7.1] — 2026-12-21 — Apply `fan_claim_if_already_on` to `fan_switches` (#99)
 
 ### Fixed
