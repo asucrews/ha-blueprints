@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/hair_ceiling_fan_remote_sync/v1/hair_ceiling_fan_remote_sync.yaml
   author: asucrews
-  name: HAIR Ceiling Fan Remote Sync (1.1.0)
+  name: HAIR Ceiling Fan Remote Sync (1.2.0)
   description: |
-    Version: 1.1.0 — see CHANGELOG_hair_ceiling_fan_remote_sync.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_hair_ceiling_fan_remote_sync.md for full version history.
 
     Synchronizes Home Assistant ceiling fan and optional fan-light helper
     entities when HAIR (Home Assistant IR/RF) fires a `single_press` event from
@@ -17,7 +17,8 @@ blueprint:
         `not_to: [unavailable, unknown]`) on the fan button `event` entities
         (power and direction accept one entity or a list, so remotes with a
         separate code per fan speed can list every variant) and the optional
-        light button `event` entity (disabled via `enabled:` when left empty).
+        light button `event` lists (power, brightness up, brightness down,
+        color — each disabled via `enabled:` when left empty).
       • Filters out attribute-only updates, startup restores, and non-`single_press`
         events (`trigger.to_state.attributes.get('event_type') == 'single_press'`).
       • `fan_power`: toggles `fan_state_helper` (guarded by `has_value()`). It
@@ -30,14 +31,21 @@ blueprint:
         sets speed, whichever direction event fired.
       • `light_power` (optional): toggles `light_brightness_helper` between `0`
         and `100` when configured and numeric.
+      • `light_up` / `light_down` (optional): steps `light_level_helper` by
+        +1 or -1, clamped to `1..light_levels` (default `15`), whether the
+        light is on or off. Never touches fan helpers.
+      • `light_color` (optional): cycles `light_color_helper` forward
+        `1 -> ... -> light_colors -> 1` (default `3`), whether the light is on
+        or off. Never touches fan helpers.
       • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
         handheld button presses are applied in order without dropping or racing.
 
     KNOWN LIMITS
-      • Helper-tracked toggles (`fan_power`, `fan_direction`, `light_power`) can
-        get out of step with the physical fan if an RF press is missed by the
-        receiver; speed buttons 1–6 always resynchronize state, percentage, and
-        preset.
+      • Helper-tracked toggles and steps (`fan_power`, `fan_direction`,
+        `light_power`, `light_up`, `light_down`, `light_color`) can get out of
+        step with the physical fan or light if an RF press is missed by the
+        receiver; speed buttons 1–6 always resynchronize fan state, percentage,
+        and preset.
       • A manual Run from the UI does nothing because the condition rejects runs
         without valid `trigger.from_state` / `trigger.to_state` state changes.
       • No restart or reload recovery is needed because this blueprint has no
@@ -165,30 +173,113 @@ blueprint:
     light_sync:
       name: Light Sync (optional)
       icon: mdi:ceiling-fan-light
-      description: Optional HAIR event entity and brightness helper for the fan light.
+      description: >
+        Optional HAIR event entities and helpers for the fan light (power,
+        brightness up/down, and color temperature). Each event input accepts a
+        list of per-speed events or a single event entity.
       collapsed: true
       input:
         light_power_event:
-          name: Light power button event (optional)
+          name: Light power button event(s) (optional)
           description: >
-            Optional HAIR event entity for the handheld remote light power
-            button. Leave empty (`[]`) to disable light sync.
+            Optional HAIR event entity (or entities) for the handheld remote
+            light power button. Select every per-speed light on event when the
+            remote sends a different code for each speed. Leave empty (`[]`) to
+            disable light power sync.
           default: []
           selector:
             entity:
               domain: event
-              multiple: false
+              multiple: true
+
+        light_up_event:
+          name: Light brightness up button event(s) (optional)
+          description: >
+            Optional HAIR event entity (or entities) for the handheld remote
+            light brightness up button. Leave empty (`[]`) to disable.
+          default: []
+          selector:
+            entity:
+              domain: event
+              multiple: true
+
+        light_down_event:
+          name: Light brightness down button event(s) (optional)
+          description: >
+            Optional HAIR event entity (or entities) for the handheld remote
+            light brightness down button. Leave empty (`[]`) to disable.
+          default: []
+          selector:
+            entity:
+              domain: event
+              multiple: true
+
+        light_color_event:
+          name: Light color button event(s) (optional)
+          description: >
+            Optional HAIR event entity (or entities) for the handheld remote
+            light color temperature button. Leave empty (`[]`) to disable.
+          default: []
+          selector:
+            entity:
+              domain: event
+              multiple: true
 
         light_brightness_helper:
           name: Light brightness helper (optional)
           description: >
             Optional `input_number` helper toggled between `0` and `100` on
-            light power presses. Leave empty to skip light brightness updates.
+            light power presses. Leave empty to skip light power updates.
           default: ""
           selector:
             entity:
               domain: input_number
               multiple: false
+
+        light_level_helper:
+          name: Light level helper (optional)
+          description: >
+            Optional `input_number` helper stepped between `1` and
+            `light_levels` on brightness up/down presses. Leave empty to skip
+            level tracking.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+        light_color_helper:
+          name: Light color helper (optional)
+          description: >
+            Optional `input_number` helper cycled `1 -> ... -> light_colors -> 1`
+            on color presses. Leave empty to skip color tracking.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+        light_levels:
+          name: Light brightness levels (optional)
+          description: Maximum brightness level for clamped up/down stepping (`1..light_levels`).
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: box
+
+        light_colors:
+          name: Light color count (optional)
+          description: Number of color temperatures cycled by the Color button (`1..light_colors`).
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 20
+              step: 1
+              mode: box
 
 # queued so rapid handheld button presses update helpers in order without dropping or racing.
 mode: queued
@@ -197,6 +288,9 @@ max_exceeded: silent
 
 trigger_variables:
   light_power_event_tv: !input light_power_event
+  light_up_event_tv: !input light_up_event
+  light_down_event_tv: !input light_down_event
+  light_color_event_tv: !input light_color_event
 
 variables:
   fan_state_helper: !input fan_state_helper
@@ -204,6 +298,10 @@ variables:
   fan_speed_preset_helper: !input fan_speed_preset_helper
   fan_direction_helper: !input fan_direction_helper
   light_brightness_helper: !input light_brightness_helper
+  light_level_helper: !input light_level_helper
+  light_color_helper: !input light_color_helper
+  light_levels: !input light_levels
+  light_colors: !input light_colors
 
 triggers:
   - trigger: state
@@ -280,6 +378,51 @@ triggers:
              and (light_power_event_tv | select('string') | map('trim')
                   | reject('eq', '') | list | length > 0)) }}
     entity_id: !input light_power_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: light_up
+    enabled: >-
+      {{ (light_up_event_tv is string
+          and (light_up_event_tv | trim | length > 0))
+         or (light_up_event_tv is iterable
+             and light_up_event_tv is not string
+             and (light_up_event_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+    entity_id: !input light_up_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: light_down
+    enabled: >-
+      {{ (light_down_event_tv is string
+          and (light_down_event_tv | trim | length > 0))
+         or (light_down_event_tv is iterable
+             and light_down_event_tv is not string
+             and (light_down_event_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+    entity_id: !input light_down_event
+    not_from: unavailable
+    not_to:
+      - unavailable
+      - unknown
+
+  - trigger: state
+    id: light_color
+    enabled: >-
+      {{ (light_color_event_tv is string
+          and (light_color_event_tv | trim | length > 0))
+         or (light_color_event_tv is iterable
+             and light_color_event_tv is not string
+             and (light_color_event_tv | select('string') | map('trim')
+                  | reject('eq', '') | list | length > 0)) }}
+    entity_id: !input light_color_event
     not_from: unavailable
     not_to:
       - unavailable
@@ -370,3 +513,48 @@ actions:
                   entity_id: "{{ light_brightness_helper | trim }}"
                 data:
                   value: "{{ 0 if states(light_brightness_helper | trim) | float(0) > 0 else 100 }}"
+
+      - conditions:
+          - condition: trigger
+            id:
+              - light_up
+              - light_down
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ light_level_helper is string
+                     and (light_level_helper | trim != '')
+                     and has_value(light_level_helper | trim)
+                     and is_number(states(light_level_helper | trim)) }}
+            then:
+              - variables:
+                  _lvl_max: "{{ [light_levels | default(15, true) | int(15), 1] | max }}"
+                  _lvl_cur: "{{ [[states(light_level_helper | trim) | float(1) | round(0) | int, 1] | max, _lvl_max] | min }}"
+                  _lvl_step: "{{ 1 if trigger.id == 'light_up' else -1 }}"
+              - action: input_number.set_value
+                target:
+                  entity_id: "{{ light_level_helper | trim }}"
+                data:
+                  value: "{{ [[_lvl_cur + _lvl_step, 1] | max, _lvl_max] | min }}"
+
+      - conditions:
+          - condition: trigger
+            id: light_color
+        sequence:
+          - if:
+              - condition: template
+                value_template: >-
+                  {{ light_color_helper is string
+                     and (light_color_helper | trim != '')
+                     and has_value(light_color_helper | trim)
+                     and is_number(states(light_color_helper | trim)) }}
+            then:
+              - variables:
+                  _clr_max: "{{ [light_colors | default(3, true) | int(3), 1] | max }}"
+                  _clr_cur: "{{ [[states(light_color_helper | trim) | float(1) | round(0) | int, 1] | max, _clr_max] | min }}"
+              - action: input_number.set_value
+                target:
+                  entity_id: "{{ light_color_helper | trim }}"
+                data:
+                  value: "{{ (_clr_cur % _clr_max) + 1 }}"

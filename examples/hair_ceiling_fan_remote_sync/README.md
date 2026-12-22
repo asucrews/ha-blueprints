@@ -5,8 +5,8 @@ Blueprint source:
 
 Files:
 - `living_room_automation.yaml` — generic automation instance syncing 6-speed ceiling fan and light helpers from HAIR handheld remote `event` entities.
-- `per_speed_automation.yaml` — generic instance for a remote with a different Power and Direction code per fan speed (lists of `fan_power_event` / `fan_direction_event`).
+- `per_speed_automation.yaml` — generic instance for a remote with per-speed codes on both fan and light buttons (`fan_power_event`, `fan_direction_event`, `light_power_event`, `light_up_event`, `light_down_event`, `light_color_event`, plus `light_level_helper` and `light_color_helper`).
 
 How to use:
-1. Copy `living_room_automation.yaml` into a Home Assistant package or `automations.yaml`.
-2. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs with your HAIR `event` entities and ceiling fan helpers (omit or leave `light_power_event: []` and `light_brightness_helper: ""` if not syncing a light).
+1. Copy `living_room_automation.yaml` (or `per_speed_automation.yaml`) into a Home Assistant package or `automations.yaml`.
+2. Update `use_blueprint.path` (replace the whole path with the installed one, e.g. `asucrews/<filename>.yaml` after a standard GitHub import) and replace the placeholder entity IDs with your HAIR `event` entities and ceiling fan/light helpers (leave any unused light event inputs as `[]` and helper inputs as `""`).

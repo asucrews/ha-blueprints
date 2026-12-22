@@ -2,9 +2,10 @@
   alias: "Example Room Ceiling Fan Remote Sync (HAIR)"
   description: >
     Example HAIR handheld remote sync automation for a remote that sends a
-    different Power and Direction code for each fan speed. Any listed power
-    event toggles the fan state and any listed direction event flips the
-    direction; neither sets the speed. No RF is sent.
+    different Power, Direction, and Light code for each fan speed. Any listed
+    fan power event toggles fan state; any listed fan direction event flips
+    direction; light events toggle light on/off, step brightness level, and
+    cycle color temperature without touching fan helpers. No RF is sent.
   use_blueprint:
     # Replace the WHOLE path with the installed path of this blueprint (for a standard
     # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
@@ -36,5 +37,36 @@
       fan_speed_preset_helper: input_select.example_room_ceiling_fan_speed_preset
       fan_direction_helper: input_select.example_room_ceiling_fan_direction
 
-      light_power_event: event.example_room_ceiling_fan_light_remote_on_button
+      light_power_event:
+        - event.example_room_ceiling_fan_light_remote_on_1_button
+        - event.example_room_ceiling_fan_light_remote_on_2_button
+        - event.example_room_ceiling_fan_light_remote_on_3_button
+        - event.example_room_ceiling_fan_light_remote_on_4_button
+        - event.example_room_ceiling_fan_light_remote_on_5_button
+        - event.example_room_ceiling_fan_light_remote_on_6_button
+      light_up_event:
+        - event.example_room_ceiling_fan_light_remote_brightness_up_1_button
+        - event.example_room_ceiling_fan_light_remote_brightness_up_2_button
+        - event.example_room_ceiling_fan_light_remote_brightness_up_3_button
+        - event.example_room_ceiling_fan_light_remote_brightness_up_4_button
+        - event.example_room_ceiling_fan_light_remote_brightness_up_5_button
+        - event.example_room_ceiling_fan_light_remote_brightness_up_6_button
+      light_down_event:
+        - event.example_room_ceiling_fan_light_remote_brightness_down_1_button
+        - event.example_room_ceiling_fan_light_remote_brightness_down_2_button
+        - event.example_room_ceiling_fan_light_remote_brightness_down_3_button
+        - event.example_room_ceiling_fan_light_remote_brightness_down_4_button
+        - event.example_room_ceiling_fan_light_remote_brightness_down_5_button
+        - event.example_room_ceiling_fan_light_remote_brightness_down_6_button
+      light_color_event:
+        - event.example_room_ceiling_fan_light_remote_color_1_button
+        - event.example_room_ceiling_fan_light_remote_color_2_button
+        - event.example_room_ceiling_fan_light_remote_color_3_button
+        - event.example_room_ceiling_fan_light_remote_color_4_button
+        - event.example_room_ceiling_fan_light_remote_color_5_button
+        - event.example_room_ceiling_fan_light_remote_color_6_button
       light_brightness_helper: input_number.example_room_ceiling_fan_light_brightness
+      light_level_helper: input_number.example_room_ceiling_fan_light_level
+      light_color_helper: input_number.example_room_ceiling_fan_light_color
+      light_levels: 15
+      light_colors: 3
