@@ -4,44 +4,67 @@ blueprint:
   domain: script
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/hair_ceiling_fan_send/v1/hair_ceiling_fan_send.yaml
   author: asucrews
-  name: HAIR Ceiling Fan Send (1.1.0)
+  name: HAIR Ceiling Fan Send (1.2.0)
   description: |
-    Version: 1.1.0 — see CHANGELOG_hair_ceiling_fan_send.md for full version history.
+    Version: 1.2.0 — see CHANGELOG_hair_ceiling_fan_send.md for full version history.
 
-    Sends a HAIR (Home Assistant IR/RF) ceiling fan or fan-light button press on
-    the main RF transmitter, falling back to an optional backup transmitter when
-    the main board is offline or has no button configured for that command, or
-    notifies and returns `{sent: false, remote: null, speed: null}` when neither
-    can send. Remotes whose Power and Direction codes differ per fan speed are
-    supported through optional per-speed button inputs.
+    Sends HAIR (Home Assistant IR/RF) ceiling fan or fan-light button presses
+    on the main RF transmitter, falling back to an optional backup transmitter
+    when the main board is offline or has no button configured for that command,
+    or notifies and returns `{sent: false, remote: null, speed: null, presses: 0}`
+    when neither can send. Supports per-speed Power, Direction, and Light
+    codes, single-step light adjustments, and multi-press brightness level /
+    color temperature stepping with helper tracking.
 
     HOW IT WORKS
-      • Accepts `command` (`power`, `speed_1`..`speed_6`, `direction`, `light_on`)
-        and an optional `label` for failure notifications.
+      • Accepts `command` (`power`, `speed_1`..`speed_6`, `direction`, `light_on`,
+        `light_up`, `light_down`, `light_color`, `light_set_level`,
+        `light_set_color`), optional `level` / `color`, and optional `label` for
+        failure notifications.
       • Evaluates board readiness in order: main first, then optional backup. A
         board is ready only when its status `binary_sensor` is `'on'` AND a
         button entity is configured for the requested command.
-      • Per-speed Power and Direction: when any `*_power_N_button` (or
-        `*_direction_N_button`) is set on a board, that board's `power` (or
-        `direction`) command uses variant N only, where N is the state of
+      • Per-speed Power, Direction, and Light codes: when any `*_N_button`
+        variant is set on a board for a command, that board picks variant N from
         `speed_helper` (`1`..`6`) or `fallback_speed` when the helper is `off`,
-        `unknown`, `unavailable`, or not set. A board with no variants set uses
-        its single `*_power_button` / `*_direction_button`, as in 1.0.x. A
-        missing variant is never replaced by another speed's code or by the
-        single button; the board is simply not ready for that command.
-      • When a board is ready, presses its button via `button.press` and stops
-        with response `{sent: true, remote: "main"|"backup", speed: N}`.
+        `unknown`, `unavailable`, or not set. For `power` and `direction`, a
+        missing variant is never replaced by the single button or another speed.
+        For `light_on`, an empty per-speed variant falls back to the board's
+        single `*_light_button`. `light_up`, `light_down`, and `light_color`
+        use per-speed buttons only (no single-button fallback).
+      • Single-press light commands (`light_up`, `light_down`, `light_color`)
+        send one press and step `light_level_helper` (clamped `1..levels`) or
+        cycle `light_color_helper` (`1 -> ... -> colors -> 1`) when the helper
+        is configured and valid. If the helper is empty or unavailable, they
+        still press once without updating the helper.
+      • Multi-press light commands (`light_set_level`, `light_set_color`)
+        require a configured, valid helper and target field (`level` or
+        `color`). Level presses `|target - current|` times (`light_up` or
+        `light_down`, clamped `1..levels`); color presses `(target - current)
+        mod colors` times (`light_color`, forward only). Delays `press_gap` ms
+        between presses, re-checks board readiness before each press, updates
+        the helper after each sent press, and stops on the first failed send.
+        If already at the target (`0` presses needed), returns
+        `{sent: true, remote: null, speed: null, presses: 0}` without pressing.
+      • When a single-press command succeeds, returns
+        `{sent: true, remote: "main"|"backup", speed: N|null, presses: 1}`.
         `speed` is N for `power` and `direction`, the number for `speed_N`, and
-        null for `light_on`.
-      • When the command is unknown or no ready board exists, creates a
-        persistent notification, optionally sends `notify.send_message` to
-        `notify_entity`, and stops with `{sent: false, remote: null, speed: null}`.
+        null for all light commands.
+      • When the command is invalid, a required helper/field is missing, or a
+        send cannot proceed, creates a persistent notification, optionally sends
+        `notify.send_message` to `notify_entity`, and stops with
+        `{sent: false, remote: null, speed: null, presses: <sent_so_far>}`.
       • Runs in `mode: queued` (`max: 20`, `max_exceeded: silent`) so rapid
         fan/light commands execute in order without dropping or overlapping.
 
     FIELDS
       • `command` (required): one of `power`, `speed_1`..`speed_6`,
-        `direction`, `light_on`.
+        `direction`, `light_on`, `light_up`, `light_down`, `light_color`,
+        `light_set_level`, `light_set_color`.
+      • `level` (optional): target brightness level (`1..levels`) for
+        `light_set_level`.
+      • `color` (optional): target color index (`1..colors`) for
+        `light_set_color`.
       • `label` (optional): caller context shown in failure messages; falls back
         to `<fan_name>: <command>` when omitted.
 
@@ -49,8 +72,8 @@ blueprint:
       • Only checks the transmitter `binary_sensor` state (`'on'`) and whether a
         button entity is configured — it cannot verify RF reception by the fan.
       • If `notify_entity` is unavailable when a send fails, `notify.send_message`
-        is marked `continue_on_error: true` so `{sent: false, remote: null, speed: null}`
-        is still returned to the caller.
+        is marked `continue_on_error: true` so `{sent: false, ...}` is still
+        returned to the caller.
       • The handheld remote's own speed is not visible to Home Assistant; N comes
         from `speed_helper`, which should track the speed Home Assistant last set.
   input:
@@ -135,14 +158,83 @@ blueprint:
         fallback_speed:
           name: Fallback speed
           description: >
-            Speed (1-6) used to pick the per-speed Power and Direction button
-            when `speed_helper` is empty or not `1`..`6`.
+            Speed (1-6) used to pick the per-speed Power, Direction, and Light
+            button when `speed_helper` is empty or not `1`..`6`.
           default: 1
           selector:
             number:
               min: 1
               max: 6
               step: 1
+              mode: box
+
+    light_settings:
+      name: Light Brightness & Color (optional)
+      icon: mdi:ceiling-fan-light
+      description: >
+        Optional helpers and stepping settings for light brightness levels and
+        color temperatures (`light_up`, `light_down`, `light_color`,
+        `light_set_level`, `light_set_color`).
+      collapsed: true
+      input:
+        light_level_helper:
+          name: Light level helper (optional)
+          description: >
+            Optional `input_number` tracking the current light brightness level
+            (`1..levels`). Required for `light_set_level`; updated on
+            `light_up`, `light_down`, and `light_set_level` when valid. Leave
+            empty to skip level tracking.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+        light_color_helper:
+          name: Light color helper (optional)
+          description: >
+            Optional `input_number` tracking the current light color index
+            (`1..colors`). Required for `light_set_color`; updated on
+            `light_color` and `light_set_color` when valid. Leave empty to
+            skip color tracking.
+          default: ""
+          selector:
+            entity:
+              domain: input_number
+              multiple: false
+
+        levels:
+          name: Light brightness levels
+          description: Number of brightness steps supported by the fan light (1..levels).
+          default: 15
+          selector:
+            number:
+              min: 1
+              max: 100
+              step: 1
+              mode: box
+
+        colors:
+          name: Light color count
+          description: Number of color temperatures cycled by the Color button (1..colors).
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 20
+              step: 1
+              mode: box
+
+        press_gap:
+          name: Light multi-press gap
+          description: Delay between consecutive RF button presses during `light_set_level` and `light_set_color`.
+          default: 600
+          selector:
+            number:
+              min: 0
+              max: 10000
+              step: 1
+              unit_of_measurement: ms
               mode: box
 
     main_buttons:
@@ -369,6 +461,232 @@ blueprint:
           description: >
             Optional button entity for fan direction when the fan is at speed 6
             on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+    main_light_variants:
+      name: "Main Transmitter: per-speed light codes (optional)"
+      icon: mdi:ceiling-fan-light
+      description: >
+        Optional per-speed Light On, Brightness Up, Brightness Down, and Color
+        buttons on the main transmitter, for remotes that include the current
+        fan speed in light frames. Empty Light On variants fall back to
+        `main_light_button`.
+      collapsed: true
+      input:
+        main_light_on_1_button:
+          name: Main light on 1 button (optional)
+          description: Optional button entity for light power at speed 1 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_on_2_button:
+          name: Main light on 2 button (optional)
+          description: Optional button entity for light power at speed 2 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_on_3_button:
+          name: Main light on 3 button (optional)
+          description: Optional button entity for light power at speed 3 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_on_4_button:
+          name: Main light on 4 button (optional)
+          description: Optional button entity for light power at speed 4 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_on_5_button:
+          name: Main light on 5 button (optional)
+          description: Optional button entity for light power at speed 5 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_on_6_button:
+          name: Main light on 6 button (optional)
+          description: Optional button entity for light power at speed 6 on the main transmitter. Falls back to `main_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_1_button:
+          name: Main light brightness up 1 button (optional)
+          description: Optional button entity for light brightness up at speed 1 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_2_button:
+          name: Main light brightness up 2 button (optional)
+          description: Optional button entity for light brightness up at speed 2 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_3_button:
+          name: Main light brightness up 3 button (optional)
+          description: Optional button entity for light brightness up at speed 3 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_4_button:
+          name: Main light brightness up 4 button (optional)
+          description: Optional button entity for light brightness up at speed 4 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_5_button:
+          name: Main light brightness up 5 button (optional)
+          description: Optional button entity for light brightness up at speed 5 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_up_6_button:
+          name: Main light brightness up 6 button (optional)
+          description: Optional button entity for light brightness up at speed 6 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_1_button:
+          name: Main light brightness down 1 button (optional)
+          description: Optional button entity for light brightness down at speed 1 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_2_button:
+          name: Main light brightness down 2 button (optional)
+          description: Optional button entity for light brightness down at speed 2 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_3_button:
+          name: Main light brightness down 3 button (optional)
+          description: Optional button entity for light brightness down at speed 3 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_4_button:
+          name: Main light brightness down 4 button (optional)
+          description: Optional button entity for light brightness down at speed 4 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_5_button:
+          name: Main light brightness down 5 button (optional)
+          description: Optional button entity for light brightness down at speed 5 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_down_6_button:
+          name: Main light brightness down 6 button (optional)
+          description: Optional button entity for light brightness down at speed 6 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_1_button:
+          name: Main light color 1 button (optional)
+          description: Optional button entity for light color temperature at speed 1 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_2_button:
+          name: Main light color 2 button (optional)
+          description: Optional button entity for light color temperature at speed 2 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_3_button:
+          name: Main light color 3 button (optional)
+          description: Optional button entity for light color temperature at speed 3 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_4_button:
+          name: Main light color 4 button (optional)
+          description: Optional button entity for light color temperature at speed 4 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_5_button:
+          name: Main light color 5 button (optional)
+          description: Optional button entity for light color temperature at speed 5 on the main transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        main_light_color_6_button:
+          name: Main light color 6 button (optional)
+          description: Optional button entity for light color temperature at speed 6 on the main transmitter. Leave empty if not used.
           default: ""
           selector:
             entity:
@@ -621,6 +939,232 @@ blueprint:
               domain: button
               multiple: false
 
+    backup_light_variants:
+      name: "Backup Transmitter: per-speed light codes (optional)"
+      icon: mdi:ceiling-fan-light
+      description: >
+        Optional per-speed Light On, Brightness Up, Brightness Down, and Color
+        buttons on the backup transmitter, for remotes that include the current
+        fan speed in light frames. Empty Light On variants fall back to
+        `backup_light_button`.
+      collapsed: true
+      input:
+        backup_light_on_1_button:
+          name: Backup light on 1 button (optional)
+          description: Optional button entity for light power at speed 1 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_on_2_button:
+          name: Backup light on 2 button (optional)
+          description: Optional button entity for light power at speed 2 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_on_3_button:
+          name: Backup light on 3 button (optional)
+          description: Optional button entity for light power at speed 3 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_on_4_button:
+          name: Backup light on 4 button (optional)
+          description: Optional button entity for light power at speed 4 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_on_5_button:
+          name: Backup light on 5 button (optional)
+          description: Optional button entity for light power at speed 5 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_on_6_button:
+          name: Backup light on 6 button (optional)
+          description: Optional button entity for light power at speed 6 on the backup transmitter. Falls back to `backup_light_button` when empty.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_1_button:
+          name: Backup light brightness up 1 button (optional)
+          description: Optional button entity for light brightness up at speed 1 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_2_button:
+          name: Backup light brightness up 2 button (optional)
+          description: Optional button entity for light brightness up at speed 2 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_3_button:
+          name: Backup light brightness up 3 button (optional)
+          description: Optional button entity for light brightness up at speed 3 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_4_button:
+          name: Backup light brightness up 4 button (optional)
+          description: Optional button entity for light brightness up at speed 4 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_5_button:
+          name: Backup light brightness up 5 button (optional)
+          description: Optional button entity for light brightness up at speed 5 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_up_6_button:
+          name: Backup light brightness up 6 button (optional)
+          description: Optional button entity for light brightness up at speed 6 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_1_button:
+          name: Backup light brightness down 1 button (optional)
+          description: Optional button entity for light brightness down at speed 1 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_2_button:
+          name: Backup light brightness down 2 button (optional)
+          description: Optional button entity for light brightness down at speed 2 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_3_button:
+          name: Backup light brightness down 3 button (optional)
+          description: Optional button entity for light brightness down at speed 3 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_4_button:
+          name: Backup light brightness down 4 button (optional)
+          description: Optional button entity for light brightness down at speed 4 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_5_button:
+          name: Backup light brightness down 5 button (optional)
+          description: Optional button entity for light brightness down at speed 5 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_down_6_button:
+          name: Backup light brightness down 6 button (optional)
+          description: Optional button entity for light brightness down at speed 6 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_1_button:
+          name: Backup light color 1 button (optional)
+          description: Optional button entity for light color temperature at speed 1 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_2_button:
+          name: Backup light color 2 button (optional)
+          description: Optional button entity for light color temperature at speed 2 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_3_button:
+          name: Backup light color 3 button (optional)
+          description: Optional button entity for light color temperature at speed 3 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_4_button:
+          name: Backup light color 4 button (optional)
+          description: Optional button entity for light color temperature at speed 4 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_5_button:
+          name: Backup light color 5 button (optional)
+          description: Optional button entity for light color temperature at speed 5 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
+        backup_light_color_6_button:
+          name: Backup light color 6 button (optional)
+          description: Optional button entity for light color temperature at speed 6 on the backup transmitter. Leave empty if not used.
+          default: ""
+          selector:
+            entity:
+              domain: button
+              multiple: false
+
 # queued so rapid fan/light calls press RF buttons in order without overlapping.
 mode: queued
 max: 20
@@ -629,7 +1173,7 @@ max_exceeded: silent
 fields:
   command:
     name: Command
-    description: Command key (power, speed_1..speed_6, direction, light_on).
+    description: Command key (power, speed_1..speed_6, direction, light_on, light_up, light_down, light_color, light_set_level, light_set_color).
     required: true
     selector:
       select:
@@ -643,6 +1187,31 @@ fields:
           - speed_6
           - direction
           - light_on
+          - light_up
+          - light_down
+          - light_color
+          - light_set_level
+          - light_set_color
+  level:
+    name: Level
+    description: Target brightness level (1..levels) for `light_set_level`.
+    required: false
+    selector:
+      number:
+        min: 1
+        max: 100
+        step: 1
+        mode: box
+  color:
+    name: Color
+    description: Target color index (1..colors) for `light_set_color`.
+    required: false
+    selector:
+      number:
+        min: 1
+        max: 20
+        step: 1
+        mode: box
   label:
     name: Label
     description: 'Context shown in failure notifications (e.g. "Living Room Ceiling Fan: set_percentage").'
@@ -661,6 +1230,11 @@ sequence:
       notify_entity: !input notify_entity
       speed_helper: !input speed_helper
       fallback_speed: !input fallback_speed
+      light_level_helper: !input light_level_helper
+      light_color_helper: !input light_color_helper
+      levels: !input levels
+      colors: !input colors
+      press_gap: !input press_gap
       buttons:
         power:
           main: !input main_power_button
@@ -689,42 +1263,123 @@ sequence:
         light_on:
           main: !input main_light_button
           backup: !input backup_light_button
+        light_up:
+          main: ""
+          backup: ""
+        light_down:
+          main: ""
+          backup: ""
+        light_color:
+          main: ""
+          backup: ""
       # Per-speed codes (index 0 = speed 1) for the commands that have them.
       variant_buttons:
         main:
           power:
-          - !input main_power_1_button
-          - !input main_power_2_button
-          - !input main_power_3_button
-          - !input main_power_4_button
-          - !input main_power_5_button
-          - !input main_power_6_button
+            - !input main_power_1_button
+            - !input main_power_2_button
+            - !input main_power_3_button
+            - !input main_power_4_button
+            - !input main_power_5_button
+            - !input main_power_6_button
           direction:
-          - !input main_direction_1_button
-          - !input main_direction_2_button
-          - !input main_direction_3_button
-          - !input main_direction_4_button
-          - !input main_direction_5_button
-          - !input main_direction_6_button
+            - !input main_direction_1_button
+            - !input main_direction_2_button
+            - !input main_direction_3_button
+            - !input main_direction_4_button
+            - !input main_direction_5_button
+            - !input main_direction_6_button
+          light_on:
+            - !input main_light_on_1_button
+            - !input main_light_on_2_button
+            - !input main_light_on_3_button
+            - !input main_light_on_4_button
+            - !input main_light_on_5_button
+            - !input main_light_on_6_button
+          light_up:
+            - !input main_light_up_1_button
+            - !input main_light_up_2_button
+            - !input main_light_up_3_button
+            - !input main_light_up_4_button
+            - !input main_light_up_5_button
+            - !input main_light_up_6_button
+          light_down:
+            - !input main_light_down_1_button
+            - !input main_light_down_2_button
+            - !input main_light_down_3_button
+            - !input main_light_down_4_button
+            - !input main_light_down_5_button
+            - !input main_light_down_6_button
+          light_color:
+            - !input main_light_color_1_button
+            - !input main_light_color_2_button
+            - !input main_light_color_3_button
+            - !input main_light_color_4_button
+            - !input main_light_color_5_button
+            - !input main_light_color_6_button
         backup:
           power:
-          - !input backup_power_1_button
-          - !input backup_power_2_button
-          - !input backup_power_3_button
-          - !input backup_power_4_button
-          - !input backup_power_5_button
-          - !input backup_power_6_button
+            - !input backup_power_1_button
+            - !input backup_power_2_button
+            - !input backup_power_3_button
+            - !input backup_power_4_button
+            - !input backup_power_5_button
+            - !input backup_power_6_button
           direction:
-          - !input backup_direction_1_button
-          - !input backup_direction_2_button
-          - !input backup_direction_3_button
-          - !input backup_direction_4_button
-          - !input backup_direction_5_button
-          - !input backup_direction_6_button
+            - !input backup_direction_1_button
+            - !input backup_direction_2_button
+            - !input backup_direction_3_button
+            - !input backup_direction_4_button
+            - !input backup_direction_5_button
+            - !input backup_direction_6_button
+          light_on:
+            - !input backup_light_on_1_button
+            - !input backup_light_on_2_button
+            - !input backup_light_on_3_button
+            - !input backup_light_on_4_button
+            - !input backup_light_on_5_button
+            - !input backup_light_on_6_button
+          light_up:
+            - !input backup_light_up_1_button
+            - !input backup_light_up_2_button
+            - !input backup_light_up_3_button
+            - !input backup_light_up_4_button
+            - !input backup_light_up_5_button
+            - !input backup_light_up_6_button
+          light_down:
+            - !input backup_light_down_1_button
+            - !input backup_light_down_2_button
+            - !input backup_light_down_3_button
+            - !input backup_light_down_4_button
+            - !input backup_light_down_5_button
+            - !input backup_light_down_6_button
+          light_color:
+            - !input backup_light_color_1_button
+            - !input backup_light_color_2_button
+            - !input backup_light_color_3_button
+            - !input backup_light_color_4_button
+            - !input backup_light_color_5_button
+            - !input backup_light_color_6_button
 
   - variables:
       command_key: "{{ command | default('', true) | string | trim }}"
-      command_valid: "{{ command_key in buttons }}"
+      single_commands:
+        - power
+        - speed_1
+        - speed_2
+        - speed_3
+        - speed_4
+        - speed_5
+        - speed_6
+        - direction
+        - light_on
+        - light_up
+        - light_down
+        - light_color
+      multi_commands:
+        - light_set_level
+        - light_set_color
+      command_valid: "{{ command_key in single_commands or command_key in multi_commands }}"
       fan_label: "{{ fan_name | default('', true) | string | trim }}"
       display_label: >-
         {%- if label | default('', true) | string | trim != '' -%}
@@ -737,110 +1392,247 @@ sequence:
       notification_title: "{{ (fan_label ~ ': command not sent') if fan_label != '' else 'Ceiling fan command not sent' }}"
       main_status_entity: "{{ main_remote_status | default('', true) | string | trim }}"
       backup_status_entity: "{{ backup_remote_status | default('', true) | string | trim }}"
-      main_online: "{{ main_status_entity != '' and is_state(main_status_entity, 'on') }}"
-      backup_online: "{{ backup_status_entity != '' and is_state(backup_status_entity, 'on') }}"
-      # Speed N for per-speed Power/Direction: the helper when it is 1..6, else the fallback.
       speed_helper_entity: "{{ speed_helper | default('', true) | string | trim }}"
-      speed_helper_state: "{{ states(speed_helper_entity) if speed_helper_entity != '' else '' }}"
       fallback_n: "{{ [[fallback_speed | int(1), 1] | max, 6] | min }}"
-      # The template engine turns "3" into an int, so compare as a string.
-      speed_n: "{{ (speed_helper_state | int(1)) if (speed_helper_state | string) in ['1', '2', '3', '4', '5', '6'] else fallback_n }}"
-      uses_variants_cmd: "{{ command_key in ['power', 'direction'] }}"
-      variant_label: "{{ command_key | capitalize ~ ' ' ~ speed_n }}"
-      main_single_btn: "{{ (buttons[command_key].main | default('', true) | string | trim) if command_valid else '' }}"
-      backup_single_btn: "{{ (buttons[command_key].backup | default('', true) | string | trim) if command_valid else '' }}"
+      level_helper_entity: "{{ light_level_helper | default('', true) | string | trim }}"
+      color_helper_entity: "{{ light_color_helper | default('', true) | string | trim }}"
+      max_levels: "{{ [levels | default(15, true) | int(15), 1] | max }}"
+      max_colors: "{{ [colors | default(3, true) | int(3), 1] | max }}"
+      press_gap_ms: "{{ [press_gap | default(600, true) | int(600), 0] | max }}"
+      level_helper_valid: "{{ level_helper_entity != '' and has_value(level_helper_entity) and is_number(states(level_helper_entity)) }}"
+      color_helper_valid: "{{ color_helper_entity != '' and has_value(color_helper_entity) and is_number(states(color_helper_entity)) }}"
+      raw_level_field: "{{ level if level is defined else none }}"
+      raw_color_field: "{{ color if color is defined else none }}"
+      level_field_valid: "{{ raw_level_field is not none and raw_level_field is not boolean and is_number(raw_level_field) }}"
+      color_field_valid: "{{ raw_color_field is not none and raw_color_field is not boolean and is_number(raw_color_field) }}"
+      current_level: "{{ [[states(level_helper_entity) | float(1) | round(0) | int, 1] | max, max_levels] | min if level_helper_valid else 0 }}"
+      target_level: "{{ [[raw_level_field | float(1) | round(0) | int, 1] | max, max_levels] | min if level_field_valid else 0 }}"
+      current_color: "{{ [[states(color_helper_entity) | float(1) | round(0) | int, 1] | max, max_colors] | min if color_helper_valid else 0 }}"
+      target_color: "{{ [[raw_color_field | float(1) | round(0) | int, 1] | max, max_colors] | min if color_field_valid else 0 }}"
+      pre_error: >-
+        {%- if not command_valid -%}
+          Unknown HAIR command "{{ command_key }}".
+        {%- elif command_key == 'light_set_level' and not level_helper_valid -%}
+          Light level helper is not configured or unavailable.
+        {%- elif command_key == 'light_set_level' and not level_field_valid -%}
+          Missing or invalid target level.
+        {%- elif command_key == 'light_set_color' and not color_helper_valid -%}
+          Light color helper is not configured or unavailable.
+        {%- elif command_key == 'light_set_color' and not color_field_valid -%}
+          Missing or invalid target color.
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
+
+  - variables:
+      presses_needed: >-
+        {%- if pre_error != '' -%}
+          0
+        {%- elif command_key == 'light_set_level' -%}
+          {{ (target_level - current_level) | abs }}
+        {%- elif command_key == 'light_set_color' -%}
+          {{ (target_color - current_color) % max_colors }}
+        {%- else -%}
+          1
+        {%- endif -%}
+      button_cmd: >-
+        {%- if pre_error != '' -%}
+          {{ '' }}
+        {%- elif command_key == 'light_set_level' -%}
+          {{ 'light_up' if target_level > current_level else ('light_down' if target_level < current_level else '') }}
+        {%- elif command_key == 'light_set_color' -%}
+          {{ 'light_color' if presses_needed > 0 else '' }}
+        {%- else -%}
+          {{ command_key }}
+        {%- endif -%}
+      level_step_dir: >-
+        {%- if button_cmd == 'light_up' -%}
+          1
+        {%- elif button_cmd == 'light_down' -%}
+          -1
+        {%- else -%}
+          0
+        {%- endif -%}
+      uses_variants_cmd: "{{ button_cmd in ['power', 'direction', 'light_on', 'light_up', 'light_down', 'light_color'] }}"
+      main_single_btn: "{{ (buttons[button_cmd].main | default('', true) | string | trim) if button_cmd in buttons else '' }}"
+      backup_single_btn: "{{ (buttons[button_cmd].backup | default('', true) | string | trim) if button_cmd in buttons else '' }}"
       main_variant_list: >-
-        {{ (variant_buttons.main[command_key] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
+        {{ (variant_buttons.main[button_cmd] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
       backup_variant_list: >-
-        {{ (variant_buttons.backup[command_key] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
+        {{ (variant_buttons.backup[button_cmd] | map('default', '', true) | map('string') | map('trim') | list) if uses_variants_cmd else [] }}
       main_has_variants: "{{ main_variant_list | reject('eq', '') | list | length > 0 }}"
       backup_has_variants: "{{ backup_variant_list | reject('eq', '') | list | length > 0 }}"
+      last_remote: null
 
-  - variables:
-      # Per board: if any variant is set, use variant N only (never the single button or another speed).
-      main_btn: "{{ (main_variant_list[speed_n - 1] if main_has_variants else main_single_btn) if command_valid else '' }}"
-      backup_btn: "{{ (backup_variant_list[speed_n - 1] if backup_has_variants else backup_single_btn) if command_valid else '' }}"
-      main_variant_missing: "{{ main_has_variants and main_btn == '' }}"
-      backup_variant_missing: "{{ backup_has_variants and backup_btn == '' }}"
-      main_ready: "{{ command_valid and main_online and main_btn != '' }}"
-      backup_ready: "{{ command_valid and backup_online and backup_btn != '' }}"
-      # Power/Direction report the speed used; speed_N its number; light and failures null.
-      response_speed: >-
-        {%- if uses_variants_cmd -%}
-          {{ speed_n }}
-        {%- elif command_key.startswith('speed_') -%}
-          {{ command_key.split('_')[-1] | int(0) }}
-        {%- else -%}
-          {{ none }}
-        {%- endif -%}
-
-  - variables:
-      selected_remote: >-
-        {%- if main_ready -%}
-          main
-        {%- elif backup_ready -%}
-          backup
-        {%- endif -%}
-      target_button: >-
-        {%- if selected_remote == 'main' -%}
-          {{ main_btn }}
-        {%- elif selected_remote == 'backup' -%}
-          {{ backup_btn }}
-        {%- endif -%}
-      failure_message: >-
-        {%- set m_name = (main_remote_name | default('', true) | string | trim) or 'Main remote' -%}
-        {%- set b_name = (backup_remote_name | default('', true) | string | trim) or 'Backup remote' -%}
-        {%- set candidates = [] -%}
-        {%- if main_btn != '' and main_status_entity != '' -%}
-          {%- set candidates = candidates + [m_name] -%}
-        {%- endif -%}
-        {%- if backup_btn != '' and backup_status_entity != '' -%}
-          {%- set candidates = candidates + [b_name] -%}
-        {%- endif -%}
-        {%- if not command_valid -%}
-          {{ display_label }} not sent. Unknown HAIR command "{{ command_key }}".
-        {%- elif candidates | length == 0 and (main_variant_missing or backup_variant_missing) -%}
-          {{ display_label }} not sent. No {{ variant_label }} button configured.
-        {%- elif candidates | length == 2 -%}
-          {{ display_label }} not sent. {{ candidates[0] }} and {{ candidates[1] }} are both offline.
-        {%- elif candidates | length == 1 -%}
-          {{ display_label }} not sent. {{ candidates[0] }} is offline.
-        {%- else -%}
-          {{ display_label }} not sent. No button and online transmitter configured for command "{{ command_key }}".
-        {%- endif -%}
-
-  - if: "{{ target_button == '' }}"
+  - if: "{{ pre_error != '' }}"
     then:
+      - variables:
+          pre_failure_message: "{{ display_label }} not sent. {{ pre_error }}"
       - action: persistent_notification.create
         data:
           title: "{{ notification_title }}"
-          message: "{{ failure_message }}"
+          message: "{{ pre_failure_message }}"
       - if: "{{ notify_entity | default('', true) | string | trim != '' }}"
         then:
-          # Still return {sent: false, remote: null, speed: null} if the notify target is unavailable.
+          # Still return {sent: false, remote: null, speed: null, presses: 0} if the notify target is unavailable.
           - action: notify.send_message
             continue_on_error: true
             target:
               entity_id: "{{ notify_entity | string | trim }}"
             data:
               title: "{{ notification_title }}"
-              message: "{{ failure_message }}"
+              message: "{{ pre_failure_message }}"
       - variables:
           rf_response:
             sent: false
             remote: null
             speed: null
-      - stop: "{{ failure_message }}"
+            presses: 0
+      - stop: "{{ pre_failure_message }}"
         response_variable: rf_response
 
-  - action: button.press
-    target:
-      entity_id: "{{ target_button }}"
+  - if: "{{ presses_needed == 0 }}"
+    then:
+      - variables:
+          rf_response:
+            sent: true
+            remote: null
+            speed: null
+            presses: 0
+      - stop: "Light already at target"
+        response_variable: rf_response
+
+  - repeat:
+      count: "{{ presses_needed }}"
+      sequence:
+        - if: "{{ not repeat.first and press_gap_ms > 0 }}"
+          then:
+            - delay:
+                milliseconds: "{{ press_gap_ms }}"
+
+        - variables:
+            main_online: "{{ main_status_entity != '' and is_state(main_status_entity, 'on') }}"
+            backup_online: "{{ backup_status_entity != '' and is_state(backup_status_entity, 'on') }}"
+            # Speed N for per-speed buttons: the helper when it is 1..6, else the fallback.
+            speed_helper_state: "{{ states(speed_helper_entity) if speed_helper_entity != '' else '' }}"
+            # The template engine turns "3" into an int, so compare as a string.
+            speed_n: "{{ (speed_helper_state | int(1)) if (speed_helper_state | string) in ['1', '2', '3', '4', '5', '6'] else fallback_n }}"
+            variant_label: "{{ button_cmd | replace('_', ' ') | capitalize ~ ' ' ~ speed_n }}"
+            # For light_on, empty per-speed variant falls back to single *_light_button; others never borrow.
+            main_btn: >-
+              {%- if button_cmd == 'light_on' -%}
+                {{ main_variant_list[speed_n - 1] if main_variant_list[speed_n - 1] != '' else main_single_btn }}
+              {%- elif uses_variants_cmd -%}
+                {{ main_variant_list[speed_n - 1] if main_has_variants else main_single_btn }}
+              {%- else -%}
+                {{ main_single_btn }}
+              {%- endif -%}
+            backup_btn: >-
+              {%- if button_cmd == 'light_on' -%}
+                {{ backup_variant_list[speed_n - 1] if backup_variant_list[speed_n - 1] != '' else backup_single_btn }}
+              {%- elif uses_variants_cmd -%}
+                {{ backup_variant_list[speed_n - 1] if backup_has_variants else backup_single_btn }}
+              {%- else -%}
+                {{ backup_single_btn }}
+              {%- endif -%}
+            main_variant_missing: "{{ main_has_variants and main_btn == '' }}"
+            backup_variant_missing: "{{ backup_has_variants and backup_btn == '' }}"
+            main_ready: "{{ main_online and main_btn != '' }}"
+            backup_ready: "{{ backup_online and backup_btn != '' }}"
+            selected_remote: >-
+              {%- if main_ready -%}
+                main
+              {%- elif backup_ready -%}
+                backup
+              {%- endif -%}
+            target_button: >-
+              {%- if selected_remote == 'main' -%}
+                {{ main_btn }}
+              {%- elif selected_remote == 'backup' -%}
+                {{ backup_btn }}
+              {%- endif -%}
+            failure_message: >-
+              {%- set m_name = (main_remote_name | default('', true) | string | trim) or 'Main remote' -%}
+              {%- set b_name = (backup_remote_name | default('', true) | string | trim) or 'Backup remote' -%}
+              {%- set candidates = [] -%}
+              {%- if main_btn != '' and main_status_entity != '' -%}
+                {%- set candidates = candidates + [m_name] -%}
+              {%- endif -%}
+              {%- if backup_btn != '' and backup_status_entity != '' -%}
+                {%- set candidates = candidates + [b_name] -%}
+              {%- endif -%}
+              {%- if candidates | length == 0 and (main_variant_missing or backup_variant_missing) -%}
+                {{ display_label }} not sent. No {{ variant_label }} button configured.
+              {%- elif candidates | length == 2 -%}
+                {{ display_label }} not sent. {{ candidates[0] }} and {{ candidates[1] }} are both offline.
+              {%- elif candidates | length == 1 -%}
+                {{ display_label }} not sent. {{ candidates[0] }} is offline.
+              {%- else -%}
+                {{ display_label }} not sent. No button and online transmitter configured for command "{{ button_cmd }}".
+              {%- endif -%}
+
+        - if: "{{ target_button == '' }}"
+          then:
+            - action: persistent_notification.create
+              data:
+                title: "{{ notification_title }}"
+                message: "{{ failure_message }}"
+            - if: "{{ notify_entity | default('', true) | string | trim != '' }}"
+              then:
+                # Still return {sent: false, remote: null, speed: null, presses: ...} if the notify target is unavailable.
+                - action: notify.send_message
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ notify_entity | string | trim }}"
+                  data:
+                    title: "{{ notification_title }}"
+                    message: "{{ failure_message }}"
+            - variables:
+                rf_response:
+                  sent: false
+                  remote: null
+                  speed: null
+                  presses: "{{ repeat.index - 1 }}"
+            - stop: "{{ failure_message }}"
+              response_variable: rf_response
+
+        - action: button.press
+          target:
+            entity_id: "{{ target_button }}"
+
+        - if: "{{ button_cmd in ['light_up', 'light_down'] and level_helper_valid }}"
+          then:
+            - action: input_number.set_value
+              target:
+                entity_id: "{{ level_helper_entity }}"
+              data:
+                value: "{{ [[current_level + (repeat.index * level_step_dir), 1] | max, max_levels] | min }}"
+
+        - if: "{{ button_cmd == 'light_color' and color_helper_valid }}"
+          then:
+            - action: input_number.set_value
+              target:
+                entity_id: "{{ color_helper_entity }}"
+              data:
+                value: "{{ ((current_color - 1 + repeat.index) % max_colors) + 1 }}"
+
+        - variables:
+            last_remote: "{{ selected_remote }}"
 
   - variables:
+      # Power/Direction report the speed used; speed_N its number; light commands null.
+      response_speed: >-
+        {%- if command_key in ['power', 'direction'] -%}
+          {{ (states(speed_helper_entity) | int(1)) if (speed_helper_entity != '' and (states(speed_helper_entity) | string) in ['1', '2', '3', '4', '5', '6']) else fallback_n }}
+        {%- elif command_key.startswith('speed_') -%}
+          {{ command_key.split('_')[-1] | int(0) }}
+        {%- else -%}
+          {{ none }}
+        {%- endif -%}
       rf_response:
         sent: true
-        remote: "{{ selected_remote }}"
+        remote: "{{ last_remote }}"
         speed: "{{ response_speed }}"
+        presses: "{{ presses_needed }}"
   - stop: "HAIR button pressed"
     response_variable: rf_response

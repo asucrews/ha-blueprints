@@ -50,7 +50,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
 | `witb_lights_off_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
-| `hair_ceiling_fan_send.yaml` | script | `v1.1.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
+| `hair_ceiling_fan_send.yaml` | script | `v1.2.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
 | `group_set_state.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_set_state.md`](./group_set_state.md) |
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
