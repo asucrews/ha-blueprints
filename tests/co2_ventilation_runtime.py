@@ -18,7 +18,7 @@ import time
 from homeassistant import core, loader
 from homeassistant.components.automation.config import AUTOMATION_BLUEPRINT_SCHEMA, PLATFORM_SCHEMA
 from homeassistant.components.blueprint.models import Blueprint, BlueprintInputs
-from homeassistant.const import __version__ as HA_VERSION
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED, __version__ as HA_VERSION
 from homeassistant.core import Context, State
 from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import condition as condition_helper, script as script_mod, trace as trace_mod, trigger as trigger_helper
@@ -3395,7 +3395,7 @@ async def main():
             sp_trig, r_spent_blk.calls, r_spent_blk.record,
         )
 
-    # ha_start when sensors closed < closed_for keeps x=1
+    # CV-W17: ha_start when all open sensors are currently not "on" (even < closed_for) clears x=0 immediately
     r_spent_short_off = await run(
         text,
         open_inputs(),
@@ -3405,7 +3405,9 @@ async def main():
             **{WIN_A: ("off", {}, None, now_ts - 60), WIN_B: ("off", {}, None, now_ts - 60)},
         ),
     )
-    assert r_spent_short_off.calls == [] and r_spent_short_off.record["x"] == 1, r_spent_short_off.record
+    assert sends(r_spent_short_off, FAN_A) == 0 and r_spent_short_off.record["x"] == 0, (
+        r_spent_short_off.calls, r_spent_short_off.record,
+    )
 
     # all_closed while idle clears x=0 -> then re-open starts
     r_spent_clear = await run(
@@ -3534,7 +3536,7 @@ async def main():
         )
         assert r_rec_ok.finals[FAN_A] == "on" and r_rec_ok.record["r"] == "open", (rec_trig, r_rec_ok.record)
 
-    # ha_start mid-run preserves r="open", refreshes `a`, and ha_start when closed >= closed_for stops as all_closed
+    # ha_start mid-run preserves r="open", refreshes `a`, and ha_start when all open sensors are closed stops as all_closed
     r_ha_open_mid = await run(
         text,
         open_inputs(),
@@ -3933,6 +3935,286 @@ async def main():
     )
     assert r_fc_keep_x.record["f"] == [FAN_B] and r_fc_keep_x.record["x"] == 1, r_fc_keep_x.record
     ok("CV-W7/W9: open-sensor runs work with hvac_fans and fan_change preserves x")
+
+    # 52. CV-W17: restart / reload / manual reconcile when all open sensors are not "on" vs any sensor "on"
+    now_ts = int(_real_now().timestamp())
+
+    async def run_e2e_open(bp_inputs, init_states, scenario_fn):
+        bp_text = text.replace("verify_settle_s: 5", "verify_settle_s: 0.05")
+        base_dt = _real_now(dt_util.UTC)
+        _clock[0] = (base_dt, 0.0, time.monotonic())
+        with tempfile.TemporaryDirectory(prefix="co2-w17-") as config:
+            hass = core.HomeAssistant(config)
+            core._hass.hass = hass
+            hass.config.time_zone = "UTC"
+            loader.async_setup(hass)
+            await trigger_helper.async_setup(hass)
+            boot_ts = fake_now().timestamp()
+            for entity_id, entry in init_states.items():
+                state, attrs, ctx = entry[:3]
+                ts = entry[3] if len(entry) > 3 and entry[3] is not None else boot_ts
+                hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=ts)
+            hass.states.async_set(THIS, "on", {"id": SLUG}, context=Context(id="w17-init"), timestamp=boot_ts)
+            await hass.async_block_till_done()
+
+            valid = expand(bp_text, bp_inputs)
+            actions = await async_validate_actions_config(hass, valid["actions"])
+            conditions = await condition_helper.async_validate_conditions_config(hass, valid.get("conditions", []))
+            triggers = await async_validate_trigger_config(hass, valid["triggers"])
+            trigger_vars = valid["trigger_variables"].async_render(hass, {}, limited=True)
+            cond_fn = await condition_helper.async_conditions_from_config(hass, conditions, None, "co2-w17")
+            script = Script(hass, actions, "co2-w17", "automation", script_mode=valid["mode"], max_runs=valid["max"])
+
+            rig = Rig(hass, lambda *a: False)
+            rig.register()
+            fired = []
+            tasks = []
+
+            async def dispatch(run_variables, context=None):
+                trigger_ctx = Context(parent_id=context.id if context is not None else None)
+                this_st = hass.states.get(THIS)
+                vars_rendered = valid["variables"].async_render(hass, {**trigger_vars, "this": this_st, **run_variables})
+                if not cond_fn(vars_rendered):
+                    return None
+                hass.states.async_set(THIS, "on", {"id": SLUG}, context=trigger_ctx, timestamp=fake_now().timestamp())
+                script_mod.script_stack_cv.set([])
+                return await script.async_run(vars_rendered, trigger_ctx)
+
+            async def on_ha_trigger(run_variables, context=None):
+                t = run_variables.get("trigger", {})
+                fired.append((t.get("id"), t.get("entity_id")))
+                tasks.append(hass.async_create_task(dispatch(run_variables, context)))
+
+            async def drain():
+                while tasks:
+                    batch = list(tasks)
+                    tasks.clear()
+                    await asyncio.gather(*batch)
+                await hass.async_block_till_done()
+
+            unsub = await async_initialize_triggers(
+                hass, triggers, on_ha_trigger, "automation", "co2-w17", lambda *a, **kw: None, variables=trigger_vars,
+            )
+            try:
+                await scenario_fn(hass, rig, fired, drain)
+            finally:
+                if unsub:
+                    unsub()
+                _clock[0] = None
+                await script.async_stop()
+                await hass.async_stop()
+
+    # 52a. Cold restart (last_changed = boot) with all sensors closed -> active open run stopped immediately + x cleared
+    boot_open_rec = {"f": [FAN_A], "o": [], "r": "open", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 6600, "n": 0, "x": 1}
+    r_boot_open_stop = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(
+            fan_a="on",  # default fan_ts=None -> last_changed = boot (now_ts), empty Context
+            fan_b="on",  # unowned -> must stay on
+            run_state=boot_open_rec,
+            **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)},  # last_changed = boot
+        ),
+    )
+    assert sends(r_boot_open_stop, FAN_A, "homeassistant.turn_off") == 1 and sends(r_boot_open_stop, FAN_B) == 0, r_boot_open_stop.calls
+    assert r_boot_open_stop.finals[FAN_A] == "off" and r_boot_open_stop.finals[FAN_B] == "on", r_boot_open_stop.finals
+    assert r_boot_open_stop.record["f"] == [] and r_boot_open_stop.record["x"] == 0, r_boot_open_stop.record
+    assert len(r_boot_open_stop.logbook) == 1 and "all_closed" in r_boot_open_stop.logbook[0]["message"], r_boot_open_stop.logbook
+
+    # Cold restart with active HVAC open run + all closed (last_changed = boot) -> resets thermostat and clears x
+    boot_hvac_open = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "open", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 6600, "n": 0, "x": 0}
+    r_boot_hvac_stop = await run(
+        text,
+        open_inputs(fans=[], hvac_fans=[CLIMATE_A, CLIMATE_B]),
+        trig("ha_start"),
+        states=base_states(
+            run_state=boot_hvac_open,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on"), WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)},
+        ),
+    )
+    assert r_boot_hvac_stop.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_boot_hvac_stop.final_attrs[CLIMATE_B]["fan_mode"] == "on", r_boot_hvac_stop.final_attrs
+    assert r_boot_hvac_stop.record["h"] == [] and r_boot_hvac_stop.record["x"] == 0, r_boot_hvac_stop.record
+
+    # 52b. E2E cold restart (EVENT_HOMEASSISTANT_STARTED): all_closed template does not fire at setup,
+    # ha_start clears x=1 when all sensors closed (last_changed = boot), and next opening after open_for starts
+    async def scenario_boot_x_clear_and_reopen(hass, rig, fired, drain):
+        await asyncio.sleep(0.05)
+        await drain()
+        assert fired == [], f"all_closed template trigger should not fire when already closed at boot: {fired}"
+        assert json.loads(hass.states.get(RUN_STATE).state)["x"] == 1
+
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await drain()
+        rec_after_boot = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and rec_after_boot["x"] == 0, (fired, rec_after_boot)
+        assert hass.states.get(FAN_A).state == "off" and rig.res.calls == [("input_text.set_value", RUN_STATE, json.dumps(rec_after_boot, separators=(",", ":")))], (
+            rig.res.calls,
+        )
+
+        # Next opening: must wait for open_for (0.12 s), then start
+        hass.states.async_set(WIN_A, "on", {}, timestamp=fake_now().timestamp())
+        await asyncio.sleep(0.05)
+        await drain()
+        assert hass.states.get(FAN_A).state == "off", "must not start before open_for"
+        await asyncio.sleep(0.12)
+        await drain()
+        rec_restarted = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("opened", WIN_A) in fired and hass.states.get(FAN_A).state == "on" and hass.states.get(FAN_B).state == "on", (
+            fired, hass.states.get(FAN_A).state, hass.states.get(FAN_B).state,
+        )
+        assert set(rec_restarted["f"]) == {FAN_A, FAN_B} and rec_restarted["r"] == "open" and rec_restarted["x"] == 0, rec_restarted
+
+    boot_spent_rec = {"f": [], "o": [], "r": "open", "s": now_ts - 7800, "a": now_ts - 7800, "u": now_ts - 600, "n": now_ts - 600, "x": 1}
+    await run_e2e_open(
+        open_inputs(open_for={"seconds": 0.12}, closed_for={"seconds": 300}),
+        base_states(fan_a="off", run_state=boot_spent_rec, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_boot_x_clear_and_reopen,
+    )
+
+    # E2E cold restart (EVENT_HOMEASSISTANT_STARTED) with active open run and all sensors closed at boot -> stops run + clears x
+    async def scenario_boot_active_stop(hass, rig, fired, drain):
+        hass.bus.async_fire(EVENT_HOMEASSISTANT_STARTED)
+        await drain()
+        rec_final = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and hass.states.get(FAN_A).state == "off", (fired, hass.states.get(FAN_A).state)
+        assert rec_final["f"] == [] and rec_final["x"] == 0, rec_final
+
+    await run_e2e_open(
+        open_inputs(open_for={"seconds": 0.12}, closed_for={"seconds": 300}),
+        base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_boot_active_stop,
+    )
+
+    # 52c. Restart with a sensor still "on" (last_changed = boot) -> keeps x=1 and keeps active open/co2 runs
+    r_boot_on_keep_open = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert sends(r_boot_on_keep_open, FAN_A) == 0 and r_boot_on_keep_open.finals[FAN_A] == "on", r_boot_on_keep_open.calls
+    assert r_boot_on_keep_open.record["f"] == [FAN_A] and r_boot_on_keep_open.record["r"] == "open", r_boot_on_keep_open.record
+    assert r_boot_on_keep_open.record["x"] == 1 and r_boot_on_keep_open.record["a"] >= now_ts, r_boot_on_keep_open.record
+
+    r_boot_on_keep_x = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(run_state=boot_spent_rec, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert r_boot_on_keep_x.calls == [] and r_boot_on_keep_x.record["x"] == 1, r_boot_on_keep_x.record
+
+    # Active CO2 run with x=1 on ha_start: all closed clears x without stopping CO2; sensor "on" keeps x=1
+    co2_boot_spent = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 200, "a": now_ts - 200, "u": now_ts + 1600, "n": 0, "x": 1}
+    r_boot_co2_clr = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True),
+        trig("ha_start"),
+        states=base_states(co2="1100", fan_a="on", run_state=co2_boot_spent, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert sends(r_boot_co2_clr, FAN_A) == 0 and r_boot_co2_clr.finals[FAN_A] == "on", r_boot_co2_clr.calls
+    assert r_boot_co2_clr.record["f"] == [FAN_A] and r_boot_co2_clr.record["r"] == "co2" and r_boot_co2_clr.record["x"] == 0, r_boot_co2_clr.record
+
+    r_boot_co2_keep = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True),
+        trig("ha_start"),
+        states=base_states(co2="1100", fan_a="on", run_state=co2_boot_spent, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert sends(r_boot_co2_keep, FAN_A) == 0 and r_boot_co2_keep.record["x"] == 1 and r_boot_co2_keep.record["r"] == "co2", r_boot_co2_keep.record
+
+    # 52d. E2E reload case (automation_reloaded event -> real HA trigger) + manual Run actions
+    async def scenario_reload_stop_and_clear(hass, rig, fired, drain):
+        hass.bus.async_fire("automation_reloaded", {})
+        await drain()
+        rec_final = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and hass.states.get(FAN_A).state == "off", (fired, hass.states.get(FAN_A).state)
+        assert rec_final["f"] == [] and rec_final["x"] == 0, rec_final
+
+    await run_e2e_open(
+        open_inputs(closed_for={"seconds": 300}),
+        base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_reload_stop_and_clear,
+    )
+
+    async def scenario_reload_clear_x(hass, rig, fired, drain):
+        hass.bus.async_fire("automation_reloaded", {})
+        await drain()
+        rec_final = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and rec_final["x"] == 0, (fired, rec_final)
+
+    await run_e2e_open(
+        open_inputs(closed_for={"seconds": 300}),
+        base_states(fan_a="off", run_state=boot_spent_rec, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_reload_clear_x,
+    )
+
+    async def scenario_reload_keep_on(hass, rig, fired, drain):
+        hass.bus.async_fire("automation_reloaded", {})
+        await drain()
+        rec_final = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and hass.states.get(FAN_A).state == "on", (fired, hass.states.get(FAN_A).state)
+        assert rec_final["f"] == [FAN_A] and rec_final["r"] == "open" and rec_final["x"] == 1, rec_final
+
+    await run_e2e_open(
+        open_inputs(closed_for={"seconds": 300}),
+        base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_reload_keep_on,
+    )
+
+    async def scenario_reload_keep_x(hass, rig, fired, drain):
+        hass.bus.async_fire("automation_reloaded", {})
+        await drain()
+        rec_final = json.loads(hass.states.get(RUN_STATE).state)
+        assert ("ha_start", None) in fired and rig.res.calls == [] and rec_final["x"] == 1, (fired, rig.res.calls, rec_final)
+
+    await run_e2e_open(
+        open_inputs(closed_for={"seconds": 300}),
+        base_states(fan_a="off", run_state=boot_spent_rec, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+        scenario_reload_keep_x,
+    )
+
+    # Manual Run actions: all closed stops active open run + clears x; sensor "on" keeps run + x
+    r_man_stop = await run(
+        text,
+        open_inputs(),
+        None,
+        states=base_states(fan_a="on", run_state=boot_open_rec, fan_ts=boot_open_rec["s"], **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert r_man_stop.finals[FAN_A] == "off" and r_man_stop.record["f"] == [] and r_man_stop.record["x"] == 0, r_man_stop.record
+
+    r_man_clr_x = await run(
+        text,
+        open_inputs(),
+        None,
+        states=base_states(run_state=boot_spent_rec, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert r_man_clr_x.record["x"] == 0, r_man_clr_x.record
+
+    r_man_keep = await run(
+        text,
+        open_inputs(),
+        None,
+        states=base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("on", {}, None), WIN_B: ("off", {}, None)}),
+        manual=True,
+        skip_conditions=True,
+    )
+    assert sends(r_man_keep, FAN_A) == 0 and r_man_keep.record["f"] == [FAN_A] and r_man_keep.record["x"] == 1, r_man_keep.record
+
+    # 52e. Unavailable/unknown open sensors count as not "on" on ha_start -> stop open run and clear x
+    r_boot_unav_stop = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(fan_a="on", run_state=boot_open_rec, **{WIN_A: ("unavailable", {}, None), WIN_B: ("unknown", {}, None)}),
+    )
+    assert r_boot_unav_stop.finals[FAN_A] == "off" and r_boot_unav_stop.record["f"] == [] and r_boot_unav_stop.record["x"] == 0, r_boot_unav_stop.record
+    ok("CV-W17: cold restart, reload, and manual reconcile clear x and stop open runs when all closed, and preserve when any sensor is on")
 
     print(f"{count} scenario groups passed")
 
