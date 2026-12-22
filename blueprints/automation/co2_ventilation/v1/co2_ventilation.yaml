@@ -96,13 +96,18 @@ blueprint:
         scheduled extends only add fans that fit and log any skipped fans.
       • 120 s actuation window guard: stop never turns off an owned fan whose
         current "on" state began more than `120 s` after the latest actuation
-        `a` (start, extend that turned fans on, or owned-fan `unavailable` →
-        `on` recovery; falls back to `s` for older records) unless that state's
-        context matches this automation's context. This protects a manual
-        restart after a failed drop write while still turning off fans added by
-        a late scheduled extend or recovering from `unavailable`. A foreign
-        `off` → `on` transition occurring within `120 s` of an actuation of
-        the active run is within the guard window.
+        `a` (start, extend that turned fans on, owned-fan `unavailable` → `on`
+        recovery, or `ha_start`/`automation_reloaded` refresh on active
+        non-expired runs; falls back to `s` for older records) unless that
+        state's context matches this automation's context. This protects a
+        manual restart after a failed drop write while still turning off fans
+        added by a late scheduled extend, recovering from `unavailable`, or
+        surviving a restart/reload (where HA recreates state with a new
+        `last_changed` and empty context). A foreign `off` → `on` transition
+        occurring within `120 s` of an actuation of the active run is within
+        the guard window, and a turn-on confirmation arriving more than `120 s`
+        after the last actuation `a` (with no restart) is skipped at stop with
+        a `system_log` warning.
       • Pending-off (`o`) recovery: fans that are `unavailable` at stop (or
         fail stop verify + retry) wait in `o` until they report `unavailable`
         → `on`, are seen `off`, or `ha_start` / `automation_reloaded` / manual
@@ -1257,6 +1262,99 @@ actions:
                 Stopped pending-off fan(s) ({{ trig_id }}, CO2 {{ co2_display }}): {{ po_turned_off | join(', ') }}
               entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
 
+  # 2c. On ha_start / automation_reloaded with an active non-expired run (f non-empty, now < u),
+  #     refresh `a` = now so HA's state recreation (resetting last_changed with empty context) does not trip the stop guard.
+  - if:
+      - condition: template
+        alias: HA start or automation reload with active non-expired run
+        value_template: "{{ trig_id == 'ha_start' and rec_active and rec_u > 0 and now_ts < rec_u }}"
+    then:
+      - variables:
+          ha_now_ts: "{{ as_timestamp(now()) | int }}"
+          ha_parsed: "{{ states(run_state_e) | from_json({}) }}"
+          ha_valid: "{{ ha_parsed is mapping }}"
+          ha_f: >-
+            {%- if ha_valid and ha_parsed.get('f') is iterable and ha_parsed.get('f') is not string and ha_parsed.get('f') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in ha_parsed.get('f', []) -%}
+                {%- if x is string and x in fans_list and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          ha_o: >-
+            {%- if ha_valid and ha_parsed.get('o') is iterable and ha_parsed.get('o') is not string and ha_parsed.get('o') is not mapping -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for x in ha_parsed.get('o', []) -%}
+                {%- if x is string and x in fans_list and x not in ha_f and x not in ns.out -%}
+                  {%- set ns.out = ns.out + [x] -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- else -%}
+              []
+            {%- endif -%}
+          ha_r: "{{ ha_parsed.get('r', '') | string if ha_valid else '' }}"
+          ha_s: "{{ ha_parsed.get('s', 0) | float(0) if ha_valid else 0 }}"
+          ha_u: "{{ ha_parsed.get('u', 0) | float(0) if ha_valid else 0 }}"
+          ha_n: "{{ ha_parsed.get('n', 0) | float(0) if ha_valid else 0 }}"
+          ha_rec: >-
+            {{ {'f': ha_f, 'o': ha_o, 'r': ha_r, 's': ha_s | int, 'a': ha_now_ts | int, 'u': ha_u | int, 'n': ha_n | int} }}
+      - if:
+          - condition: template
+            alias: Fresh record is active and non-expired
+            value_template: "{{ (ha_f | count > 0) and ha_u > 0 and now_ts < ha_u }}"
+        then:
+          - if:
+              - condition: template
+                alias: Refreshed record exceeds helper limit
+                value_template: "{{ ((ha_rec | to_json) | length) > (run_state_max | int) }}"
+            then:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) cannot persist actuation timestamp refresh on {{ trig_id }} for {{ run_state_e }}
+                    ({{ (ha_rec | to_json) | length }} chars exceeds {{ run_state_max }}-char limit).
+            else:
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ ha_rec | to_json }}"
+                continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Actuation refresh write mismatch; retry once
+                    value_template: "{{ states(run_state_e) != (ha_rec | to_json) }}"
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "{{ run_state_e }}"
+                    data:
+                      value: "{{ ha_rec | to_json }}"
+                    continue_on_error: true
+              - if:
+                  - condition: template
+                    alias: Actuation refresh write still failed after retry
+                    value_template: "{{ states(run_state_e) != (ha_rec | to_json) }}"
+                then:
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      logger: blueprints.co2_ventilation
+                      message: >-
+                        {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                        CO2 Ventilation ({{ who }}) failed to persist actuation timestamp refresh on {{ trig_id }} for {{ run_state_e }} after retry
+                        (state={{ states(run_state_e) }}).
+
   # 3. Stop path: turn off owned fans still "on" (guarding manual restarts after a + 120 s), keep unresolved in `o`, clear `f`, set `n`.
   - if:
       - condition: template
@@ -1264,6 +1362,14 @@ actions:
         value_template: "{{ stop_reason != '' }}"
     then:
       - variables:
+          stop_parsed: "{{ states(run_state_e) | from_json({}) }}"
+          stop_a: >-
+            {%- set raw_a = stop_parsed.get('a') if (stop_parsed is mapping) else none -%}
+            {%- if raw_a is not none and not (raw_a is boolean) and is_number(raw_a) and (raw_a | float(0)) > 0 -%}
+              {{ raw_a | float(0) }}
+            {%- else -%}
+              {{ rec_a | float(0) }}
+            {%- endif -%}
           stop_targets: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in rec_f -%}
@@ -1272,7 +1378,7 @@ actions:
                 {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                 {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
                 {%- set own_ctx = this_id != '' and ctx is not none and (ctx.id == this_id or ctx.parent_id == this_id) -%}
-                {%- set late_foreign = (rec_a > 0) and (lc > 0) and (lc > (rec_a + 120)) and (not own_ctx) -%}
+                {%- set late_foreign = (stop_a > 0) and (lc > 0) and (lc > (stop_a + 120)) and (not own_ctx) -%}
                 {%- if not late_foreign -%}
                   {%- set ns.out = ns.out + [e] -%}
                 {%- endif -%}
@@ -1292,7 +1398,7 @@ actions:
                 {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                 {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
                 {%- set own_ctx = this_id != '' and ctx is not none and (ctx.id == this_id or ctx.parent_id == this_id) -%}
-                {%- if (rec_a > 0) and (lc > 0) and (lc > (rec_a + 120)) and (not own_ctx) -%}
+                {%- if (stop_a > 0) and (lc > 0) and (lc > (stop_a + 120)) and (not own_ctx) -%}
                   {%- set ns.out = ns.out + [e] -%}
                 {%- endif -%}
               {%- endif -%}
@@ -1405,7 +1511,7 @@ actions:
             {{ ns.out }}
           stop_ts: "{{ as_timestamp(now()) | int }}"
           stop_rec: >-
-            {{ {'f': [], 'o': stop_new_o, 'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': (stop_ts + cooldown_s) | int} }}
+            {{ {'f': [], 'o': stop_new_o, 'r': rec_r, 's': rec_s | int, 'a': stop_a | int, 'u': rec_u | int, 'n': (stop_ts + cooldown_s) | int} }}
       - if:
           - condition: template
             alias: Unresolved fans remain after stop

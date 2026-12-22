@@ -333,6 +333,9 @@ async def run_triggers(text, bp_inputs, *, states, steps, offset_s=0.0):
                 elif kind == "set":
                     _, entity_id, state, attrs = step
                     hass.states.async_set(entity_id, state, attrs)
+                elif kind == "fire":
+                    _, event_type, event_data = step
+                    hass.bus.async_fire(event_type, event_data)
                 await hass.async_block_till_done()
             return fired
         finally:
@@ -603,7 +606,12 @@ async def main():
         trig("ha_start"),
         states=base_states(fan_a="on", run_state=rec_two, fan_ts=rec_two["s"]),
     )
-    assert r_live.calls == [] and r_live.finals[FAN_A] == "on", r_live.calls
+    assert sends(r_live, FAN_A) == 0 and sends(r_live, FAN_B) == 0 and r_live.finals[FAN_A] == "on", (
+        r_live.calls, r_live.finals,
+    )
+    assert sends(r_live, RUN_STATE, "input_text.set_value") == 1 and r_live.record["a"] >= now_ts, (
+        r_live.calls, r_live.record,
+    )
 
     r_corrupt = await run(
         text,
@@ -865,6 +873,9 @@ async def main():
             # run_end template trigger also fires when f non-empty and u is missing / <= 0
             ("set", RUN_STATE, json.dumps({"f": [FAN_A], "r": "co2", "s": now_ts - 100, "n": 0}), {}),
             ("sleep", 0.02),
+            # automation_reloaded event fires ha_start trigger
+            ("fire", "automation_reloaded", {}),
+            ("sleep", 0.02),
         ],
     )
     assert fired == [
@@ -875,6 +886,7 @@ async def main():
         ("co2_low", CO2, None),
         ("run_end", RUN_STATE, None),
         ("run_end", RUN_STATE, None),
+        ("ha_start", None, None),
     ], f"unexpected fired triggers: {fired}"
     ok("real HA triggers: attribute-only & unavailable fan changes ignored; fan_change, override_off, co2_high, co2_low, run_end fire")
 
@@ -1001,7 +1013,11 @@ async def main():
         trig("ha_start"),
         states=base_states(fan_a="on", fan_b="off", run_state=rec_mid_verify, fan_ts=now_ts - 2),
     )
-    assert r_mid_ha.calls == [] and set(r_mid_ha.record["f"]) == {FAN_A, FAN_B}, (r_mid_ha.calls, r_mid_ha.record)
+    assert sends(r_mid_ha, FAN_A) == 0 and sends(r_mid_ha, FAN_B) == 0, r_mid_ha.calls
+    assert sends(r_mid_ha, RUN_STATE, "input_text.set_value") == 1 and r_mid_ha.record["a"] >= now_ts, (
+        r_mid_ha.calls, r_mid_ha.record,
+    )
+    assert set(r_mid_ha.record["f"]) == {FAN_A, FAN_B}, r_mid_ha.record
     r_mid_end = await run(
         text,
         full_inputs(in_window=True),
@@ -1367,6 +1383,140 @@ async def main():
     assert len(rec50_raw) <= 255 and set(r_50.record["f"]) == {fan50_1, fan50_2}, (len(rec50_raw), r_50.record)
     print(f"50-char 2-fan record length: {len(rec50_raw)} chars", flush=True)
     ok("CV-P17: actuation anchor a on start/extend/recovery, manual guard after a+120s, and legacy fallback to s")
+
+    # 22. CV-P18: ha_start / automation_reloaded refreshes `a` = now on active non-expired runs (f non-empty, now < u)
+    # 22a. Restart mid-run (state recreated: last_changed = restart time, empty context), then run_end -> both fans off
+    rec_mid_p18 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    restart_ts = now_ts + 600
+    restart_states = base_states(run_state=rec_mid_p18)
+    restart_states[FAN_A] = ("on", {}, Context(), restart_ts)
+    restart_states[FAN_B] = ("on", {}, Context(), restart_ts)
+    r_p18_ha = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=restart_states,
+        offset_s=600,
+    )
+    assert sends(r_p18_ha, FAN_A) == 0 and sends(r_p18_ha, FAN_B) == 0, r_p18_ha.calls
+    assert sends(r_p18_ha, RUN_STATE, "input_text.set_value") == 1 and r_p18_ha.logs == [], (
+        r_p18_ha.calls, r_p18_ha.logs,
+    )
+    assert set(r_p18_ha.record["f"]) == {FAN_A, FAN_B} and r_p18_ha.record["a"] >= restart_ts, r_p18_ha.record
+
+    end_after_restart = base_states(run_state=r_p18_ha.record)
+    end_after_restart[FAN_A] = ("on", {}, Context(), restart_ts)
+    end_after_restart[FAN_B] = ("on", {}, Context(), restart_ts)
+    r_p18_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=end_after_restart,
+        offset_s=1805,
+    )
+    assert r_p18_end.finals[FAN_A] == "off" and r_p18_end.finals[FAN_B] == "off", r_p18_end.finals
+    assert r_p18_end.record["f"] == [] and r_p18_end.record["o"] == [] and r_p18_end.logs == [], (
+        r_p18_end.record, r_p18_end.logs,
+    )
+
+    # 22b. Reload variant (automation_reloaded event -> id: ha_start) mid-run, then run_end -> both fans off
+    reload_trig = {"platform": "event", "id": "ha_start", "event": {"event_type": "automation_reloaded"}}
+    r_p18_reload = await run(
+        text,
+        full_inputs(in_window=True),
+        reload_trig,
+        states=restart_states,
+        offset_s=600,
+    )
+    assert sends(r_p18_reload, RUN_STATE, "input_text.set_value") == 1 and r_p18_reload.record["a"] >= restart_ts, (
+        r_p18_reload.calls, r_p18_reload.record,
+    )
+    end_after_reload = base_states(run_state=r_p18_reload.record)
+    end_after_reload[FAN_A] = ("on", {}, Context(), restart_ts)
+    end_after_reload[FAN_B] = ("on", {}, Context(), restart_ts)
+    r_p18_reload_end = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=end_after_reload,
+        offset_s=1805,
+    )
+    assert r_p18_reload_end.finals[FAN_A] == "off" and r_p18_reload_end.finals[FAN_B] == "off", r_p18_reload_end.finals
+    assert r_p18_reload_end.record["f"] == [] and r_p18_reload_end.logs == [], (
+        r_p18_reload_end.record, r_p18_reload_end.logs,
+    )
+
+    # 22c. Restart with expired record keeps unchanged stop behaviour (no refresh write; stops immediately)
+    rec_exp_p18 = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_p18_exp = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_exp_p18, fan_ts=rec_exp_p18["s"]),
+    )
+    assert r_p18_exp.finals[FAN_A] == "off" and r_p18_exp.finals[FAN_B] == "off", r_p18_exp.finals
+    assert sends(r_p18_exp, RUN_STATE, "input_text.set_value") == 1, r_p18_exp.calls
+    assert r_p18_exp.record["f"] == [] and r_p18_exp.record["a"] == rec_exp_p18["a"], r_p18_exp.record
+
+    # 22d. Fresh record after step 2b (pending-off resolution preserved), retry on write failure, warning on persistent failure, 255 pre-check
+    rec_with_o = {"f": [FAN_A], "o": [FAN_B], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    r_p18_fresh = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_with_o, fan_ts=restart_ts),
+        offset_s=600,
+    )
+    assert sends(r_p18_fresh, FAN_B, "homeassistant.turn_off") == 1 and r_p18_fresh.finals[FAN_B] == "off", (
+        r_p18_fresh.calls, r_p18_fresh.finals,
+    )
+    assert r_p18_fresh.record["f"] == [FAN_A] and r_p18_fresh.record["o"] == [] and r_p18_fresh.record["a"] >= restart_ts, (
+        r_p18_fresh.record,
+    )
+
+    # Refresh write fails 1st attempt, succeeds on retry -> no warning
+    r_p18_retry = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=restart_states,
+        drop=dropped(RUN_STATE, 1),
+        offset_s=600,
+    )
+    assert sends(r_p18_retry, RUN_STATE, "input_text.set_value") == 2 and r_p18_retry.logs == [], (
+        r_p18_retry.calls, r_p18_retry.logs,
+    )
+    assert r_p18_retry.record["a"] >= restart_ts, r_p18_retry.record
+
+    # Refresh write fails both attempts -> warning logged
+    r_p18_fail = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=restart_states,
+        drop=dropped(RUN_STATE),
+        offset_s=600,
+    )
+    assert sends(r_p18_fail, RUN_STATE, "input_text.set_value") == 2 and len(r_p18_fail.logs) == 1, (
+        r_p18_fail.calls, r_p18_fail.logs,
+    )
+    assert r_p18_fail.logs[0]["level"] == "warning" and RUN_STATE in r_p18_fail.logs[0]["message"], r_p18_fail.logs
+
+    # 255/max pre-check skips write and logs warning when refreshed payload exceeds helper max
+    over_max_states = base_states(fan_a="on", fan_b="on", fan_ts=restart_ts)
+    over_max_states[RUN_STATE] = (json.dumps({"f": [FAN_A, FAN_B], "r": "co2", "s": now_ts, "u": now_ts + 1800, "n": 0}, separators=(",", ":")), {"max": 100}, None)
+    r_p18_over = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=over_max_states,
+        offset_s=600,
+    )
+    assert sends(r_p18_over, RUN_STATE, "input_text.set_value") == 0 and len(r_p18_over.logs) == 1, (
+        r_p18_over.calls, r_p18_over.logs,
+    )
+    assert "100-char" in r_p18_over.logs[0]["message"], r_p18_over.logs
+    ok("CV-P18: ha_start/reload refreshes a on active non-expired runs, expired unchanged, retry/warning/max pre-check")
 
     print(f"{count} scenario groups passed")
 
