@@ -2049,6 +2049,93 @@ async def main():
     )
     ok("CV-P20a: fresh per-retry check skips late-confirmed and mid-retry-reversed fans on start, stop, and pending-off")
 
+    # 26. CV-P20c: sticky reversal set per run — reversed fan stays out of f/o even if it later goes unavailable
+    async def reverse_a_then_unavail_during_b_retry(rev_state):
+        async def _hook(service, target_e, cnt, hass, call):
+            if target_e == FAN_A and cnt == 1:
+                hass.states.async_set(FAN_A, rev_state, {}, context=Context(), timestamp=fake_now().timestamp() + 0.001)
+            elif target_e == FAN_B and cnt == 2:
+                hass.states.async_set(FAN_A, "unavailable", {}, context=Context(), timestamp=fake_now().timestamp() + 0.002)
+        return _hook
+
+    # 26a. Stop: A reverses during initial verify, B fails 1st turn_off, A goes unavailable during B's retry -> A stays out of o
+    r_p20c_stop = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_stop_p19, fan_ts=rec_stop_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=await reverse_a_then_unavail_during_b_retry("on"),
+    )
+    assert sends(r_p20c_stop, FAN_A, "homeassistant.turn_off") == 1, r_p20c_stop.calls
+    assert sends(r_p20c_stop, FAN_B, "homeassistant.turn_off") == 2, r_p20c_stop.calls
+    assert r_p20c_stop.finals[FAN_A] == "unavailable" and r_p20c_stop.finals[FAN_B] == "off", r_p20c_stop.finals
+    assert r_p20c_stop.record["f"] == [] and r_p20c_stop.record["o"] == [], r_p20c_stop.record
+    assert len(r_p20c_stop.logs) == 1 and FAN_A in r_p20c_stop.logs[0]["message"] and "left on: changed outside this automation during stop" in r_p20c_stop.logs[0]["message"], (
+        r_p20c_stop.logs,
+    )
+
+    # 26b. Stop (3 fans): B reverses during A's retry (caught by per-retry check), then B goes unavailable during C's retry -> B stays out of o
+    async def stop_mid_retry_rev_then_unavail(service, target_e, cnt, hass, call):
+        if target_e == FAN_A and cnt == 2:
+            hass.states.async_set(FAN_B, "off", {}, context=call.context, timestamp=fake_now().timestamp())
+            hass.states.async_set(FAN_B, "on", {}, context=Context(), timestamp=fake_now().timestamp() + 0.001)
+        elif target_e == FAN_C and cnt == 2:
+            hass.states.async_set(FAN_B, "unavailable", {}, context=Context(), timestamp=fake_now().timestamp() + 0.002)
+
+    rec_stop_3 = {"f": [FAN_A, FAN_B, FAN_C], "o": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_p20c_stop3 = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
+        trig("run_end"),
+        states=base_states(fan_a="on", fan_b="on", fan_c="on", run_state=rec_stop_3, fan_ts=rec_stop_3["s"]),
+        drop=lambda e, n, k: e in (FAN_A, FAN_B, FAN_C) and n == 1,
+        on_call=stop_mid_retry_rev_then_unavail,
+    )
+    assert sends(r_p20c_stop3, FAN_B, "homeassistant.turn_off") == 1, r_p20c_stop3.calls
+    assert r_p20c_stop3.record["o"] == [] and len(r_p20c_stop3.logs) == 1 and FAN_B in r_p20c_stop3.logs[0]["message"], (
+        r_p20c_stop3.record, r_p20c_stop3.logs,
+    )
+
+    # 26c. Pending-off (ha_start): A reverses during initial verify, B fails 1st turn_off, A goes unavailable during B's retry -> A stays out of o
+    r_p20c_po = await run(
+        text,
+        full_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(fan_a="on", fan_b="on", run_state=rec_po_p19, fan_ts=rec_po_p19["s"]),
+        drop=dropped(FAN_B, 1),
+        on_call=await reverse_a_then_unavail_during_b_retry("on"),
+    )
+    assert sends(r_p20c_po, FAN_A, "homeassistant.turn_off") == 1 and sends(r_p20c_po, FAN_B, "homeassistant.turn_off") == 2, (
+        r_p20c_po.calls,
+    )
+    assert r_p20c_po.record["o"] == [] and len(r_p20c_po.logs) == 1, (r_p20c_po.record, r_p20c_po.logs)
+    assert FAN_A in r_p20c_po.logs[0]["message"] and "left on: changed outside this automation during pending-off" in r_p20c_po.logs[0]["message"], (
+        r_p20c_po.logs,
+    )
+
+    # 26d. Start (3 fans): B reverses during A's retry, then B goes unavailable during C's retry -> B stays out of f, no failed_on warning
+    async def start_mid_retry_rev_then_unavail(service, target_e, cnt, hass, call):
+        if target_e == FAN_A and cnt == 2:
+            hass.states.async_set(FAN_B, "on", {}, context=call.context, timestamp=fake_now().timestamp())
+            hass.states.async_set(FAN_B, "off", {}, context=Context(), timestamp=fake_now().timestamp() + 0.001)
+        elif target_e == FAN_C and cnt == 2:
+            hass.states.async_set(FAN_B, "unavailable", {}, context=Context(), timestamp=fake_now().timestamp() + 0.002)
+
+    r_p20c_start = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A, FAN_B, FAN_C]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", fan_a="off", fan_b="off", fan_c="off"),
+        drop=lambda e, n, k: e in (FAN_A, FAN_B, FAN_C) and n == 1,
+        on_call=start_mid_retry_rev_then_unavail,
+    )
+    assert sends(r_p20c_start, FAN_B, "homeassistant.turn_on") == 1, r_p20c_start.calls
+    assert set(r_p20c_start.record["f"]) == {FAN_A, FAN_C} and FAN_B not in r_p20c_start.record["f"], r_p20c_start.record
+    assert r_p20c_start.logs == [], r_p20c_start.logs
+    assert len(r_p20c_start.logbook) == 1 and f"dropped (external): {FAN_B}" in r_p20c_start.logbook[0]["message"], r_p20c_start.logbook
+    ok("CV-P20c: sticky reversal set keeps reversed fans out of f/o even if they later go unavailable")
+
     print(f"{count} scenario groups passed")
 
 

@@ -69,12 +69,14 @@ blueprint:
       • Verify and retry: fan commands use `homeassistant.turn_on` /
         `homeassistant.turn_off` per entity with `continue_on_error: true`, a
         5 s verify wait (exiting early once all targets match), and one re-send
-        for any fan still not at target without a post-command foreign state
-        change. Before re-sending (on start, stop, and pending-off paths), any
-        fan whose state changed after the command with a context other than
-        this automation's (reversed by a person or another automation) is
-        excluded from the re-send and dropped from ownership (`f` via a
-        verified write on start; omitted from `o` on stop/pending-off).
+        with each fan re-checked immediately before its own re-send. Across
+        start, stop, and pending-off paths, any fan whose state changed after
+        the command with a context other than this automation's exact context
+        ID (reversed by a person or another automation, including child-context
+        reactions where `parent_id` matches ours) is excluded from the re-send,
+        remains sticky in the run's reversal set even if it later goes
+        `unavailable`, and is dropped from ownership (`f` via a verified write
+        on start; omitted from `o` on stop/pending-off).
         Stop and pending-off foreign reversals (fan left "on") log a
         `system_log` warning (`left on: changed outside this automation ...`);
         start reversals (fan left "off") do not warn.
@@ -85,7 +87,8 @@ blueprint:
       • `mode: queued` (`max: 10`, `max_exceeded: silent`): serializes
         read-modify-write updates to `run_state` so concurrent fan changes,
         boundary triggers, and schedule/CO2 events never overwrite each other.
-        Own fan writes are ignored by `fan_change` via context matching.
+        Own fan writes are ignored by `fan_change` via exact context ID
+        matching (`this.context.id`).
 
     CONTROLS (priority order)
       1. Automation Override ON → blocks new starts and reconciles; active
@@ -967,16 +970,18 @@ actions:
                   seconds: "{{ verify_settle_s }}"
                 continue_on_timeout: true
           - variables:
-              po_fc_ok: "{{ states(trig_entity) == 'off' }}"
+              po_fc_ok: "{{ (not fc_po_reversed_pre) and states(trig_entity) == 'off' }}"
               po_fc_reversed: >-
-                {%- if has_value(trig_entity) and not po_fc_ok -%}
+                {%- if fc_po_reversed_pre -%}
+                  {{ true }}
+                {%- elif has_value(trig_entity) and states(trig_entity) != 'off' -%}
                   {%- set st = states[trig_entity] -%}
                   {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                   {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
                   {%- set own_ctx = ctx is not none and ((run_ctx_id != '' and ctx.id == run_ctx_id) or (this_id != '' and ctx.id == this_id)) -%}
                   {{ lc > (fc_po_cmd_ts | float(0)) and not own_ctx }}
                 {%- else -%}
-                  false
+                  {{ false }}
                 {%- endif -%}
               po_fc_keep: "{{ not po_fc_ok and not po_fc_reversed }}"
               po_fc_new_o: >-
@@ -1173,7 +1178,7 @@ actions:
             {%- endfor -%}
             {{ ns.out }}
           po_cmd_ts: 0
-          po_reversed_retry: []
+          po_reversed_set: []
       - if:
           - condition: template
             alias: Pending-off fans are currently on
@@ -1200,7 +1205,7 @@ actions:
               seconds: "{{ verify_settle_s }}"
             continue_on_timeout: true
           - variables:
-              po_reversed_pre: >-
+              po_reversed_set: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in po_targets -%}
                   {%- if has_value(e) and states(e) != 'off' -%}
@@ -1217,7 +1222,7 @@ actions:
               po_retry_list: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in po_targets -%}
-                  {%- if has_value(e) and states(e) != 'off' and (e not in po_reversed_pre) -%}
+                  {%- if has_value(e) and states(e) != 'off' and (e not in po_reversed_set) -%}
                     {%- set ns.out = ns.out + [e] -%}
                   {%- endif -%}
                 {%- endfor -%}
@@ -1233,7 +1238,9 @@ actions:
                   sequence:
                     - variables:
                         po_item_reversed: >-
-                          {%- if has_value(repeat.item) and states(repeat.item) != 'off' -%}
+                          {%- if repeat.item in po_reversed_set -%}
+                            {{ true }}
+                          {%- elif has_value(repeat.item) and states(repeat.item) != 'off' -%}
                             {%- set st = states[repeat.item] -%}
                             {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                             {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -1243,7 +1250,7 @@ actions:
                             {{ false }}
                           {%- endif -%}
                         po_item_should_retry: "{{ has_value(repeat.item) and states(repeat.item) != 'off' and not po_item_reversed }}"
-                        po_reversed_retry: "{{ (po_reversed_retry + [repeat.item]) | unique | list if po_item_reversed else po_reversed_retry }}"
+                        po_reversed_set: "{{ (po_reversed_set + [repeat.item]) | unique | list if po_item_reversed else po_reversed_set }}"
                         po_retried: "{{ (po_retried + [repeat.item]) | unique | list if po_item_should_retry else po_retried }}"
                     - if:
                         - condition: template
@@ -1272,7 +1279,7 @@ actions:
                     continue_on_timeout: true
       - variables:
           po_reversed: >-
-            {%- set ns = namespace(out=po_reversed_retry | list) -%}
+            {%- set ns = namespace(out=po_reversed_set | list) -%}
             {%- if (po_cmd_ts | float(0)) > 0 -%}
               {%- for e in po_targets -%}
                 {%- if (e not in ns.out) and has_value(e) and states(e) != 'off' -%}
@@ -1298,16 +1305,16 @@ actions:
           po_other_unresolved: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in po_targets -%}
-              {%- if states(e) not in ['on', 'off'] -%}
+              {%- if (e not in po_reversed) and states(e) not in ['on', 'off'] -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
-          po_new_o: "{{ (po_still_on + po_other_unresolved + po_unavail) | unique | list }}"
+          po_new_o: "{{ (po_still_on + po_other_unresolved + po_unavail) | unique | reject('in', po_reversed) | list }}"
           po_turned_off: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in po_targets -%}
-              {%- if states(e) == 'off' -%}
+              {%- if (e not in po_reversed) and states(e) == 'off' -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -1548,7 +1555,7 @@ actions:
             {%- endfor -%}
             {{ ns.out }}
           stop_cmd_ts: 0
-          stop_reversed_retry: []
+          stop_reversed_set: []
       - if:
           - condition: template
             alias: Owned fans skipped because on state began after actuation window
@@ -1590,7 +1597,7 @@ actions:
               seconds: "{{ verify_settle_s }}"
             continue_on_timeout: true
           - variables:
-              stop_reversed_pre: >-
+              stop_reversed_set: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in stop_targets -%}
                   {%- if has_value(e) and states(e) != 'off' -%}
@@ -1607,7 +1614,7 @@ actions:
               stop_retry_list: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in stop_targets -%}
-                  {%- if has_value(e) and states(e) != 'off' and (e not in stop_reversed_pre) -%}
+                  {%- if has_value(e) and states(e) != 'off' and (e not in stop_reversed_set) -%}
                     {%- set ns.out = ns.out + [e] -%}
                   {%- endif -%}
                 {%- endfor -%}
@@ -1623,7 +1630,9 @@ actions:
                   sequence:
                     - variables:
                         stop_item_reversed: >-
-                          {%- if has_value(repeat.item) and states(repeat.item) != 'off' -%}
+                          {%- if repeat.item in stop_reversed_set -%}
+                            {{ true }}
+                          {%- elif has_value(repeat.item) and states(repeat.item) != 'off' -%}
                             {%- set st = states[repeat.item] -%}
                             {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                             {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -1633,7 +1642,7 @@ actions:
                             {{ false }}
                           {%- endif -%}
                         stop_item_should_retry: "{{ has_value(repeat.item) and states(repeat.item) != 'off' and not stop_item_reversed }}"
-                        stop_reversed_retry: "{{ (stop_reversed_retry + [repeat.item]) | unique | list if stop_item_reversed else stop_reversed_retry }}"
+                        stop_reversed_set: "{{ (stop_reversed_set + [repeat.item]) | unique | list if stop_item_reversed else stop_reversed_set }}"
                         stop_retried: "{{ (stop_retried + [repeat.item]) | unique | list if stop_item_should_retry else stop_retried }}"
                     - if:
                         - condition: template
@@ -1663,7 +1672,7 @@ actions:
                     continue_on_timeout: true
       - variables:
           stop_reversed: >-
-            {%- set ns = namespace(out=stop_reversed_retry | list) -%}
+            {%- set ns = namespace(out=stop_reversed_set | list) -%}
             {%- if (stop_cmd_ts | float(0)) > 0 -%}
               {%- for e in stop_targets -%}
                 {%- if (e not in ns.out) and has_value(e) and states(e) != 'off' -%}
@@ -1689,16 +1698,16 @@ actions:
           stop_failed_other: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in stop_targets -%}
-              {%- if states(e) not in ['on', 'off'] -%}
+              {%- if (e not in stop_reversed) and states(e) not in ['on', 'off'] -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
-          stop_new_o: "{{ (stop_failed_on + stop_failed_other + stop_unavail) | unique | list }}"
+          stop_new_o: "{{ (stop_failed_on + stop_failed_other + stop_unavail) | unique | reject('in', stop_reversed) | list }}"
           stop_turned_off: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in stop_targets -%}
-              {%- if states(e) == 'off' -%}
+              {%- if (e not in stop_reversed) and states(e) == 'off' -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -2011,21 +2020,21 @@ actions:
                           {%- endif -%}
                         {%- endfor -%}
                         {{ ns.out }}
+                      all_start_reversed: "{{ start_reversed_pre }}"
                       start_retry_list: >-
                         {%- set ov_ok = override_e == '' or is_state(override_e, 'off') -%}
                         {%- set blk_ok = (blocking_entities | default([], true) | expand) | selectattr('state', 'eq', 'on') | list | count == 0 -%}
                         {%- set ns = namespace(out=[]) -%}
                         {%- if ov_ok and blk_ok -%}
                           {%- for e in start_targets -%}
-                            {%- if has_value(e) and states(e) != 'on' and (e not in start_reversed_pre) -%}
+                            {%- if has_value(e) and states(e) != 'on' and (e not in all_start_reversed) -%}
                               {%- set ns.out = ns.out + [e] -%}
                             {%- endif -%}
                           {%- endfor -%}
                         {%- endif -%}
                         {{ ns.out }}
-                      start_reversed_retry: []
                       start_retried: []
-                      rem_f_pre: "{{ new_f | reject('in', start_reversed_pre) | list }}"
+                      rem_f_pre: "{{ new_f | reject('in', all_start_reversed) | list }}"
                   - if:
                       - condition: template
                         alias: Started fans reversed externally during verify; drop from f
@@ -2080,7 +2089,9 @@ actions:
                                   {{ (blocking_entities | default([], true) | expand)
                                      | selectattr('state', 'eq', 'on') | list | count == 0 }}
                                 start_item_reversed: >-
-                                  {%- if has_value(repeat.item) and states(repeat.item) != 'on' -%}
+                                  {%- if repeat.item in all_start_reversed -%}
+                                    {{ true }}
+                                  {%- elif has_value(repeat.item) and states(repeat.item) != 'on' -%}
                                     {%- set st = states[repeat.item] -%}
                                     {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                                     {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -2093,7 +2104,7 @@ actions:
                                   {{ start_item_ov_ok and start_item_blk_ok
                                      and has_value(repeat.item) and states(repeat.item) != 'on'
                                      and not start_item_reversed }}
-                                start_reversed_retry: "{{ (start_reversed_retry + [repeat.item]) | unique | list if start_item_reversed else start_reversed_retry }}"
+                                all_start_reversed: "{{ (all_start_reversed + [repeat.item]) | unique | list if start_item_reversed else all_start_reversed }}"
                                 start_retried: "{{ (start_retried + [repeat.item]) | unique | list if start_item_should_retry else start_retried }}"
                             - if:
                                 - condition: template
@@ -2122,10 +2133,10 @@ actions:
                               seconds: "{{ verify_settle_s }}"
                             continue_on_timeout: true
                   - variables:
-                      start_reversed_post: >-
-                        {%- set ns = namespace(out=start_reversed_retry | list) -%}
+                      start_reversed_post_wait: >-
+                        {%- set ns = namespace(out=[]) -%}
                         {%- for e in start_targets -%}
-                          {%- if (e not in start_reversed_pre) and (e not in ns.out) and has_value(e) and states(e) != 'on' -%}
+                          {%- if (e not in all_start_reversed) and has_value(e) and states(e) != 'on' -%}
                             {%- set st = states[e] -%}
                             {%- set lc = as_timestamp(st.last_changed, 0) if st is not none else 0 -%}
                             {%- set ctx = st.context if (st is not none and st.context is defined) else none -%}
@@ -2136,8 +2147,9 @@ actions:
                           {%- endif -%}
                         {%- endfor -%}
                         {{ ns.out }}
-                      all_start_reversed: "{{ (start_reversed_pre + start_reversed_post) | unique | list }}"
-                      final_f: "{{ rem_f_pre | reject('in', start_reversed_post) | list }}"
+                      all_start_reversed: "{{ (all_start_reversed + start_reversed_post_wait) | unique | list }}"
+                      start_reversed_post: "{{ all_start_reversed | reject('in', start_reversed_pre) | list }}"
+                      final_f: "{{ new_f | reject('in', all_start_reversed) | list }}"
                   - if:
                       - condition: template
                         alias: Started fans reversed externally during retry verify; drop from f
