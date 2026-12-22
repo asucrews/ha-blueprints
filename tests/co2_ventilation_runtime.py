@@ -37,6 +37,8 @@ FAN_C = "light.vent_fan"
 CLIMATE_A = "climate.example_thermostat_a"
 CLIMATE_B = "climate.example_thermostat_b"
 CLIMATE_C = "climate.example_thermostat_c"
+WIN_A = "binary_sensor.example_window_a"
+WIN_B = "binary_sensor.example_window_b"
 RUN_STATE = "input_text.co2_ventilation_state"
 OVERRIDE = "input_boolean.co2_override"
 BLOCKER_A = "input_boolean.co2_blocker_a"
@@ -116,6 +118,20 @@ def hvac_inputs(in_window=True, base=None, hvac_fans=None, **extra):
     )
 
 
+def open_inputs(in_window=False, base=None, open_sensors=None, with_co2_sensor=False, **extra):
+    cfg = full_inputs(
+        in_window,
+        base=base,
+        co2_enabled=extra.pop("co2_enabled", False),
+        schedule_enabled=extra.pop("schedule_enabled", False),
+        open_sensors=[WIN_A, WIN_B] if open_sensors is None else open_sensors,
+        **extra,
+    )
+    if not with_co2_sensor:
+        cfg.pop("co2_sensor", None)
+    return cfg
+
+
 def climate_state(
     hvac_mode="heat",
     fan_mode="auto",
@@ -160,6 +176,8 @@ def base_states(
         BLOCKER_A: (blocker_a, {}, None),
         BLOCKER_B: (blocker_b, {}, None),
         EXTRA_BOOL: (extra, {}, None),
+        WIN_A: ("off", {}, None),
+        WIN_B: ("off", {}, None),
     }
     out.update(extra_states)
     return out
@@ -3200,6 +3218,721 @@ async def main():
 
     await test_queued_hvac_stop()
     ok("CV-H19: queued stop removes h before own hvac_fan_change runs (no extra drop write)")
+
+    # 40. CV-W6 / CV-W11: 1.1.0 compatibility (`x` omitted when open_sensors is empty) and open_for / closed_for real HA triggers
+    assert "x" not in r.record and "x" not in r_low.record and "x" not in r_hvac_start.record, (
+        r.record, r_low.record, r_hvac_start.record,
+    )
+    fired_open_1 = await run_triggers(
+        text,
+        open_inputs(
+            open_for={"seconds": 0.12},
+            closed_for={"seconds": 0.12},
+        ),
+        states=base_states(**{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+        steps=[
+            # Short open (< open_for) then close -> no opened trigger, and no all_closed yet (< closed_for)
+            ("set", WIN_A, "on", {}),
+            ("sleep", 0.05),
+            ("set", WIN_A, "off", {}),
+            ("sleep", 0.05),
+            # Re-open before closed_for completes, hold >= open_for -> fires opened
+            ("set", WIN_A, "on", {}),
+            ("sleep", 0.05),  # still < 0.12 s -> must NOT have fired yet
+            ("sleep", 0.12),  # >= 0.12 s -> opened fires
+            # Close WIN_A for < closed_for, then open WIN_B -> re-open during closed_for cancels all_closed
+            ("set", WIN_A, "off", {}),
+            ("sleep", 0.05),
+            ("set", WIN_B, "on", {}),
+            ("sleep", 0.16),  # fires opened for WIN_B, NO all_closed
+            # Close WIN_B and leave both off >= closed_for -> fires all_closed
+            ("set", WIN_B, "off", {}),
+            ("sleep", 0.16),
+        ],
+    )
+    assert fired_open_1 == [
+        ("opened", WIN_A, None),
+        ("opened", WIN_B, None),
+        ("all_closed", WIN_B, None),
+    ], f"unexpected open/closed triggers: {fired_open_1}"
+
+    # 40b. Ensure opened does NOT fire before open_for elapses
+    fired_too_short = await run_triggers(
+        text,
+        open_inputs(open_for={"seconds": 0.25}, closed_for={"seconds": 0.25}),
+        states=base_states(**{WIN_A: ("off", {}, None)}),
+        steps=[
+            ("set", WIN_A, "on", {}),
+            ("sleep", 0.08),
+            ("set", WIN_A, "off", {}),
+            ("sleep", 0.08),
+        ],
+    )
+    assert fired_too_short == [], f"short open should not fire opened: {fired_too_short}"
+    ok("CV-W6/W11: real HA open/closed triggers honor open_for, short open/close, re-open during closed_for, and all_closed; x omitted when open_sensors empty")
+
+    # 41. CV-W7 / CV-W8 / CV-W10: open start (no co2_sensor), ignores window & cooldown, all_closed stop, logbook names open sensors
+    now_ts = int(_real_now().timestamp())
+    cd_open_rec = {"f": [], "o": [], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 900, "x": 0}
+    r_open_start = await run(
+        text,
+        open_inputs(in_window=False),
+        trig("opened", WIN_A),
+        states=base_states(
+            fan_a="off",
+            fan_b="on",  # already on -> must NOT be owned
+            run_state=cd_open_rec,
+            **{WIN_A: ("on", {}, None, now_ts - 130)},
+        ),
+    )
+    assert sends(r_open_start, FAN_A, "homeassistant.turn_on") == 1 and sends(r_open_start, FAN_B) == 0, r_open_start.calls
+    assert r_open_start.finals[FAN_A] == "on" and r_open_start.finals[FAN_B] == "on", r_open_start.finals
+    assert r_open_start.record["f"] == [FAN_A] and r_open_start.record["r"] == "open" and r_open_start.record["x"] == 0, r_open_start.record
+    assert r_open_start.record["u"] == r_open_start.record["s"] + 7200, r_open_start.record
+    assert r_open_start.logs == [], r_open_start.logs
+    assert len(r_open_start.logbook) == 1 and f"open: {WIN_A}" in r_open_start.logbook[0]["message"], r_open_start.logbook
+    assert "unknown" not in r_open_start.logbook[0]["message"], r_open_start.logbook
+
+    # Second `opened` while `r == "open"` is already active must NOT extend `u`
+    r_open_second = await run(
+        text,
+        open_inputs(in_window=False),
+        trig("opened", WIN_B),
+        states=base_states(
+            fan_a="on",
+            fan_b="off",
+            run_state=r_open_start.record,
+            **{WIN_A: ("on", {}, None, now_ts - 300), WIN_B: ("on", {}, None, now_ts - 125)},
+        ),
+        offset_s=300,
+    )
+    assert r_open_second.calls == [] and r_open_second.record["u"] == r_open_start.record["u"], (
+        r_open_second.calls, r_open_second.record,
+    )
+
+    # Stale queued `all_closed` when WIN_A is currently "on" must NOT stop the run
+    r_stale_closed = await run(
+        text,
+        open_inputs(in_window=False),
+        trig("all_closed"),
+        states=base_states(fan_a="on", run_state=r_open_start.record, **{WIN_A: ("on", {}, None)}),
+    )
+    assert r_stale_closed.calls == [] and r_stale_closed.finals[FAN_A] == "on", r_stale_closed.calls
+
+    # Normal `all_closed` stop turns off owned FAN_A, leaves already-on FAN_B alone, clears x, logs reason
+    r_open_stop = await run(
+        text,
+        open_inputs(in_window=False),
+        trig("all_closed"),
+        states=base_states(
+            fan_a="on",
+            fan_b="on",
+            run_state=r_open_start.record,
+            fan_ts=r_open_start.record["s"],
+            **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)},
+        ),
+        offset_s=600,
+    )
+    assert sends(r_open_stop, FAN_A, "homeassistant.turn_off") == 1 and sends(r_open_stop, FAN_B) == 0, r_open_stop.calls
+    assert r_open_stop.finals[FAN_A] == "off" and r_open_stop.finals[FAN_B] == "on", r_open_stop.finals
+    assert r_open_stop.record["f"] == [] and r_open_stop.record["x"] == 0, r_open_stop.record
+    assert len(r_open_stop.logbook) == 1 and "all_closed" in r_open_stop.logbook[0]["message"], r_open_stop.logbook
+    ok("CV-W7/W8/W10/W11: open start ignores window & cooldown, respects already-on fans, logs open sensor(s), all_closed stops cleanly")
+
+    # 42. CV-W8 / CV-W11: open run is NOT stopped by co2_low or window_end
+    open_co2_cfg = open_inputs(in_window=False, with_co2_sensor=True, co2_enabled=True)
+    rec_open_live = {"f": [FAN_A], "o": [], "r": "open", "s": now_ts - 900, "a": now_ts - 900, "u": now_ts + 6300, "n": 0, "x": 0}
+    r_open_co2low = await run(
+        text,
+        open_co2_cfg,
+        trig("co2_low", CO2),
+        states=base_states(co2="600", fan_a="on", run_state=rec_open_live, **{WIN_A: ("on", {}, None)}),
+    )
+    assert r_open_co2low.calls == [] and r_open_co2low.finals[FAN_A] == "on", r_open_co2low.calls
+
+    r_open_wend = await run(
+        text,
+        open_co2_cfg,
+        trig("window_end"),
+        states=base_states(co2="900", fan_a="on", run_state=rec_open_live, **{WIN_A: ("on", {}, None)}),
+    )
+    assert r_open_wend.calls == [] and r_open_wend.finals[FAN_A] == "on", r_open_wend.calls
+    ok("CV-W8/W11: open run is not stopped by co2_low or window_end")
+
+    # 43. CV-W9 / CV-W11: max run stops + sets spent x=1 when sensor still on; blocks re-start across restarts/reconciles; cleared by any all_closed
+    rec_open_due = {"f": [FAN_A], "o": [], "r": "open", "s": now_ts - 7205, "a": now_ts - 7205, "u": now_ts - 5, "n": 0, "x": 0}
+    r_open_max = await run(
+        text,
+        open_inputs(),
+        trig("run_end"),
+        states=base_states(fan_a="on", run_state=rec_open_due, fan_ts=rec_open_due["s"], **{WIN_A: ("on", {}, None)}),
+    )
+    assert r_open_max.finals[FAN_A] == "off" and r_open_max.record["f"] == [] and r_open_max.record["x"] == 1, (
+        r_open_max.finals, r_open_max.record,
+    )
+    assert "run_end" in r_open_max.logbook[0]["message"], r_open_max.logbook
+
+    # While spent (x=1), opened / ha_start / override_off / blocker_released / manual do NOT start
+    for sp_trig, is_man in (
+        (trig("opened", WIN_B), False),
+        (trig("ha_start"), False),
+        (trig("override_off", OVERRIDE, frm="on", to="off"), False),
+        (trig("blocker_released", BLOCKER_A, frm="on", to="off"), False),
+        (None, True),
+    ):
+        r_spent_blk = await run(
+            text,
+            open_inputs(),
+            sp_trig,
+            states=base_states(
+                run_state=r_open_max.record,
+                **{WIN_A: ("on", {}, None, now_ts - 7200), WIN_B: ("on", {}, None, now_ts - 200)},
+            ),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert r_spent_blk.calls == [] and r_spent_blk.finals[FAN_A] == "off" and r_spent_blk.record["x"] == 1, (
+            sp_trig, r_spent_blk.calls, r_spent_blk.record,
+        )
+
+    # ha_start when sensors closed < closed_for keeps x=1
+    r_spent_short_off = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(
+            run_state=r_open_max.record,
+            **{WIN_A: ("off", {}, None, now_ts - 60), WIN_B: ("off", {}, None, now_ts - 60)},
+        ),
+    )
+    assert r_spent_short_off.calls == [] and r_spent_short_off.record["x"] == 1, r_spent_short_off.record
+
+    # all_closed while idle clears x=0 -> then re-open starts
+    r_spent_clear = await run(
+        text,
+        open_inputs(),
+        trig("all_closed"),
+        states=base_states(run_state=r_open_max.record, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert sends(r_spent_clear, FAN_A) == 0 and r_spent_clear.record["x"] == 0, (
+        r_spent_clear.calls, r_spent_clear.record,
+    )
+    r_reopen = await run(
+        text,
+        open_inputs(),
+        trig("opened", WIN_A),
+        states=base_states(run_state=r_spent_clear.record, **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_reopen.finals[FAN_A] == "on" and r_reopen.record["r"] == "open" and r_reopen.record["x"] == 0, (
+        r_reopen.finals, r_reopen.record,
+    )
+
+    # all_closed during an active CO2 run clears x=0 WITHOUT stopping the CO2 run
+    co2_while_spent = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 200, "a": now_ts - 200, "u": now_ts + 1600, "n": 0, "x": 1}
+    r_clear_during_co2 = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True),
+        trig("all_closed"),
+        states=base_states(co2="1100", fan_a="on", run_state=co2_while_spent, **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert sends(r_clear_during_co2, FAN_A) == 0 and r_clear_during_co2.finals[FAN_A] == "on", r_clear_during_co2.calls
+    assert r_clear_during_co2.record["f"] == [FAN_A] and r_clear_during_co2.record["r"] == "co2" and r_clear_during_co2.record["x"] == 0, (
+        r_clear_during_co2.record,
+    )
+
+    # run_end when all sensors are already off does NOT set x=1
+    r_end_closed = await run(
+        text,
+        open_inputs(),
+        trig("run_end"),
+        states=base_states(fan_a="on", run_state=rec_open_due, fan_ts=rec_open_due["s"], **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)}),
+    )
+    assert r_end_closed.finals[FAN_A] == "off" and r_end_closed.record["x"] == 0, r_end_closed.record
+    ok("CV-W9/W11: max run sets x=1 when open, blocks restarts across ha_start/reconciles, cleared by any all_closed (idle or during co2)")
+
+    # 44. CV-W7 / CV-W11: override/blocker block open start, never block stop; reconcile on override_off, blocker_released, ha_start, reload, manual
+    now_ts = int(_real_now().timestamp())
+    r_ov_open_blk = await run(
+        text,
+        open_inputs(),
+        trig("opened", WIN_A),
+        states=base_states(override="on", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_ov_open_blk.cond_passed is False and r_ov_open_blk.calls == [], (r_ov_open_blk.cond_passed, r_ov_open_blk.calls)
+
+    # Override ON does NOT block all_closed stop
+    r_ov_all_closed = await run(
+        text,
+        open_inputs(),
+        trig("all_closed"),
+        states=base_states(
+            fan_a="on",
+            override="on",
+            run_state=rec_open_live,
+            fan_ts=rec_open_live["s"],
+            **{WIN_A: ("off", {}, None), WIN_B: ("off", {}, None)},
+        ),
+    )
+    assert r_ov_all_closed.cond_passed is True and r_ov_all_closed.finals[FAN_A] == "off", r_ov_all_closed.finals
+
+    # Blocker partial clear blocked; last blocker clear reconciles when open >= open_for (and NOT when < open_for)
+    r_blk_open_part = await run(
+        text,
+        open_inputs(),
+        trig("blocker_released", BLOCKER_A, frm="on", to="off"),
+        states=base_states(blocker_a="off", blocker_b="on", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_blk_open_part.cond_passed is False and r_blk_open_part.calls == [], r_blk_open_part.calls
+
+    r_blk_open_short = await run(
+        text,
+        open_inputs(),
+        trig("blocker_released", BLOCKER_B, frm="on", to="off"),
+        states=base_states(blocker_a="off", blocker_b="off", **{WIN_A: ("on", {}, None, now_ts - 60)}),
+    )
+    assert r_blk_open_short.calls == [] and r_blk_open_short.finals[FAN_A] == "off", r_blk_open_short.calls
+
+    r_blk_open_ok = await run(
+        text,
+        open_inputs(),
+        trig("blocker_released", BLOCKER_B, frm="on", to="off"),
+        states=base_states(blocker_a="off", blocker_b="off", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_blk_open_ok.finals[FAN_A] == "on" and r_blk_open_ok.record["r"] == "open", r_blk_open_ok.record
+
+    r_ov_open_off = await run(
+        text,
+        open_inputs(),
+        trig("override_off", OVERRIDE, frm="on", to="off"),
+        states=base_states(override="off", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_ov_open_off.finals[FAN_A] == "on" and r_ov_open_off.record["r"] == "open", r_ov_open_off.record
+
+    # ha_start / automation_reloaded / manual: >= open_for starts, < open_for does not
+    for rec_trig, is_man in (
+        (trig("ha_start"), False),
+        ({"platform": "event", "id": "ha_start", "event": {"event_type": "automation_reloaded"}}, False),
+        (None, True),
+    ):
+        r_rec_short = await run(
+            text,
+            open_inputs(),
+            rec_trig,
+            states=base_states(**{WIN_A: ("on", {}, None, now_ts - 60)}),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert r_rec_short.calls == [], (rec_trig, r_rec_short.calls)
+
+        r_rec_ok = await run(
+            text,
+            open_inputs(),
+            rec_trig,
+            states=base_states(**{WIN_A: ("on", {}, None, now_ts - 130)}),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert r_rec_ok.finals[FAN_A] == "on" and r_rec_ok.record["r"] == "open", (rec_trig, r_rec_ok.record)
+
+    # ha_start mid-run preserves r="open", refreshes `a`, and ha_start when closed >= closed_for stops as all_closed
+    r_ha_open_mid = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(fan_a="on", run_state=rec_open_live, fan_ts=now_ts, **{WIN_A: ("on", {}, None, now_ts - 900)}),
+    )
+    assert sends(r_ha_open_mid, FAN_A) == 0 and r_ha_open_mid.record["r"] == "open" and r_ha_open_mid.record["a"] >= now_ts, (
+        r_ha_open_mid.calls, r_ha_open_mid.record,
+    )
+    r_ha_open_closed = await run(
+        text,
+        open_inputs(),
+        trig("ha_start"),
+        states=base_states(
+            fan_a="on",
+            run_state=rec_open_live,
+            fan_ts=rec_open_live["s"],
+            **{WIN_A: ("off", {}, None, now_ts - 350), WIN_B: ("off", {}, None, now_ts - 350)},
+        ),
+    )
+    assert r_ha_open_closed.finals[FAN_A] == "off" and r_ha_open_closed.record["f"] == [] and r_ha_open_closed.record["x"] == 0, (
+        r_ha_open_closed.finals, r_ha_open_closed.record,
+    )
+    assert "all_closed" in r_ha_open_closed.logbook[0]["message"], r_ha_open_closed.logbook
+    ok("CV-W7/W11: override/blocker gating and reconciles on override_off, blocker_released, ha_start, reload, and manual")
+
+    # 45. CV-W7 / CV-W11: extend active co2/sched run by open start (`u = max(u, now + open_max_run)`, reason -> open, adds fans)
+    co2_short_for_open = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 1200, "n": 0, "x": 0}
+    r_open_ext = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True),
+        trig("opened", WIN_A),
+        states=base_states(
+            co2="950",
+            fan_a="on",
+            fan_b="off",
+            run_state=co2_short_for_open,
+            fan_ts=co2_short_for_open["s"],
+            **{WIN_A: ("on", {}, None, now_ts - 130)},
+        ),
+    )
+    assert sends(r_open_ext, FAN_A) == 0 and sends(r_open_ext, FAN_B, "homeassistant.turn_on") == 1, r_open_ext.calls
+    assert r_open_ext.record["r"] == "open" and set(r_open_ext.record["f"]) == {FAN_A, FAN_B}, r_open_ext.record
+    assert r_open_ext.record["u"] >= now_ts + 7190 and r_open_ext.record["s"] == co2_short_for_open["s"], r_open_ext.record
+    assert f"Extended (open: {WIN_A}" in r_open_ext.logbook[0]["message"], r_open_ext.logbook
+
+    # Extend active sched run (with longer sched u > open_max_run) preserves max(u, now + open_max_run) and switches r -> open
+    sched_long_rec = {"f": [FAN_A], "o": [], "r": "sched", "s": now_ts - 300, "a": now_ts - 300, "u": now_ts + 9000, "n": 0, "x": 0}
+    r_open_ext_sched = await run(
+        text,
+        open_inputs(in_window=False),
+        trig("opened", WIN_A),
+        states=base_states(fan_a="on", fan_b="on", run_state=sched_long_rec, **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_open_ext_sched.record["r"] == "open" and r_open_ext_sched.record["u"] == sched_long_rec["u"], r_open_ext_sched.record
+    ok("CV-W7/W11: open start extends active co2/sched run, switches reason to open, preserves max u, and adds eligible fans")
+
+    # 46. CV-W6 / CV-W11: co2_sensor empty + co2_enabled warning path (warns once per trigger, skips CO2, still runs open/sched)
+    no_sensor_co2_on_cfg = full_inputs(in_window=True, open_sensors=[WIN_A])
+    no_sensor_co2_on_cfg.pop("co2_sensor", None)
+    for w_trig, is_man in (
+        (trig("window_start"), False),
+        (trig("ha_start"), False),
+        (None, True),
+    ):
+        r_nosens = await run(
+            text,
+            no_sensor_co2_on_cfg,
+            w_trig,
+            states=base_states(**{WIN_A: ("off", {}, None)}),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert sends(r_nosens, FAN_A) == 0 and len(r_nosens.logs) == 1 and r_nosens.logs[0]["level"] == "warning", (
+            w_trig, r_nosens.calls, r_nosens.logs,
+        )
+        assert "co2_sensor" in r_nosens.logs[0]["message"], r_nosens.logs
+
+    # With co2_enabled=True and no co2_sensor, `opened` still starts open ventilation while logging 1 warning
+    r_nosens_open = await run(
+        text,
+        no_sensor_co2_on_cfg,
+        trig("opened", WIN_A),
+        states=base_states(**{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_nosens_open.finals[FAN_A] == "on" and r_nosens_open.record["r"] == "open" and len(r_nosens_open.logs) == 1, (
+        r_nosens_open.finals, r_nosens_open.record, r_nosens_open.logs,
+    )
+
+    # Real triggers with co2_sensor omitted and co2_enabled=False validate and fire cleanly with zero warnings
+    fired_nosens = await run_triggers(
+        text,
+        open_inputs(open_for={"seconds": 0.08}, closed_for={"seconds": 0.08}),
+        states=base_states(**{WIN_A: ("off", {}, None)}),
+        steps=[("set", WIN_A, "on", {}), ("sleep", 0.12), ("set", WIN_A, "off", {}), ("sleep", 0.12)],
+    )
+    assert fired_nosens == [("opened", WIN_A, None), ("all_closed", WIN_A, None)], fired_nosens
+    ok("CV-W6/W11: empty co2_sensor with co2_enabled logs one warning per trigger and skips CO2 while open/sched still work")
+
+    # 47. CV-W8 / CV-W11: unavailable/unknown open sensors cannot start, do not block all_closed, and do not set x
+    for bad_win in ("unavailable", "unknown"):
+        r_win_bad_open = await run(
+            text,
+            open_inputs(),
+            trig("opened", WIN_A),
+            states=base_states(**{WIN_A: (bad_win, {}, None), WIN_B: ("off", {}, None)}),
+        )
+        assert r_win_bad_open.calls == [] and r_win_bad_open.finals[FAN_A] == "off", (bad_win, r_win_bad_open.calls)
+
+        r_win_bad_ha = await run(
+            text,
+            open_inputs(),
+            trig("ha_start"),
+            states=base_states(**{WIN_A: (bad_win, {}, None, now_ts - 500), WIN_B: ("off", {}, None)}),
+        )
+        assert r_win_bad_ha.calls == [], (bad_win, r_win_bad_ha.calls)
+
+        r_win_bad_close = await run(
+            text,
+            open_inputs(),
+            trig("all_closed"),
+            states=base_states(
+                fan_a="on",
+                run_state=rec_open_live,
+                fan_ts=rec_open_live["s"],
+                **{WIN_A: (bad_win, {}, None), WIN_B: ("off", {}, None)},
+            ),
+        )
+        assert r_win_bad_close.finals[FAN_A] == "off" and r_win_bad_close.record["x"] == 0, (
+            bad_win, r_win_bad_close.finals, r_win_bad_close.record,
+        )
+
+    r_win_unav_end = await run(
+        text,
+        open_inputs(),
+        trig("run_end"),
+        states=base_states(
+            fan_a="on",
+            run_state=rec_open_due,
+            fan_ts=rec_open_due["s"],
+            **{WIN_A: ("unavailable", {}, None), WIN_B: ("unknown", {}, None)},
+        ),
+    )
+    assert r_win_unav_end.finals[FAN_A] == "off" and r_win_unav_end.record["x"] == 0, r_win_unav_end.record
+
+    fired_unav_close = await run_triggers(
+        text,
+        open_inputs(open_for={"seconds": 0.08}, closed_for={"seconds": 0.08}),
+        states=base_states(**{WIN_A: ("on", {}, None), WIN_B: ("unavailable", {}, None)}),
+        steps=[("set", WIN_A, "off", {}), ("sleep", 0.12)],
+    )
+    assert fired_unav_close == [("all_closed", WIN_A, None)], fired_unav_close
+    ok("CV-W8/W11: unavailable/unknown open sensors cannot start, do not block all_closed, and do not set x")
+
+    # 48. CV-W9 / CV-W11: record length with `x` (start & extend pre-check, plus 50-char 2-fan record with x)
+    # Without open_sensors, [FAN_A, FAN_B] record fits max=115 (~112 chars); adding "x":0 makes ~118 chars > 115 -> blocked!
+    x_tight_cfg = open_inputs()
+    no_x_states = base_states(co2="1100", fan_a="off", fan_b="off")
+    no_x_states[RUN_STATE] = ("", {"max": 115}, None)
+    r_no_x_fit = await run(text, full_inputs(in_window=True), trig("co2_high", CO2), states=no_x_states)
+    assert set(r_no_x_fit.record["f"]) == {FAN_A, FAN_B} and "x" not in r_no_x_fit.record, r_no_x_fit.record
+
+    x_tight_states = base_states(fan_a="off", fan_b="off", **{WIN_A: ("on", {}, None, now_ts - 130)})
+    x_tight_states[RUN_STATE] = ("", {"max": 115}, None)
+    r_x_over = await run(text, x_tight_cfg, trig("opened", WIN_A), states=x_tight_states)
+    assert r_x_over.calls == [] and len(r_x_over.logs) == 1 and "115-char" in r_x_over.logs[0]["message"], (
+        r_x_over.calls, r_x_over.logs,
+    )
+
+    # Extend pre-check also counts `x`: FAN_A fits, FAN_B skipped because adding FAN_B + `"x":0` exceeds max=120
+    ext_x_states = base_states(
+        fan_a="on",
+        fan_b="off",
+        run_state={"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 300, "n": 0, "x": 0},
+        **{WIN_A: ("on", {}, None, now_ts - 130)},
+    )
+    ext_x_states[RUN_STATE] = (ext_x_states[RUN_STATE][0], {"max": 120}, None)
+    r_x_ext_fit = await run(text, open_inputs(), trig("opened", WIN_A), states=ext_x_states)
+    assert sends(r_x_ext_fit, FAN_B) == 0 and r_x_ext_fit.record["f"] == [FAN_A] and r_x_ext_fit.record["r"] == "open", (
+        r_x_ext_fit.calls, r_x_ext_fit.record,
+    )
+    assert len(r_x_ext_fit.logs) == 1 and FAN_B in r_x_ext_fit.logs[0]["message"], r_x_ext_fit.logs
+
+    # 2 x 50-char exhaust fans with x=0 fits <= 255
+    r_50_x = await run(
+        text,
+        open_inputs(fans=[fan50_1, fan50_2]),
+        trig("opened", WIN_A),
+        states=base_states(**{fan50_1: ("off", {}, None), fan50_2: ("off", {}, None), WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    rec50_x_raw = json.dumps(r_50_x.record, separators=(",", ":"))
+    assert len(rec50_x_raw) <= 255 and r_50_x.record["x"] == 0, (len(rec50_x_raw), r_50_x.record)
+    print(f"50-char 2-fan open record length (with x): {len(rec50_x_raw)} chars", flush=True)
+    ok("CV-W9/W11: record length pre-check counts x on start & extend; 2x50-char open record fits <= 255")
+
+    # 49. CV-W15: CO2 floor start gate (below floor blocked, == and > floor start, real triggers, co2_floor_low stop without x, co2_floor_high restart)
+    now_ts = int(_real_now().timestamp())
+    floor_cfg = open_inputs(with_co2_sensor=True, open_co2_floor=500, open_co2_floor_for={"seconds": 0.12})
+    for fl_trig, is_man in (
+        (trig("opened", WIN_A), False),
+        (trig("ha_start"), False),
+        (trig("override_off", OVERRIDE, frm="on", to="off"), False),
+        (trig("blocker_released", BLOCKER_A, frm="on", to="off"), False),
+        (None, True),
+    ):
+        r_below_fl = await run(
+            text,
+            floor_cfg,
+            fl_trig,
+            states=base_states(co2="450", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert r_below_fl.calls == [] and r_below_fl.finals[FAN_A] == "off", (fl_trig, r_below_fl.calls)
+
+    # Boundary == 500 and > 500 start
+    for ok_ppm in ("500", "550"):
+        r_above_fl = await run(
+            text,
+            floor_cfg,
+            trig("opened", WIN_A),
+            states=base_states(co2=ok_ppm, **{WIN_A: ("on", {}, None, now_ts - 130)}),
+        )
+        assert r_above_fl.finals[FAN_A] == "on" and r_above_fl.record["r"] == "open", (ok_ppm, r_above_fl.record)
+
+    # co2_floor_low stops an open run with window still open and does NOT set spent x=1
+    r_fl_low = await run(
+        text,
+        floor_cfg,
+        trig("co2_floor_low", CO2),
+        states=base_states(
+            co2="450",
+            fan_a="on",
+            run_state=rec_open_live,
+            fan_ts=rec_open_live["s"],
+            **{WIN_A: ("on", {}, None, now_ts - 900)},
+        ),
+    )
+    assert r_fl_low.finals[FAN_A] == "off" and r_fl_low.record["f"] == [] and r_fl_low.record["x"] == 0, (
+        r_fl_low.finals, r_fl_low.record,
+    )
+    assert "co2_floor_low" in r_fl_low.logbook[0]["message"], r_fl_low.logbook
+
+    # co2_floor_high restarts when idle, x=0, WIN_A >= open_for, co2 >= floor
+    r_fl_high = await run(
+        text,
+        floor_cfg,
+        trig("co2_floor_high", CO2),
+        states=base_states(co2="500", run_state=r_fl_low.record, **{WIN_A: ("on", {}, None, now_ts - 1000)}),
+    )
+    assert r_fl_high.finals[FAN_A] == "on" and r_fl_high.record["r"] == "open", (r_fl_high.finals, r_fl_high.record)
+
+    # co2_floor_high must NOT start if WIN_A < open_for, if x == 1, or if a run is already active
+    r_fl_high_short = await run(
+        text,
+        floor_cfg,
+        trig("co2_floor_high", CO2),
+        states=base_states(co2="550", **{WIN_A: ("on", {}, None, now_ts - 60)}),
+    )
+    assert r_fl_high_short.calls == [], r_fl_high_short.calls
+
+    r_fl_high_spent = await run(
+        text,
+        floor_cfg,
+        trig("co2_floor_high", CO2),
+        states=base_states(co2="550", run_state=r_open_max.record, **{WIN_A: ("on", {}, None, now_ts - 7200)}),
+    )
+    assert r_fl_high_spent.calls == [], r_fl_high_spent.calls
+
+    r_fl_high_act = await run(
+        text,
+        floor_cfg,
+        trig("co2_floor_high", CO2),
+        states=base_states(co2="1050", fan_a="on", run_state=co2_short_for_open, **{WIN_A: ("on", {}, None, now_ts - 200)}),
+    )
+    assert r_fl_high_act.calls == [] and r_fl_high_act.record["r"] == "co2", (r_fl_high_act.calls, r_fl_high_act.record)
+
+    # Real HA triggers for co2_floor_low and co2_floor_high (incl. 450 -> 500 -> 520 step inside hold)
+    fired_floor = await run_triggers(
+        text,
+        floor_cfg,
+        states=base_states(co2="550", **{WIN_A: ("on", {}, None)}),
+        steps=[
+            ("set", CO2, "450", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.16),
+            ("set", CO2, "500", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.05),
+            ("set", CO2, "520", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.12),
+        ],
+    )
+    assert fired_floor == [("co2_floor_low", CO2, None), ("co2_floor_high", CO2, None)], f"unexpected floor triggers: {fired_floor}"
+    ok("CV-W15: CO2 floor gates start, co2_floor_low stops open without spent, co2_floor_high restarts with real HA hysteresis")
+
+    # 50. CV-W15: floor ignores co2/sched runs; floor 0 disabled; floor without sensor warns & ignores; unavailable co2 fails open
+    rec_co2_with_open = {"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 300, "a": now_ts - 300, "u": now_ts + 1500, "n": 0, "x": 0}
+    r_fl_ignores_co2 = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True, open_co2_floor=500),
+        trig("co2_floor_low", CO2),
+        states=base_states(co2="400", fan_a="on", run_state=rec_co2_with_open, **{WIN_A: ("on", {}, None)}),
+    )
+    assert r_fl_ignores_co2.calls == [] and r_fl_ignores_co2.finals[FAN_A] == "on", r_fl_ignores_co2.calls
+
+    # Floor 0 disabled: CO2 at 350 still starts, and co2_floor triggers stay disabled
+    r_fl_zero = await run(
+        text,
+        open_inputs(with_co2_sensor=True, open_co2_floor=0, open_co2_floor_for={"seconds": 0.08}),
+        trig("opened", WIN_A),
+        states=base_states(co2="350", **{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_fl_zero.finals[FAN_A] == "on" and r_fl_zero.record["r"] == "open", r_fl_zero.record
+    fired_fl_zero = await run_triggers(
+        text,
+        open_inputs(with_co2_sensor=True, open_co2_floor=0, open_co2_floor_for={"seconds": 0.08}),
+        states=base_states(co2="550", **{WIN_A: ("on", {}, None)}),
+        steps=[
+            ("set", CO2, "400", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.12),
+            ("set", CO2, "600", {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}),
+            ("sleep", 0.12),
+        ],
+    )
+    assert fired_fl_zero == [], fired_fl_zero
+
+    # Floor > 0 without co2_sensor -> logs 1 warning per trigger, ignores floor (open starts)
+    floor_no_sensor_cfg = open_inputs(open_co2_floor=500)
+    r_fl_nosens = await run(
+        text,
+        floor_no_sensor_cfg,
+        trig("opened", WIN_A),
+        states=base_states(**{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_fl_nosens.finals[FAN_A] == "on" and r_fl_nosens.record["r"] == "open", r_fl_nosens.record
+    assert len(r_fl_nosens.logs) == 1 and "open_co2_floor" in r_fl_nosens.logs[0]["message"], r_fl_nosens.logs
+
+    # Both co2_enabled=True AND open_co2_floor > 0 with no co2_sensor -> 1 combined warning, open still starts
+    both_nosens_cfg = open_inputs(co2_enabled=True, open_co2_floor=500)
+    r_both_nosens = await run(
+        text,
+        both_nosens_cfg,
+        trig("opened", WIN_A),
+        states=base_states(**{WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_both_nosens.finals[FAN_A] == "on" and len(r_both_nosens.logs) == 1, (r_both_nosens.finals, r_both_nosens.logs)
+
+    # Unavailable / unknown co2_sensor fails open on start (and does NOT stop on co2_floor_low)
+    for bad_co2 in ("unavailable", "unknown"):
+        r_fl_failopen = await run(
+            text,
+            floor_cfg,
+            trig("opened", WIN_A),
+            states=base_states(co2=bad_co2, **{WIN_A: ("on", {}, None, now_ts - 130)}),
+        )
+        assert r_fl_failopen.finals[FAN_A] == "on" and r_fl_failopen.record["r"] == "open" and r_fl_failopen.logs == [], (
+            bad_co2, r_fl_failopen.finals, r_fl_failopen.logs,
+        )
+        r_fl_unav_stop = await run(
+            text,
+            floor_cfg,
+            trig("co2_floor_low", CO2),
+            states=base_states(co2=bad_co2, fan_a="on", run_state=rec_open_live, **{WIN_A: ("on", {}, None)}),
+        )
+        assert r_fl_unav_stop.calls == [] and r_fl_unav_stop.finals[FAN_A] == "on", (bad_co2, r_fl_unav_stop.calls)
+    ok("CV-W15: floor ignores co2 runs, floor 0 disables, missing co2_sensor warns & ignores, unavailable co2_sensor fails open")
+
+    # 51. CV-W7 / CV-W9: open-sensor flow with HVAC fans & fan_change preserving x
+    hvac_open_cfg = open_inputs(fans=[], hvac_fans=[CLIMATE_A, CLIMATE_B])
+    r_hvac_open = await run(
+        text,
+        hvac_open_cfg,
+        trig("opened", WIN_A),
+        states=base_states(**{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "on"), WIN_A: ("on", {}, None, now_ts - 130)}),
+    )
+    assert r_hvac_open.record["h"] == [CLIMATE_A] and r_hvac_open.record["r"] == "open" and r_hvac_open.record["x"] == 0, r_hvac_open.record
+
+    r_hvac_open_end = await run(
+        text,
+        hvac_open_cfg,
+        trig("run_end"),
+        states=base_states(
+            run_state={**r_hvac_open.record, "u": now_ts - 5},
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on"), WIN_A: ("on", {}, None)},
+        ),
+    )
+    assert r_hvac_open_end.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_hvac_open_end.record["x"] == 1, r_hvac_open_end.record
+
+    # fan_change drop during an active run preserves x
+    rec_fc_x = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ts - 100, "a": now_ts - 100, "u": now_ts + 1700, "n": 0, "x": 1}
+    r_fc_keep_x = await run(
+        text,
+        open_inputs(in_window=True, with_co2_sensor=True, co2_enabled=True),
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context()),
+        states=base_states(fan_a="off", fan_b="on", run_state=rec_fc_x, **{WIN_A: ("on", {}, None)}),
+        this_ctx=Context(id="open-fc-ctx"),
+    )
+    assert r_fc_keep_x.record["f"] == [FAN_B] and r_fc_keep_x.record["x"] == 1, r_fc_keep_x.record
+    ok("CV-W7/W9: open-sensor runs work with hvac_fans and fan_change preserves x")
 
     print(f"{count} scenario groups passed")
 
