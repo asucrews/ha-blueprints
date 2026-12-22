@@ -1,0 +1,983 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
+  author: asucrews
+  name: CO2 Ventilation (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_co2_ventilation.md for full version history.
+
+    Runs one or more exhaust fans when bedroom/room CO2 rises above a
+    threshold during a sleep window, and on an optional daily scheduled flush.
+    Tracks fan ownership in an input_text helper so it only ever turns off fans
+    it turned on itself.
+
+    HOW IT WORKS
+      • Ownership tracking: at run start, only configured fans that are
+        currently "off" (and available) are turned on and recorded in
+        `run_state`. Any fan already "on" (manual, humidity, occupancy) is
+        never recorded and never turned off by this automation. If an owned fan
+        is turned off or changes state externally, `fan_change` drops it from
+        the record immediately without fighting.
+      • Persistent run state (`run_state` input_text): stores compact JSON
+        `{"f":[...],"r":"co2"|"sched","s":<start>,"u":<end_by>,"n":<cooldown_until>}`
+        so active runs, deadlines, and cooldowns survive Home Assistant
+        restarts and automation reloads.
+      • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON,
+        current time is inside `window_start`..`window_end` (`start == end`
+        means all day; `start > end` crosses midnight), CO2 is above
+        `co2_on_threshold` (held for `co2_on_for` on `co2_high`, or already
+        above at `window_start` / reconcile), not in `cooldown`, and no run is
+        active, turns on available off fans until `now + max_run`.
+      • Scheduled run (`schedule`): when `schedule_enabled` is ON, fires at
+        `schedule_time` for `schedule_duration` regardless of sleep window or
+        cooldown. If a CO2 run is already active, extends `end_by` to
+        `max(end_by, now + schedule_duration)`, changes reason to `"sched"`,
+        and adds any newly turned-on fans.
+      • Stop paths: `run_end` (`now >= end_by`, ~1 minute template resolution)
+        always stops; `co2_low` (`co2_sensor < co2_off_threshold` for
+        `co2_off_for`) stops only `"co2"` runs after `min_run`; `window_end`
+        stops only `"co2"` runs (when `window_start != window_end`);
+        scheduled runs always finish their full duration. Stopping turns off
+        owned fans still "on", clears `f`, and sets cooldown `n = now + cooldown`.
+      • Verify and retry: fan commands use `homeassistant.turn_on` /
+        `homeassistant.turn_off` per entity with `continue_on_error: true`, a
+        5 s verify wait (exiting early once all targets match), and one re-send
+        for any fan not at target. A fan that still fails is omitted from
+        ownership (start) or logged to `system_log` (stop).
+      • Logbook entries (`logbook.log`) are written on start and stop naming
+        the reason, CO2 reading, and fans acted on.
+      • `mode: queued` (`max: 10`, `max_exceeded: silent`): serializes
+        read-modify-write updates to `run_state` so concurrent fan changes,
+        boundary triggers, and schedule/CO2 events never overwrite each other.
+        Own fan writes are ignored by `fan_change` via context matching.
+
+    CONTROLS (priority order)
+      1. Automation Override ON → blocks new starts and reconciles; active
+         runs still finish normally (fans are never stranded on) and external
+         fan changes still update ownership. Reconciles when turned OFF.
+      2. Blocking Entities (any ON) → blocks new starts and reconciles; active
+         runs still finish normally. Reconciles when the last blocker clears.
+      3. Extra Conditions → optional user conditions checked before starting.
+
+    KNOWN LIMITS (v1.0.0)
+      • Home Assistant `input_text` helpers have a 255-character limit, which
+        holds roughly 4 fan entity IDs depending on entity ID length.
+      • `run_end` uses a `now()` template trigger with ~1-minute resolution, so
+        runs may end up to ~1 minute after `end_by`.
+      • If `co2_off_threshold` is set >= `co2_on_threshold`, `co2_low` stops are
+        suppressed and `max_run` bounds the run.
+      • Unavailable/unknown `co2_sensor` blocks CO2 starts and `co2_low` stops;
+        `run_end`, `window_end`, and scheduled runs still operate normally.
+      • If Home Assistant is down across `co2_high` or `schedule_time`, `ha_start`
+        reconciles CO2 conditions (if inside window) and stops expired active
+        runs, but does not retroactively start a missed scheduled flush.
+
+  input:
+    targets:
+      name: Sensor, Fans & State
+      icon: mdi:fan
+      description: CO2 sensor, exhaust fan entities, and the persistent run-state input_text helper.
+      collapsed: false
+      input:
+        co2_sensor:
+          name: CO2 sensor
+          description: >
+            Carbon dioxide sensor entity (ppm). Used for CO2 start/stop triggers
+            and logbook entries.
+          selector:
+            entity:
+              domain: sensor
+              device_class: carbon_dioxide
+
+        fans:
+          name: Exhaust fans
+          description: >
+            One or more switch, fan, or light entities to run. Only fans that
+            are off and available at start are turned on and tracked for turn-off.
+          selector:
+            entity:
+              domain:
+                - switch
+                - fan
+                - light
+              multiple: true
+
+        run_state:
+          name: Run state helper
+          description: >
+            Required input_text (max 255 characters, no initial value) used to
+            persist owned fans, active deadline, and cooldown across restarts.
+          selector:
+            entity:
+              domain: input_text
+
+    co2_trigger:
+      name: CO2 Trigger
+      icon: mdi:molecule-co2
+      description: Thresholds, debounce durations, and minimum/maximum runtimes for CO2-driven runs.
+      collapsed: false
+      input:
+        co2_enabled:
+          name: Enable CO2 trigger
+          description: >
+            When ON, high CO2 inside the sleep window starts ventilation. Turn
+            OFF to run only on the schedule.
+          default: true
+          selector:
+            boolean: {}
+
+        co2_on_threshold:
+          name: CO2 turn-on threshold (ppm)
+          description: >
+            Start ventilation when CO2 rises above this level during the sleep
+            window.
+          default: 1000
+          selector:
+            number:
+              min: 400
+              max: 5000
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
+        co2_on_for:
+          name: CO2 high hold duration
+          description: >
+            How long CO2 must stay above the turn-on threshold before starting.
+          default:
+            hours: 0
+            minutes: 10
+            seconds: 0
+          selector:
+            duration: {}
+
+        co2_off_threshold:
+          name: CO2 turn-off threshold (ppm)
+          description: >
+            Stop a CO2-started run early when CO2 drops below this level
+            after minimum runtime. Must be below the turn-on threshold.
+          default: 800
+          selector:
+            number:
+              min: 300
+              max: 4999
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
+        co2_off_for:
+          name: CO2 low hold duration
+          description: >
+            How long CO2 must stay below the turn-off threshold before stopping
+            a CO2-started run early.
+          default:
+            hours: 0
+            minutes: 5
+            seconds: 0
+          selector:
+            duration: {}
+
+        min_run:
+          name: Minimum CO2 run duration
+          description: >
+            Minimum time a CO2-started run must run before co2_low can stop it
+            early. Does not delay max_run or window_end stops.
+          default:
+            hours: 0
+            minutes: 10
+            seconds: 0
+          selector:
+            duration: {}
+
+        max_run:
+          name: Maximum CO2 run duration
+          description: >
+            Failsafe maximum duration for a CO2-started run.
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+    sleep_window:
+      name: Sleep Window
+      icon: mdi:weather-night
+      description: Daily window during which the CO2 trigger is allowed to start runs.
+      collapsed: false
+      input:
+        window_start:
+          name: Sleep window start
+          description: >
+            Time of day when the CO2 trigger window begins. Set equal to
+            window_end to allow CO2 runs all day.
+          default: "22:00:00"
+          selector:
+            time: {}
+
+        window_end:
+          name: Sleep window end
+          description: >
+            Time of day when the CO2 trigger window ends (active CO2 runs stop
+            here; scheduled runs finish their duration). Set equal to
+            window_start to allow CO2 runs all day.
+          default: "07:00:00"
+          selector:
+            time: {}
+
+    scheduled_run:
+      name: Scheduled Flush
+      icon: mdi:clock-outline
+      description: Optional fixed daily ventilation run (ignores sleep window and cooldown).
+      collapsed: false
+      input:
+        schedule_enabled:
+          name: Enable scheduled run
+          description: >
+            When ON, runs ventilation daily at schedule_time for
+            schedule_duration.
+          default: true
+          selector:
+            boolean: {}
+
+        schedule_time:
+          name: Scheduled run time
+          description: Time of day to start the scheduled ventilation run.
+          default: "03:00:00"
+          selector:
+            time: {}
+
+        schedule_duration:
+          name: Scheduled run duration
+          description: >
+            How long the scheduled run stays active (extends an active CO2 run
+            to at least now + schedule_duration).
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+    spacing:
+      name: Spacing & Cooldown (optional)
+      icon: mdi:timer-sand
+      description: Minimum wait after any run ends before the CO2 trigger can start a new one.
+      collapsed: true
+      input:
+        cooldown:
+          name: Cooldown after run ends
+          description: >
+            Minimum wait after a run stops before CO2 triggers may start a new
+            run. Scheduled runs ignore cooldown.
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+    controls:
+      name: Controls & Gating (optional)
+      icon: mdi:shield-check-outline
+      description: Optional automation override, blocking entities, and extra conditions.
+      collapsed: true
+      input:
+        automation_override:
+          name: Automation override (optional)
+          description: >
+            Optional input_boolean. When ON, blocks new starts and reconciles
+            (active runs still stop normally); reconciles when turned OFF.
+          default: []
+          selector:
+            entity:
+              domain: input_boolean
+
+        blocking_entities:
+          name: Blocking entities (optional)
+          description: >
+            Optional input_booleans or binary_sensors. While any is ON, new
+            starts are blocked (active runs still stop normally); reconciles
+            when the last blocker turns OFF.
+          default: []
+          selector:
+            entity:
+              domain:
+                - input_boolean
+                - binary_sensor
+              multiple: true
+
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: Optional additional conditions checked before starting a run.
+          default: []
+          selector:
+            condition: {}
+
+# queued serializes read-modify-write updates to run_state JSON so concurrent triggers never clobber state.
+mode: queued
+max: 10
+max_exceeded: silent
+
+trigger_variables:
+  co2_enabled_tv: !input co2_enabled
+  schedule_enabled_tv: !input schedule_enabled
+  run_state_tv: !input run_state
+  override_tv: !input automation_override
+  blocking_entities_tv: !input blocking_entities
+
+  has_override_tv: >-
+    {{ (override_tv is string and (override_tv | trim | length > 0))
+       or (override_tv is iterable and override_tv is not string
+           and (override_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+  has_blockers_tv: >-
+    {{ (blocking_entities_tv is string and (blocking_entities_tv | trim | length > 0))
+       or (blocking_entities_tv is iterable and blocking_entities_tv is not string
+           and (blocking_entities_tv | select('string') | map('trim') | reject('eq', '') | list | length > 0)) }}
+
+triggers:
+  - trigger: numeric_state
+    entity_id: !input co2_sensor
+    above: !input co2_on_threshold
+    for: !input co2_on_for
+    id: co2_high
+    enabled: "{{ co2_enabled_tv | bool(true) }}"
+
+  - trigger: time
+    at: !input window_start
+    id: window_start
+    enabled: "{{ co2_enabled_tv | bool(true) }}"
+
+  - trigger: time
+    at: !input schedule_time
+    id: schedule
+    enabled: "{{ schedule_enabled_tv | bool(true) }}"
+
+  - trigger: numeric_state
+    entity_id: !input co2_sensor
+    below: !input co2_off_threshold
+    for: !input co2_off_for
+    id: co2_low
+    enabled: "{{ co2_enabled_tv | bool(true) }}"
+
+  # Minute-resolution deadline trigger driven by run_state end-by timestamp `u`.
+  - trigger: template
+    value_template: >-
+      {%- set rec = states(run_state_tv) | from_json({}) -%}
+      {%- set f = rec.get('f', []) if rec is mapping else [] -%}
+      {%- set u = rec.get('u', 0) | float(0) if rec is mapping else 0 -%}
+      {{ f is iterable and f is not string and (f | length > 0) and u > 0 and as_timestamp(now()) >= u }}
+    id: run_end
+
+  - trigger: time
+    at: !input window_end
+    id: window_end
+
+  # not_to ignores attribute-only updates (e.g. power meter) and unavailable/unknown dropouts.
+  - trigger: state
+    entity_id: !input fans
+    not_to:
+      - unavailable
+      - unknown
+    id: fan_change
+
+  - trigger: state
+    entity_id: !input automation_override
+    from: "on"
+    to: "off"
+    id: override_off
+    enabled: "{{ has_override_tv }}"
+
+  - trigger: state
+    entity_id: !input blocking_entities
+    to: "off"
+    not_from:
+      - unavailable
+      - unknown
+    id: blocker_released
+    enabled: "{{ has_blockers_tv }}"
+
+  - trigger: homeassistant
+    event: start
+    id: ha_start
+
+  - trigger: event
+    event_type: automation_reloaded
+    id: ha_start
+
+variables:
+  co2_sensor_e: !input co2_sensor
+  fans_raw: !input fans
+  run_state_e: !input run_state
+
+  co2_enabled_in: !input co2_enabled
+  co2_on_thresh_in: !input co2_on_threshold
+  co2_off_thresh_in: !input co2_off_threshold
+  min_run_in: !input min_run
+  max_run_in: !input max_run
+
+  window_start_in: !input window_start
+  window_end_in: !input window_end
+
+  schedule_enabled_in: !input schedule_enabled
+  schedule_dur_in: !input schedule_duration
+  cooldown_in: !input cooldown
+
+  override_raw: !input automation_override
+  blocking_entities: !input blocking_entities
+
+  # Verify settle wait (constant, not input, so runtime tests can shorten it).
+  verify_settle_s: 5
+
+  fans_list: >-
+    {%- set x = fans_raw | default([], true) -%}
+    {%- if x is string -%}
+      {{ [x | trim] if (x | trim | length > 0) else [] }}
+    {%- elif x is iterable -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | unique | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+
+  override_e: >-
+    {%- set x = override_raw | default([], true) -%}
+    {{ (x | trim) if (x is string)
+       else ((x | select('string') | map('trim') | reject('eq', '') | list | first) | default('', true))
+       if (x is iterable) else '' }}
+
+  co2_enabled_val: "{{ co2_enabled_in | bool(true) }}"
+  schedule_enabled_val: "{{ schedule_enabled_in | bool(true) }}"
+  co2_on_val: "{{ co2_on_thresh_in | float(1000) }}"
+  co2_off_val: "{{ co2_off_thresh_in | float(800) }}"
+
+  min_run_s: >-
+    {%- set d = min_run_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      600
+    {%- endif -%}
+
+  max_run_s: >-
+    {%- set d = max_run_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      1800
+    {%- endif -%}
+
+  sched_dur_s: >-
+    {%- set d = schedule_dur_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      1800
+    {%- endif -%}
+
+  cooldown_s: >-
+    {%- set d = cooldown_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      1800
+    {%- endif -%}
+
+  window_start_hms: >-
+    {%- set p = (window_start_in | default('22:00:00', true) | string | trim).split(':') -%}
+    {{ ('%02d:%02d:%02d' | format(p[0] | int(0), p[1] | int(0), (p[2] | int(0) if p | length >= 3 else 0)))
+       if p | length >= 2 else '22:00:00' }}
+
+  window_end_hms: >-
+    {%- set p = (window_end_in | default('07:00:00', true) | string | trim).split(':') -%}
+    {{ ('%02d:%02d:%02d' | format(p[0] | int(0), p[1] | int(0), (p[2] | int(0) if p | length >= 3 else 0)))
+       if p | length >= 2 else '07:00:00' }}
+
+  # start == end means all day (in_window always true, window_end never stops).
+  window_enabled: "{{ window_start_hms != window_end_hms }}"
+  now_hms: "{{ now().strftime('%H:%M:%S') }}"
+  in_window: >-
+    {{ not window_enabled
+       or (window_start_hms < window_end_hms and window_start_hms <= now_hms and now_hms < window_end_hms)
+       or (window_start_hms > window_end_hms and (now_hms >= window_start_hms or now_hms < window_end_hms)) }}
+
+  trig_id: "{{ trigger.id if (trigger is defined and trigger.id is defined) else 'manual' }}"
+  trig_entity: "{{ trigger.entity_id if (trigger is defined and trigger.entity_id is defined) else '' }}"
+
+  # Drop fan_change runs caused by this automation's own fan writes (id or parent_id matches this.context.id).
+  is_own_fan_write: >-
+    {%- if trig_id != 'fan_change' -%}
+      false
+    {%- else -%}
+      {%- set this_id = this.context.id if (this is defined and this is not none and this.context is defined and this.context is not none) else '' -%}
+      {%- set to_ctx = trigger.to_state.context if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none and trigger.to_state.context is defined) else none -%}
+      {{ this_id != '' and to_ctx is not none and (to_ctx.id == this_id or to_ctx.parent_id == this_id) }}
+    {%- endif -%}
+
+  override_ok: "{{ override_e == '' or is_state(override_e, 'off') }}"
+  blockers_clear: >-
+    {{ (blocking_entities | default([], true) | expand)
+       | selectattr('state', 'eq', 'on') | list | count == 0 }}
+
+  is_start_trigger: "{{ trig_id in ['co2_high', 'window_start', 'schedule', 'override_off', 'blocker_released'] }}"
+
+conditions:
+  - condition: template
+    alias: Ignore own fan writes (loop avoidance)
+    value_template: "{{ trig_id != 'fan_change' or not is_own_fan_write }}"
+
+  # Stop paths (run_end, co2_low, window_end), fan_change, and ha_start must still run when override/blockers are ON so fans are never stranded.
+  - condition: or
+    alias: Allow stop/recovery paths or pass start controls
+    conditions:
+      - condition: template
+        value_template: "{{ not is_start_trigger }}"
+      - condition: and
+        conditions:
+          - condition: template
+            alias: Automation override is not active
+            value_template: "{{ override_ok }}"
+          - condition: template
+            alias: No blocking entity is active
+            value_template: "{{ blockers_clear }}"
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+
+actions:
+  - if:
+      - condition: template
+        alias: Run state helper is unavailable
+        value_template: "{{ states(run_state_e) == 'unavailable' }}"
+    then:
+      - action: system_log.write
+        # Logging failure is non-fatal (assumes system_log is loaded).
+        continue_on_error: true
+        data:
+          level: warning
+          logger: blueprints.co2_ventilation
+          message: >-
+            {%- set who = this.entity_id if (this is defined and this.entity_id is defined) else 'automation' -%}
+            CO2 Ventilation ({{ who }}) cannot proceed: run_state helper {{ run_state_e }} is unavailable.
+      - stop: Run state helper is unavailable; no-op.
+
+  - variables:
+      now_ts: "{{ as_timestamp(now()) | int }}"
+      this_entity_id: "{{ this.entity_id if (this is defined and this.entity_id is defined) else '' }}"
+      co2_raw: "{{ states(co2_sensor_e) }}"
+      co2_ok: "{{ has_value(co2_sensor_e) and is_number(co2_raw) and not (co2_raw is boolean) }}"
+      co2_num: "{{ co2_raw | float(0) if co2_ok else 0 }}"
+      co2_display: "{{ (co2_num | round(0) | int ~ ' ppm') if co2_ok else co2_raw }}"
+
+      rec_parsed: "{{ states(run_state_e) | from_json({}) }}"
+      rec_valid: "{{ rec_parsed is mapping }}"
+      rec_f: >-
+        {%- if rec_valid and rec_parsed.get('f') is iterable and rec_parsed.get('f') is not string -%}
+          {{ rec_parsed.get('f', []) | select('string') | reject('eq', '') | unique | list }}
+        {%- else -%}
+          []
+        {%- endif -%}
+      rec_r: "{{ rec_parsed.get('r', '') | string if rec_valid else '' }}"
+      rec_s: "{{ rec_parsed.get('s', 0) | float(0) if rec_valid else 0 }}"
+      rec_u: "{{ rec_parsed.get('u', 0) | float(0) if rec_valid else 0 }}"
+      rec_n: "{{ rec_parsed.get('n', 0) | float(0) if rec_valid else 0 }}"
+      rec_active: "{{ (rec_f | count) > 0 }}"
+      in_cooldown: "{{ rec_n > 0 and now_ts < rec_n }}"
+
+      override_ok_now: "{{ override_e == '' or is_state(override_e, 'off') }}"
+      blockers_clear_now: >-
+        {{ (blocking_entities | default([], true) | expand)
+           | selectattr('state', 'eq', 'on') | list | count == 0 }}
+
+  # 1. External fan state change -> drop ownership if an owned fan changed externally.
+  - if:
+      - condition: template
+        alias: Triggered by fan_change
+        value_template: "{{ trig_id == 'fan_change' }}"
+    then:
+      - variables:
+          fc_to: "{{ trigger.to_state.state if (trigger is defined and trigger.to_state is defined and trigger.to_state is not none) else '' }}"
+          fc_from: "{{ trigger.from_state.state if (trigger is defined and trigger.from_state is defined and trigger.from_state is not none) else '' }}"
+          fc_drop: >-
+            {{ rec_active and not is_own_fan_write and (trig_entity in rec_f)
+               and (fc_to == 'off' or (fc_from not in ['unavailable', 'unknown', ''] and fc_to != fc_from)) }}
+          fc_new_f: "{{ rec_f | reject('eq', trig_entity) | list }}"
+      - if:
+          - condition: template
+            alias: Owned fan changed externally; drop from record
+            value_template: "{{ fc_drop }}"
+        then:
+          - variables:
+              fc_new_n: "{{ (now_ts + cooldown_s) | int if (fc_new_f | count == 0) else (rec_n | int) }}"
+              fc_payload: >-
+                {{ {'f': fc_new_f, 'r': rec_r, 's': rec_s | int, 'u': rec_u | int, 'n': fc_new_n | int} | to_json }}
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ run_state_e }}"
+            data:
+              value: "{{ fc_payload }}"
+            # Helper write failure must not crash the automation; keep trace visibility.
+            continue_on_error: true
+          - if:
+              - condition: template
+                alias: Last owned fan dropped externally
+                value_template: "{{ fc_new_f | count == 0 }}"
+            then:
+              - action: logbook.log
+                # Logbook failure is non-fatal (assumes logbook integration is loaded).
+                continue_on_error: true
+                data:
+                  name: CO2 Ventilation
+                  message: >-
+                    Stopped (external fan change, CO2 {{ co2_display }}): dropped {{ trig_entity }}
+                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+              - stop: Last owned fan changed externally; dropped ownership and set cooldown.
+            else:
+              - stop: Owned fan changed externally; dropped from record.
+        else:
+          - stop: Fan change ignored (not owned or transient recovery).
+
+  # 2. Decide stop vs start/extend vs no-op for all other triggers (and manual runs).
+  - variables:
+      stop_reason: >-
+        {%- if not rec_active -%}
+          {{ '' }}
+        {%- elif trig_id == 'run_end' and rec_u > 0 and now_ts >= rec_u -%}
+          run_end
+        {%- elif trig_id == 'co2_low' and rec_r == 'co2' and co2_enabled_val and co2_ok
+                 and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
+          co2_low
+        {%- elif trig_id == 'window_end' and rec_r == 'co2' and window_enabled and not in_window -%}
+          window_end
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_u > 0 and now_ts >= rec_u -%}
+          run_end
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
+          window_end
+        {%- else -%}
+          {{ '' }}
+        {%- endif -%}
+
+      wants_co2_start: >-
+        {{ trig_id in ['co2_high', 'window_start', 'override_off', 'blocker_released', 'ha_start', 'manual']
+           and stop_reason == ''
+           and not rec_active
+           and co2_enabled_val
+           and in_window
+           and co2_ok
+           and co2_num > co2_on_val
+           and not in_cooldown }}
+
+      wants_sched_start: "{{ trig_id == 'schedule' and schedule_enabled_val }}"
+      start_reason: "{{ 'sched' if wants_sched_start else ('co2' if wants_co2_start else '') }}"
+
+  # 3. Stop path: turn off owned fans still "on" (with verify + one re-send), clear `f`, set `n`.
+  - if:
+      - condition: template
+        alias: Active run should stop
+        value_template: "{{ stop_reason != '' }}"
+    then:
+      - variables:
+          stop_targets: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for e in rec_f -%}
+              {%- if states(e) == 'on' -%}
+                {%- set ns.out = ns.out + [e] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.out }}
+      - if:
+          - condition: template
+            alias: Owned fans are still on
+            value_template: "{{ stop_targets | count > 0 }}"
+        then:
+          - repeat:
+              for_each: "{{ stop_targets }}"
+              sequence:
+                - action: homeassistant.turn_off
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  # A single fan failure must not skip the rest or prevent clearing ownership; verify/retry handles it.
+                  continue_on_error: true
+          - wait_template: >-
+              {%- set ns = namespace(pending=0) -%}
+              {%- for e in stop_targets -%}
+                {%- if states(e) != 'off' -%}
+                  {%- set ns.pending = ns.pending + 1 -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.pending == 0 }}
+            timeout:
+              seconds: "{{ verify_settle_s }}"
+            continue_on_timeout: true
+          - variables:
+              stop_retry_list: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in stop_targets -%}
+                  {%- if has_value(e) and states(e) != 'off' -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+          - if:
+              - condition: template
+                alias: Some owned fans did not turn off; re-send once
+                value_template: "{{ stop_retry_list | count > 0 }}"
+            then:
+              - repeat:
+                  for_each: "{{ stop_retry_list }}"
+                  sequence:
+                    - action: homeassistant.turn_off
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      # Log any persistent failure after the verify wait rather than aborting.
+                      continue_on_error: true
+              - wait_template: >-
+                  {%- set ns = namespace(pending=0) -%}
+                  {%- for e in stop_retry_list -%}
+                    {%- if states(e) != 'off' -%}
+                      {%- set ns.pending = ns.pending + 1 -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.pending == 0 }}
+                timeout:
+                  seconds: "{{ verify_settle_s }}"
+                continue_on_timeout: true
+          - variables:
+              stop_failed: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in stop_targets -%}
+                  {%- if states(e) != 'off' -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+          - if:
+              - condition: template
+                alias: Fan still failed to turn off after retry
+                value_template: "{{ stop_failed | count > 0 }}"
+            then:
+              - action: system_log.write
+                # Logging failure is non-fatal (assumes system_log is loaded).
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) failed to turn off fan(s) after retry:
+                    {% for e in stop_failed %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
+
+      - variables:
+          stop_ts: "{{ as_timestamp(now()) | int }}"
+          stop_payload: >-
+            {{ {'f': [], 'r': rec_r, 's': rec_s | int, 'u': rec_u | int, 'n': (stop_ts + cooldown_s) | int} | to_json }}
+      - action: input_text.set_value
+        target:
+          entity_id: "{{ run_state_e }}"
+        data:
+          value: "{{ stop_payload }}"
+        # Helper write failure should not prevent logbook write.
+        continue_on_error: true
+      - action: logbook.log
+        # Logbook failure is non-fatal (assumes logbook integration is loaded).
+        continue_on_error: true
+        data:
+          name: CO2 Ventilation
+          message: >-
+            Stopped ({{ stop_reason }}, CO2 {{ co2_display }}): {{ (stop_targets | join(', ')) if (stop_targets | count > 0) else 'none (already off)' }}
+          entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+      - stop: "Stopped ventilation ({{ stop_reason }})."
+
+  # 4. Start / extend path: check override, blockers, and extra_conditions (enforces controls on manual/ha_start too).
+  - if:
+      - condition: template
+        alias: Run should start or extend
+        value_template: "{{ start_reason != '' }}"
+    then:
+      - if:
+          - condition: template
+            alias: Automation override is not active
+            value_template: "{{ override_ok_now }}"
+          - condition: template
+            alias: No blocking entity is active
+            value_template: "{{ blockers_clear_now }}"
+          - condition: and
+            alias: Extra conditions
+            conditions: !input extra_conditions
+        then:
+          - variables:
+              start_ts: "{{ as_timestamp(now()) | int }}"
+              # Only fans currently "off" (and available) are eligible for ownership; already-on fans are untouched.
+              start_targets: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in fans_list -%}
+                  {%- if e not in rec_f and states(e) == 'off' -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+          - if:
+              - condition: template
+                alias: Off/available fans need turning on
+                value_template: "{{ start_targets | count > 0 }}"
+            then:
+              - repeat:
+                  for_each: "{{ start_targets }}"
+                  sequence:
+                    - action: homeassistant.turn_on
+                      target:
+                        entity_id: "{{ repeat.item }}"
+                      # Continue on error so other fans still run and verify can retry this one.
+                      continue_on_error: true
+              - wait_template: >-
+                  {%- set ns = namespace(pending=0) -%}
+                  {%- for e in start_targets -%}
+                    {%- if states(e) != 'on' -%}
+                      {%- set ns.pending = ns.pending + 1 -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.pending == 0 }}
+                timeout:
+                  seconds: "{{ verify_settle_s }}"
+                continue_on_timeout: true
+              - variables:
+                  start_retry_list: >-
+                    {%- set ov_ok = override_e == '' or is_state(override_e, 'off') -%}
+                    {%- set blk_ok = (blocking_entities | default([], true) | expand) | selectattr('state', 'eq', 'on') | list | count == 0 -%}
+                    {%- set ns = namespace(out=[]) -%}
+                    {%- if ov_ok and blk_ok -%}
+                      {%- for e in start_targets -%}
+                        {%- if has_value(e) and states(e) != 'on' -%}
+                          {%- set ns.out = ns.out + [e] -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                    {{ ns.out }}
+              - if:
+                  - condition: template
+                    alias: Some fans did not turn on; re-send once
+                    value_template: "{{ start_retry_list | count > 0 }}"
+                then:
+                  - repeat:
+                      for_each: "{{ start_retry_list }}"
+                      sequence:
+                        - action: homeassistant.turn_on
+                          target:
+                            entity_id: "{{ repeat.item }}"
+                          # A still-failing fan is omitted from ownership rather than aborting.
+                          continue_on_error: true
+                  - wait_template: >-
+                      {%- set ns = namespace(pending=0) -%}
+                      {%- for e in start_retry_list -%}
+                        {%- if states(e) != 'on' -%}
+                          {%- set ns.pending = ns.pending + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ ns.pending == 0 }}
+                    timeout:
+                      seconds: "{{ verify_settle_s }}"
+                    continue_on_timeout: true
+
+          - variables:
+              turned_on_fans: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in start_targets -%}
+                  {%- if states(e) == 'on' -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+              failed_on_fans: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in start_targets -%}
+                  {%- if states(e) != 'on' -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+              combined_fans: "{{ (rec_f + turned_on_fans) | unique | list }}"
+          - if:
+              - condition: template
+                alias: Some fans failed to turn on after retry
+                value_template: "{{ failed_on_fans | count > 0 }}"
+            then:
+              - action: system_log.write
+                # Logging failure is non-fatal (assumes system_log is loaded).
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) failed to turn on fan(s) after retry (not recorded):
+                    {% for e in failed_on_fans %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
+
+          - if:
+              - condition: template
+                alias: At least one owned fan is active
+                value_template: "{{ combined_fans | count > 0 }}"
+            then:
+              - variables:
+                  dur_s: "{{ sched_dur_s if start_reason == 'sched' else max_run_s }}"
+                  new_s: "{{ rec_s | int if rec_active else start_ts }}"
+                  target_u: "{{ start_ts + dur_s }}"
+                  new_u: "{{ ([rec_u | int, target_u] | max) if rec_active else target_u }}"
+                  start_payload: >-
+                    {{ {'f': combined_fans, 'r': start_reason, 's': new_s | int, 'u': new_u | int, 'n': rec_n | int} | to_json }}
+              - if:
+                  - condition: template
+                    alias: State JSON exceeds input_text 255-char limit
+                    value_template: "{{ (start_payload | length) > 255 }}"
+                then:
+                  - action: system_log.write
+                    # Logging failure is non-fatal (assumes system_log is loaded).
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      logger: blueprints.co2_ventilation
+                      message: >-
+                        {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                        CO2 Ventilation ({{ who }}) run_state payload ({{ start_payload | length }} chars) exceeds 255-char input_text limit.
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ start_payload }}"
+                # Keep trace and logbook running even if helper write rejects >255 chars.
+                continue_on_error: true
+              - action: logbook.log
+                # Logbook failure is non-fatal (assumes logbook integration is loaded).
+                continue_on_error: true
+                data:
+                  name: CO2 Ventilation
+                  message: >-
+                    {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason }}, CO2 {{ co2_display }}): {{ combined_fans | join(', ') }}
+                  entity_id: "{{ this_entity_id if this_entity_id != '' else co2_sensor_e }}"
+              - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
+            else:
+              - stop: No off/available fans turned on; no-op.
+        else:
+          - stop: Blocked by override, blocking entity, or extra conditions; no-op.
+
+  - stop: No action required; no-op.
