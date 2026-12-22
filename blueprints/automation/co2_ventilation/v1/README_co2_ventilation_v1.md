@@ -1,0 +1,70 @@
+# CO2 Ventilation v1
+
+Automation blueprint (`v1.0.0`, `min_version: 2026.12.1`) that turns on one or more exhaust fans when CO2 rises above a threshold during a sleep window, and optionally runs a daily scheduled ventilation flush, while only ever turning off fans it turned on itself.
+
+## Files
+
+- `co2_ventilation.yaml` — automation blueprint (`v1.0.0`).
+- `CHANGELOG_co2_ventilation.md` — version history.
+
+## What the Blueprint Does
+
+- **Ownership safety (core rule):** At run start, only configured `fans` currently `off` and available are turned on and recorded in `run_state`. Any fan already `on` (started manually or by another automation such as humidity or occupancy) is never recorded and never turned off by this automation. If an owned fan is turned off or changed externally, `fan_change` drops it from `run_state` immediately without fighting.
+- **Persistent run state (`run_state` `input_text`):** Stores compact JSON `{"f":[<owned fan ids>],"r":"co2"|"sched","s":<start ts>,"u":<end-by ts>,"n":<cooldown-until ts>}` so active runs, deadlines, and cooldowns survive Home Assistant restarts and automation reloads. Create the `input_text` with `max: 255` and no `initial:` value so Home Assistant restores it across restarts. Empty or invalid JSON is treated as idle.
+- **CO2-triggered runs (`co2_high`, `window_start`, reconcile):** When `co2_enabled` is ON, the current time is inside `window_start`–`window_end` (`start > end` crosses midnight; `start == end` means all day), `co2_sensor` is numeric and above `co2_on_threshold` (held for `co2_on_for` on `co2_high`, or already above on `window_start` / `ha_start` / `override_off` / `blocker_released` / manual run), not in `cooldown`, and no run is active, turns on available off fans until `now + max_run`.
+- **Scheduled flush (`schedule`):** When `schedule_enabled` is ON, triggers at `schedule_time` for `schedule_duration`, ignoring both the sleep window and `cooldown`. If a CO2 run is already active, extends `end_by` to `max(end_by, now + schedule_duration)`, switches reason to `"sched"`, and adds any newly turned-on fans (already-on unowned fans remain untouched).
+- **Stop paths:**
+  - `run_end` (`now >= end_by`, ~1-minute template trigger resolution): always stops the active run.
+  - `co2_low` (`co2_sensor < co2_off_threshold` for `co2_off_for`): stops only `"co2"` runs and only after `min_run` has elapsed.
+  - `window_end`: stops only `"co2"` runs (when `window_start != window_end`); scheduled runs always finish their full duration.
+  - Stopping turns off owned fans still `on`, clears `f`, and writes `n = now + cooldown`.
+- **Verify and one re-send:** Calls `homeassistant.turn_on` / `homeassistant.turn_off` per entity with `continue_on_error: true`, waits up to `5 s` (exiting early once all target fans match), and re-sends once for any fan still not at target. A fan that still fails is omitted from ownership on start or logged via `system_log.write` (`logger: blueprints.co2_ventilation`) on stop.
+- **Logbook entries (`logbook.log`):** Writes an entry on start, extend, and stop naming the reason, current CO2 reading (or `unavailable`), and affected fans.
+- **Concurrency & loop avoidance (`mode: queued`, `max: 10`, `max_exceeded: silent`):** Queuing serializes read-modify-write updates to `run_state` JSON. Own fan writes are dropped at the top-level condition of `fan_change` by matching `trigger.to_state.context` against `this.context.id`.
+- **Controls (priority order):**
+  1. `automation_override` ON → blocks new starts and reconciles; active runs still finish normally (fans are never stranded on) and external `fan_change` events still drop ownership. Reconciles when turned OFF (`on` → `off`).
+  2. `blocking_entities` (any ON) → blocks new starts and reconciles; active runs still finish normally. Reconciles when the last blocker turns OFF.
+  3. `extra_conditions` → optional user conditions checked before starting.
+
+## Standards Notes (`Should` omissions)
+
+- **No helper overrides for thresholds, windows, or durations:** Settings intentionally live in the blueprint inputs (automation settings form) rather than dashboard helpers so each instance stays self-contained except for the single internal `run_state` `input_text`.
+- **No `respect_others` boolean toggle:** Per-fan ownership tracking in `run_state` enforces strict non-interference directly (fans already `on` are never recorded or turned off, and externally changed fans are dropped immediately without needing a heuristic toggle).
+
+## Required Helper
+
+| Helper | Type | Max | Purpose |
+|---|---|---|---|
+| `run_state` | `input_text` | `255` | Stores active owned fans (`f`), run reason (`r`), start (`s`), deadline (`u`), and cooldown (`n`) as compact JSON. Omit `initial:` so state survives restarts. |
+
+## Key Inputs
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `co2_sensor` | `entity` (`sensor`, `carbon_dioxide`) | required | CO2 sensor entity (ppm) |
+| `fans` | `entity` (`switch` / `fan` / `light`, multiple) | required | Exhaust fan entities to manage |
+| `run_state` | `entity` (`input_text`) | required | Persistent JSON state helper (max 255) |
+| `co2_enabled` | `boolean` | `true` | Enable CO2-based runs |
+| `co2_on_threshold` | `number` (`ppm`) | `1000` | Turn-on threshold |
+| `co2_on_for` | `duration` | `00:10:00` | High-CO2 hold before starting |
+| `co2_off_threshold` | `number` (`ppm`) | `800` | Early turn-off threshold (must be below `co2_on_threshold`) |
+| `co2_off_for` | `duration` | `00:05:00` | Low-CO2 hold before early stop |
+| `min_run` | `duration` | `00:10:00` | Minimum CO2 run before `co2_low` can stop |
+| `max_run` | `duration` | `00:30:00` | Maximum CO2 run duration |
+| `window_start` | `time` | `"22:00:00"` | Sleep window start (`== window_end` means all day) |
+| `window_end` | `time` | `"07:00:00"` | Sleep window end |
+| `schedule_enabled` | `boolean` | `true` | Enable daily scheduled run |
+| `schedule_time` | `time` | `"03:00:00"` | Scheduled run start time |
+| `schedule_duration` | `duration` | `00:30:00` | Scheduled run duration |
+| `cooldown` | `duration` | `00:30:00` | Wait after run ends before CO2 may start again |
+| `automation_override` | `entity` (`input_boolean`) | `[]` | Optional override blocking new starts |
+| `blocking_entities` | `entity` (`input_boolean` / `binary_sensor`, multiple) | `[]` | Optional blockers holding new starts |
+| `extra_conditions` | `condition` | `[]` | Optional extra conditions before starting |
+
+## Setup
+
+1. Create an `input_text` helper with `max: 255` and no `initial:` value (see `examples/co2_ventilation/README.md`).
+2. Install `blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml` (`min_version: 2026.12.1`).
+3. Create an automation instance selecting `co2_sensor`, `fans`, and `run_state`.
+4. Adjust thresholds, sleep window, scheduled flush, and optional controls (`automation_override`, `blocking_entities`, `extra_conditions`).
+5. Test with **Run actions** inside the sleep window (reconciles CO2 if above threshold; no-op outside the window) and check the automation trace and Logbook.
