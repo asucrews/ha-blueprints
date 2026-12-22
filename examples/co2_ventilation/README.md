@@ -6,7 +6,7 @@ Blueprint source:
 
 Files:
 - `example_co2_ventilation_automation.yaml` — bedroom CO2 + nightly schedule automation using placeholder entities.
-- `example_window_ventilation_automation.yaml` — open-window ventilation automation with `co2_enabled: false`, `schedule_enabled: false`, and an `open_co2_floor` (`500 ppm`) using placeholder entities.
+- `example_window_ventilation_automation.yaml` — open-window ventilation automation with `co2_enabled: false`, `schedule_enabled: false`, an `open_co2_floor` (`500 ppm`), and an `open_co2_floor_band` (`50 ppm`) using placeholder entities.
 
 Required `input_text` helper (add one per automation instance to a package or `configuration.yaml`, omitting `initial:` so state survives restarts):
 

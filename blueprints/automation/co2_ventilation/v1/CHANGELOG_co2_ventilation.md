@@ -1,5 +1,14 @@
 # CHANGELOG — CO2 Ventilation
 
+## v1.3.0
+
+- Add optional `open_co2_floor_band` input (ppm, `default: 0`, `min: 0`, `max: 1000`, `mode: box`) under `Open sensors` to avoid cycling around `open_co2_floor` (`0` preserves `v1.2.0` time-only hysteresis). Active `"open"` runs still stop below `open_co2_floor` and fresh `opened` events still start at `>= open_co2_floor`, while `co2_floor_high` and every other open start/restart (`ha_start` cold start/reload, `manual`, `override_off`, `blocker_released`) require `>= open_co2_floor + open_co2_floor_band`. No new `run_state` JSON keys are added.
+- Reconcile below-threshold active runs immediately on `ha_start` (`homeassistant` `start`, `automation_reloaded`, or manual runs) through the normal stop path (own-context/120 s guard, `o`/`ho`, cooldown `n`):
+  - Active `"open"` runs with `open_co2_floor > 0` and numeric `co2_sensor < open_co2_floor` stop immediately with `co2_floor_low` without waiting `open_co2_floor_for` and without setting `x = 1` (failing open when floor is `0` or the sensor is missing/`unavailable`/non-numeric).
+  - Active `"co2"` runs with `co2_enabled`, `min_run` elapsed since `s`, `co2_off_threshold < co2_on_threshold`, and numeric `co2_sensor < co2_off_threshold` stop immediately with `co2_low` without waiting `co2_off_for` (`"sched"` runs are untouched).
+- Start open runs on cold Home Assistant startup (`trigger.platform == 'homeassistant'` and `trigger.event == 'start'`, distinguished from `automation_reloaded` and manual runs which share `id: ha_start` and keep the real `last_changed >= open_for` rule): when idle and any open sensor is `"on"`, treat it as having met `open_for` and start an `"open"` run if all normal gates pass (`x == 0`, override, blockers, extra conditions, `open_co2_floor + open_co2_floor_band`, and 255-char check). Stops are evaluated before starts so expired or below-threshold active runs stop without immediately restarting.
+- Documentation updates: document `unavailable` open sensors at startup (count as closed so an open run may stop and restart ~`open_for` later), note that extending a `"sched"` run with an open start switches reason `r` to `"open"` so `all_closed` can end it early, replace the time-only hysteresis note with `open_co2_floor_band`, clarify stop wording for `h`/`ho`, and clarify per-trigger warning wording.
+
 ## v1.2.0
 
 - Make `co2_sensor` optional (`default: []`) so open-sensor or scheduled-only instances do not require a CO2 sensor; log one `system_log.write` warning per trigger and skip the CO2 path (or ignore `open_co2_floor`) when `co2_enabled` is ON or `open_co2_floor > 0` without a sensor.
