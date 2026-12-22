@@ -8,4 +8,4 @@ CO2 Ventilation blueprint.
 
 ## Summary
 
-Runs one or more exhaust fans when a room CO2 sensor exceeds a threshold during a configurable sleep window, and on an optional daily scheduled flush. Persists active run state, deadlines, and cooldowns in a dedicated `input_text` helper so runs survive Home Assistant restarts and automation reloads, and tracks per-fan ownership so it never turns off a fan it did not turn on.
+Runs one or more exhaust fans and/or thermostat HVAC fans (`fan_mode`) when a room CO2 sensor exceeds a threshold during a configurable sleep window, and on an optional daily scheduled flush. Persists active run state, deadlines, and cooldowns in a dedicated `input_text` helper so runs survive Home Assistant restarts and automation reloads, and tracks per-device ownership so it never turns off an exhaust fan or resets a thermostat fan mode that was already on or manually changed.

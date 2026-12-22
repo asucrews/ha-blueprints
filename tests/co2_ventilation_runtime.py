@@ -34,6 +34,9 @@ CO2 = "sensor.bedroom_co2"
 FAN_A = "switch.bathroom_fan"
 FAN_B = "fan.exhaust_fan"
 FAN_C = "light.vent_fan"
+CLIMATE_A = "climate.example_thermostat_a"
+CLIMATE_B = "climate.example_thermostat_b"
+CLIMATE_C = "climate.example_thermostat_c"
 RUN_STATE = "input_text.co2_ventilation_state"
 OVERRIDE = "input_boolean.co2_override"
 BLOCKER_A = "input_boolean.co2_blocker_a"
@@ -103,6 +106,37 @@ def full_inputs(in_window=True, base=None, **extra):
     )
 
 
+def hvac_inputs(in_window=True, base=None, hvac_fans=None, **extra):
+    return full_inputs(
+        in_window,
+        base=base,
+        fans=[],
+        hvac_fans=[CLIMATE_A, CLIMATE_B] if hvac_fans is None else hvac_fans,
+        **extra,
+    )
+
+
+def climate_state(
+    hvac_mode="heat",
+    fan_mode="auto",
+    *,
+    current_temperature=68,
+    temperature=70,
+    fan_modes=("on", "auto", "circulate"),
+    ctx=None,
+    ts=None,
+):
+    if hvac_mode in ("unavailable", "unknown"):
+        return (hvac_mode, {}, ctx, ts)
+    attrs = {
+        "fan_mode": fan_mode,
+        "fan_modes": list(fan_modes),
+        "current_temperature": current_temperature,
+        "temperature": temperature,
+    }
+    return (hvac_mode, attrs, ctx, ts)
+
+
 def base_states(
     co2="1100",
     fan_a="off",
@@ -140,13 +174,13 @@ def expand(text, bp_inputs):
     return PLATFORM_SCHEMA(bound.async_substitute())
 
 
-def trig(trig_id, entity=None, frm=None, to=None, to_ctx=None, frm_ctx=None, to_ts=None):
+def trig(trig_id, entity=None, frm=None, to=None, to_ctx=None, frm_ctx=None, to_ts=None, frm_attrs=None, to_attrs=None):
     out = {"platform": "test", "id": trig_id, "entity_id": entity}
     if frm is not None:
-        out["from_state"] = State(entity or FAN_A, frm, context=frm_ctx)
+        out["from_state"] = State(entity or FAN_A, frm, attributes=frm_attrs or {}, context=frm_ctx)
     if to is not None:
         lc = datetime.fromtimestamp(to_ts, tz=dt_util.UTC) if to_ts is not None else None
-        out["to_state"] = State(entity or FAN_A, to, last_changed=lc, context=to_ctx)
+        out["to_state"] = State(entity or FAN_A, to, attributes=to_attrs or {}, last_changed=lc, context=to_ctx)
     return out
 
 
@@ -157,6 +191,7 @@ class Result:
         self.logbook = []
         self.stop = None
         self.finals = {}
+        self.final_attrs = {}
         self.cond_passed = None
         self.record = None
 
@@ -226,8 +261,23 @@ class Rig:
         async def logbook_log(call):
             self.res.logbook.append(dict(call.data))
 
+        async def climate_set_fan_mode(call):
+            fan_mode = str(call.data["fan_mode"])
+            for e in self.ents(call):
+                self.res.calls.append(("climate.set_fan_mode", e, fan_mode, call.context))
+                cnt = self.bump(e)
+                if self.drop(e, cnt, "set_fan_mode"):
+                    raise HomeAssistantError("thermostat did not respond")
+                st = hass.states.get(e)
+                attrs = dict(st.attributes) if st else {}
+                attrs["fan_mode"] = fan_mode
+                hass.states.async_set(e, st.state if st else "heat", attrs, context=call.context, timestamp=fake_now().timestamp())
+                if self.on_call:
+                    await self.on_call("set_fan_mode", e, cnt, hass, call)
+
         hass.services.async_register("homeassistant", "turn_on", ha_turn_on)
         hass.services.async_register("homeassistant", "turn_off", ha_turn_off)
+        hass.services.async_register("climate", "set_fan_mode", climate_set_fan_mode)
         hass.services.async_register("input_text", "set_value", text_set_value)
         hass.services.async_register("system_log", "write", log_write)
         hass.services.async_register("logbook", "log", logbook_log)
@@ -294,6 +344,7 @@ async def run(
             for entity_id in states:
                 st = hass.states.get(entity_id)
                 rig.res.finals[entity_id] = st.state if st else None
+                rig.res.final_attrs[entity_id] = dict(st.attributes) if st else {}
             rs = hass.states.get(RUN_STATE)
             if rs and rs.state.startswith("{"):
                 try:
@@ -2408,6 +2459,747 @@ async def main():
     # 28b. 27a queued stop+schedule sequence with B's turn_on confirmation delayed past the schedule run and stale fan_change
     await test_queued_stop_then_schedule(delay_b_confirm=True)
     ok("CV-P22a: ceil(now) on all `a` writes blocks same-second stale 'off' (incl. delayed B confirm in queued 27a) while external off >= 1 s after `a` still drops")
+
+    # 29. CV-H18 / CV-H19: HVAC-only start & extend: only off_mode owned, already on_mode & third mode untouched, HVAC mode/setpoints preserved
+    hvac_cfg3 = hvac_inputs(in_window=True, hvac_fans=[CLIMATE_A, CLIMATE_B, CLIMATE_C])
+    hvac_start_states = base_states(
+        co2="1100",
+        **{
+            CLIMATE_A: climate_state("heat", "auto", current_temperature=68, temperature=70),
+            CLIMATE_B: climate_state("heat", "on", current_temperature=68, temperature=70),
+            CLIMATE_C: climate_state("cool", "circulate", current_temperature=74, temperature=72),
+        },
+    )
+    r_hvac_start = await run(text, hvac_cfg3, trig("co2_high", CO2), states=hvac_start_states)
+    assert sends(r_hvac_start, CLIMATE_A, "climate.set_fan_mode") == 1, r_hvac_start.calls
+    assert r_hvac_start.sends(CLIMATE_A, "climate.set_fan_mode")[0][2] == "on", r_hvac_start.calls
+    assert sends(r_hvac_start, CLIMATE_B) == 0 and sends(r_hvac_start, CLIMATE_C) == 0, r_hvac_start.calls
+    assert r_hvac_start.final_attrs[CLIMATE_A]["fan_mode"] == "on", r_hvac_start.final_attrs
+    assert r_hvac_start.finals[CLIMATE_A] == "heat" and r_hvac_start.final_attrs[CLIMATE_A]["temperature"] == 70, (
+        r_hvac_start.finals, r_hvac_start.final_attrs,
+    )
+    assert r_hvac_start.record["h"] == [CLIMATE_A] and r_hvac_start.record["ho"] == [] and r_hvac_start.record["f"] == [], r_hvac_start.record
+    assert len(r_hvac_start.logbook) == 1 and CLIMATE_A in r_hvac_start.logbook[0]["message"] and "on" in r_hvac_start.logbook[0]["message"], (
+        r_hvac_start.logbook,
+    )
+
+    # hvac_mode="off" with fan_mode="auto" is available and eligible; custom on_mode/off_mode supported
+    custom_hvac_cfg = hvac_inputs(
+        in_window=True,
+        hvac_fans=[CLIMATE_A, CLIMATE_B],
+        hvac_fan_on_mode="circulate",
+        hvac_fan_off_mode="auto",
+    )
+    r_hvac_custom = await run(
+        text,
+        custom_hvac_cfg,
+        trig("window_start"),
+        states=base_states(
+            co2="1150",
+            **{
+                CLIMATE_A: climate_state("off", "auto"),
+                CLIMATE_B: climate_state("heat", "circulate"),
+            },
+        ),
+    )
+    assert r_hvac_custom.sends(CLIMATE_A, "climate.set_fan_mode")[0][2] == "circulate", r_hvac_custom.calls
+    assert sends(r_hvac_custom, CLIMATE_B) == 0 and r_hvac_custom.record["h"] == [CLIMATE_A], (r_hvac_custom.calls, r_hvac_custom.record)
+
+    # Schedule extend on HVAC-only CO2 run adds newly eligible CLIMATE_B
+    rec_hvac_co2 = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 300, "n": 0}
+    r_hvac_ext = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("schedule"),
+        states=base_states(
+            co2="900",
+            run_state=rec_hvac_co2,
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                CLIMATE_B: climate_state("heat", "auto"),
+            },
+        ),
+    )
+    assert sends(r_hvac_ext, CLIMATE_A) == 0 and sends(r_hvac_ext, CLIMATE_B, "climate.set_fan_mode") == 1, r_hvac_ext.calls
+    assert set(r_hvac_ext.record["h"]) == {CLIMATE_A, CLIMATE_B} and r_hvac_ext.record["r"] == "sched", r_hvac_ext.record
+    ok("CV-H18/H19: HVAC-only start & extend own only off_mode, skip already on_mode & third mode, preserve hvac_mode/setpoints")
+
+    # 30. CV-H19: HVAC-only stop (run_end, co2_low, window_end) resets only owned thermostats still at on_mode
+    stop_hvac_states = base_states(
+        co2="1100",
+        run_state={"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+        **{
+            CLIMATE_A: climate_state("heat", "on", current_temperature=67, temperature=70),
+            CLIMATE_B: climate_state("heat", "on"),
+            CLIMATE_C: climate_state("cool", "circulate"),
+        },
+    )
+    r_hvac_stop = await run(text, hvac_cfg3, trig("run_end"), states=stop_hvac_states)
+    assert sends(r_hvac_stop, CLIMATE_A, "climate.set_fan_mode") == 1, r_hvac_stop.calls
+    assert r_hvac_stop.sends(CLIMATE_A, "climate.set_fan_mode")[0][2] == "auto", r_hvac_stop.calls
+    assert sends(r_hvac_stop, CLIMATE_B) == 0 and sends(r_hvac_stop, CLIMATE_C) == 0, r_hvac_stop.calls
+    assert r_hvac_stop.final_attrs[CLIMATE_A]["fan_mode"] == "auto", r_hvac_stop.final_attrs
+    assert r_hvac_stop.finals[CLIMATE_A] == "heat" and r_hvac_stop.final_attrs[CLIMATE_A]["temperature"] == 70, (
+        r_hvac_stop.finals, r_hvac_stop.final_attrs,
+    )
+    assert r_hvac_stop.final_attrs[CLIMATE_B]["fan_mode"] == "on", r_hvac_stop.final_attrs
+    assert r_hvac_stop.record["h"] == [] and r_hvac_stop.record["ho"] == [] and r_hvac_stop.record["n"] >= now_ts + 1790, r_hvac_stop.record
+    assert len(r_hvac_stop.logbook) == 1 and CLIMATE_A in r_hvac_stop.logbook[0]["message"] and "auto" in r_hvac_stop.logbook[0]["message"], (
+        r_hvac_stop.logbook,
+    )
+
+    # Owned thermostat already changed externally to non-on_mode before stop -> dropped without commanding
+    r_hvac_stop_other = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_low", CO2),
+        states=base_states(
+            co2="700",
+            run_state={"f": [], "o": [], "h": [CLIMATE_A, CLIMATE_B], "ho": [], "r": "co2", "s": now_ts - 700, "a": now_ts - 700, "u": now_ts + 1100, "n": 0},
+            **{
+                CLIMATE_A: climate_state("heat", "circulate"),
+                CLIMATE_B: climate_state("heat", "on"),
+            },
+        ),
+    )
+    assert sends(r_hvac_stop_other, CLIMATE_A) == 0 and sends(r_hvac_stop_other, CLIMATE_B, "climate.set_fan_mode") == 1, (
+        r_hvac_stop_other.calls,
+    )
+    assert r_hvac_stop_other.final_attrs[CLIMATE_A]["fan_mode"] == "circulate" and r_hvac_stop_other.final_attrs[CLIMATE_B]["fan_mode"] == "auto", (
+        r_hvac_stop_other.final_attrs,
+    )
+    assert r_hvac_stop_other.record["h"] == [] and r_hvac_stop_other.record["ho"] == [], r_hvac_stop_other.record
+    ok("CV-H19: HVAC stop resets only owned thermostats still at on_mode, drops non-on without commanding")
+
+    # 31. CV-H19: HVAC start verify (re-send once on off_mode, third mode drops, unavailable/persistent fail retains h, write-before-actuate)
+    # 31a. CLIMATE_B drops 1st set_fan_mode (still at off_mode) -> re-sent once and succeeds
+    r_hvac_retry = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")}),
+        drop=dropped(CLIMATE_B, 1),
+    )
+    assert sends(r_hvac_retry, CLIMATE_A, "climate.set_fan_mode") == 1 and sends(r_hvac_retry, CLIMATE_B, "climate.set_fan_mode") == 2, (
+        r_hvac_retry.calls,
+    )
+    assert set(r_hvac_retry.record["h"]) == {CLIMATE_A, CLIMATE_B} and r_hvac_retry.logs == [], (
+        r_hvac_retry.record, r_hvac_retry.logs,
+    )
+
+    # 31b. CLIMATE_B drops both attempts -> ownership retained in h (CV-P12), warning logged naming thermostat & modes
+    r_hvac_fail_on = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")}),
+        drop=dropped(CLIMATE_B),
+    )
+    assert sends(r_hvac_fail_on, CLIMATE_B, "climate.set_fan_mode") == 2, r_hvac_fail_on.calls
+    assert set(r_hvac_fail_on.record["h"]) == {CLIMATE_A, CLIMATE_B} and len(r_hvac_fail_on.logs) == 1, (
+        r_hvac_fail_on.record, r_hvac_fail_on.logs,
+    )
+    assert CLIMATE_B in r_hvac_fail_on.logs[0]["message"] and "on" in r_hvac_fail_on.logs[0]["message"], r_hvac_fail_on.logs
+
+    # 31c. During start verify, CLIMATE_A changes to a third mode ("circulate") -> NOT re-sent, dropped from h
+    def hvac_set_mode_during_verify(entity, fan_mode, delay=0.01, hvac_mode="heat"):
+        async def _hook(service, target_e, cnt, hass, call):
+            if target_e == entity and cnt == 1:
+                async def _flip():
+                    if delay > 0:
+                        await asyncio.sleep(delay)
+                    st = hass.states.get(entity)
+                    attrs = dict(st.attributes) if st else {}
+                    attrs["fan_mode"] = fan_mode
+                    hass.states.async_set(entity, hvac_mode if st is None else st.state, attrs, context=Context(), timestamp=fake_now().timestamp())
+                if delay <= 0:
+                    await _flip()
+                else:
+                    hass.async_create_task(_flip())
+        return _hook
+
+    r_hvac_third_verify = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")}),
+        drop=dropped(CLIMATE_B, 1),
+        on_call=hvac_set_mode_during_verify(CLIMATE_A, "circulate", delay=0.01),
+    )
+    assert sends(r_hvac_third_verify, CLIMATE_A, "climate.set_fan_mode") == 1, r_hvac_third_verify.calls
+    assert sends(r_hvac_third_verify, CLIMATE_B, "climate.set_fan_mode") == 2, r_hvac_third_verify.calls
+    assert r_hvac_third_verify.record["h"] == [CLIMATE_B] and CLIMATE_A not in r_hvac_third_verify.record["h"], (
+        r_hvac_third_verify.record,
+    )
+
+    # 31d. Thermostat becomes unavailable during start verify -> NOT dropped (CV-P12), NOT re-sent, warning logged
+    async def hvac_unavail_during_verify(service, target_e, cnt, hass, call):
+        if target_e == CLIMATE_A and cnt == 1:
+            async def _drop():
+                await asyncio.sleep(0.01)
+                hass.states.async_set(CLIMATE_A, "unavailable", {}, context=Context(), timestamp=fake_now().timestamp())
+            hass.async_create_task(_drop())
+
+    r_hvac_unav_verify = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")}),
+        drop=dropped(CLIMATE_B, 1),
+        on_call=hvac_unavail_during_verify,
+    )
+    assert sends(r_hvac_unav_verify, CLIMATE_A, "climate.set_fan_mode") == 1, r_hvac_unav_verify.calls
+    assert set(r_hvac_unav_verify.record["h"]) == {CLIMATE_A, CLIMATE_B} and len(r_hvac_unav_verify.logs) == 1, (
+        r_hvac_unav_verify.record, r_hvac_unav_verify.logs,
+    )
+
+    # 31e. Write-before-actuate failure on HVAC start -> zero climate.set_fan_mode calls
+    r_hvac_rs_fail = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{CLIMATE_A: climate_state("heat", "auto")}),
+        drop=dropped(RUN_STATE),
+    )
+    assert sends(r_hvac_rs_fail, CLIMATE_A) == 0 and sends(r_hvac_rs_fail, RUN_STATE, "input_text.set_value") == 2, (
+        r_hvac_rs_fail.calls,
+    )
+    assert r_hvac_rs_fail.record is None and len(r_hvac_rs_fail.logs) == 1, (r_hvac_rs_fail.record, r_hvac_rs_fail.logs)
+    ok("CV-H19: HVAC start verify retries on off_mode, drops on third mode, retains on unavailable/fail, writes before actuate")
+
+    # 32. CV-H19 / CV-H23: hvac_fan_change drops on current non-on_mode, later person on_mode not reset, stale queued on_mode no drop
+    rec_hvac_two = {"f": [], "o": [], "h": [CLIMATE_A, CLIMATE_B], "ho": [], "r": "co2", "s": now_ts - 100, "a": now_ts - 100, "u": now_ts + 1700, "n": 0}
+
+    # 32a. Person sets CLIMATE_A to auto mid-run -> dropped from h; CLIMATE_B stays in h, n unchanged
+    r_hfc_drop1 = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_A, frm="heat", to="heat", frm_attrs={"fan_mode": "on"}, to_attrs={"fan_mode": "auto"}),
+        states=base_states(
+            run_state=rec_hvac_two,
+            **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_hfc_drop1.record["h"] == [CLIMATE_B] and r_hfc_drop1.record["n"] == 0, r_hfc_drop1.record
+
+    # Drop last thermostat CLIMATE_B -> h=[], n set, logbook written
+    r_hfc_drop2 = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_B, frm="heat", to="heat", frm_attrs={"fan_mode": "on"}, to_attrs={"fan_mode": "auto"}),
+        states=base_states(
+            run_state=r_hfc_drop1.record,
+            **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")},
+        ),
+    )
+    assert r_hfc_drop2.record["h"] == [] and r_hfc_drop2.record["n"] >= now_ts + 1790, r_hfc_drop2.record
+    assert len(r_hfc_drop2.logbook) == 1 and CLIMATE_B in r_hfc_drop2.logbook[0]["message"], r_hfc_drop2.logbook
+
+    # Later person turns CLIMATE_A back to on_mode -> at run_end (if CLIMATE_B still owned), CLIMATE_A is NOT reset!
+    r_hfc_later_person = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(
+            run_state={"f": [], "o": [], "h": [CLIMATE_B], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert sends(r_hfc_later_person, CLIMATE_A) == 0 and r_hfc_later_person.final_attrs[CLIMATE_A]["fan_mode"] == "on", (
+        r_hfc_later_person.calls, r_hfc_later_person.final_attrs,
+    )
+    assert sends(r_hfc_later_person, CLIMATE_B, "climate.set_fan_mode") == 1 and r_hfc_later_person.final_attrs[CLIMATE_B]["fan_mode"] == "auto", (
+        r_hfc_later_person.calls, r_hfc_later_person.final_attrs,
+    )
+
+    # 32b. Stale queued hvac_fan_change (trigger to_state says fan_mode="auto") when CURRENT fan_mode is "on" -> NO drop!
+    r_hfc_stale_on = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_A, frm="heat", to="heat", frm_attrs={"fan_mode": "on"}, to_attrs={"fan_mode": "auto"}),
+        states=base_states(
+            run_state=rec_hvac_two,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_hfc_stale_on.calls == [] and set(r_hfc_stale_on.record["h"]) == {CLIMATE_A, CLIMATE_B}, (
+        r_hfc_stale_on.calls, r_hfc_stale_on.record,
+    )
+
+    # 32c. Unavailable dropout on thermostat in `h` must NOT drop ownership
+    r_hfc_unav = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_A, frm="heat", to="unavailable", frm_attrs={"fan_mode": "on"}, to_attrs={}),
+        states=base_states(
+            run_state=rec_hvac_two,
+            **{CLIMATE_A: climate_state("unavailable"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_hfc_unav.calls == [] and set(r_hfc_unav.record["h"]) == {CLIMATE_A, CLIMATE_B}, (
+        r_hfc_unav.calls, r_hfc_unav.record,
+    )
+    ok("CV-H19/H23: hvac_fan_change drops on current non-on_mode, ignores stale queued on_mode and unavailable dropouts")
+
+    # 33. CV-H19 / CV-H23: Pending reset `ho` lifecycle (unavailable/fail at stop -> ho, reset on recovery at on_mode, drop on non-on)
+    # 33a. Unavailable at stop -> moved to ho + warning; stop retry on still-on thermostat
+    r_hvac_stop_unav = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(
+            run_state={"f": [], "o": [], "h": [CLIMATE_A, CLIMATE_B], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+            **{CLIMATE_A: climate_state("unavailable"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+        drop=dropped(CLIMATE_B, 1),
+    )
+    assert sends(r_hvac_stop_unav, CLIMATE_A) == 0 and sends(r_hvac_stop_unav, CLIMATE_B, "climate.set_fan_mode") == 2, (
+        r_hvac_stop_unav.calls,
+    )
+    assert r_hvac_stop_unav.final_attrs[CLIMATE_B]["fan_mode"] == "auto", r_hvac_stop_unav.final_attrs
+    assert r_hvac_stop_unav.record["h"] == [] and r_hvac_stop_unav.record["ho"] == [CLIMATE_A], r_hvac_stop_unav.record
+    assert len(r_hvac_stop_unav.logs) == 1 and CLIMATE_A in r_hvac_stop_unav.logs[0]["message"] and "auto" in r_hvac_stop_unav.logs[0]["message"], (
+        r_hvac_stop_unav.logs,
+    )
+
+    # Stop fails both attempts on CLIMATE_B -> kept in ho + warning
+    r_hvac_stop_fail = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(
+            run_state={"f": [], "o": [], "h": [CLIMATE_B], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+            **{CLIMATE_B: climate_state("heat", "on")},
+        ),
+        drop=dropped(CLIMATE_B),
+    )
+    assert sends(r_hvac_stop_fail, CLIMATE_B, "climate.set_fan_mode") == 2 and r_hvac_stop_fail.record["ho"] == [CLIMATE_B], (
+        r_hvac_stop_fail.calls, r_hvac_stop_fail.record,
+    )
+    assert len(r_hvac_stop_fail.logs) == 1 and CLIMATE_B in r_hvac_stop_fail.logs[0]["message"], r_hvac_stop_fail.logs
+
+    # 33b. CLIMATE_A in ho comes back at on_mode -> hvac_fan_change resets to off_mode (with retry) and removes from ho
+    r_ho_recov_on = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_A, frm="unavailable", to="heat", frm_attrs={}, to_attrs={"fan_mode": "on"}),
+        states=base_states(
+            run_state=r_hvac_stop_unav.record,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "auto")},
+        ),
+        drop=dropped(CLIMATE_A, 1),
+    )
+    assert sends(r_ho_recov_on, CLIMATE_A, "climate.set_fan_mode") == 2 and r_ho_recov_on.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
+        r_ho_recov_on.calls, r_ho_recov_on.final_attrs,
+    )
+    assert r_ho_recov_on.record["ho"] == [] and len(r_ho_recov_on.logbook) == 1 and CLIMATE_A in r_ho_recov_on.logbook[0]["message"], (
+        r_ho_recov_on.record, r_ho_recov_on.logbook,
+    )
+
+    # 33c. CLIMATE_A in ho seen at non-on mode ("auto" or "circulate") -> leaves ho without commanding
+    r_ho_recov_auto = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("hvac_fan_change", CLIMATE_A, frm="unavailable", to="heat", frm_attrs={}, to_attrs={"fan_mode": "auto"}),
+        states=base_states(
+            run_state=r_hvac_stop_unav.record,
+            **{CLIMATE_A: climate_state("heat", "auto")},
+        ),
+    )
+    assert sends(r_ho_recov_auto, CLIMATE_A) == 0 and r_ho_recov_auto.record["ho"] == [], (
+        r_ho_recov_auto.calls, r_ho_recov_auto.record,
+    )
+
+    # 33d. ha_start resolves ho: resets on_mode, drops auto, keeps unavailable with warning
+    rec_ho_ha = {"f": [], "o": [], "h": [], "ho": [CLIMATE_A, CLIMATE_B, CLIMATE_C], "r": "co2", "s": now_ts - 2000, "a": now_ts - 2000, "u": now_ts - 200, "n": now_ts + 1600}
+    r_ho_ha = await run(
+        text,
+        hvac_cfg3,
+        trig("ha_start"),
+        states=base_states(
+            run_state=rec_ho_ha,
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                CLIMATE_B: climate_state("heat", "auto"),
+                CLIMATE_C: climate_state("unavailable"),
+            },
+        ),
+    )
+    assert sends(r_ho_ha, CLIMATE_A, "climate.set_fan_mode") == 1 and sends(r_ho_ha, CLIMATE_B) == 0 and sends(r_ho_ha, CLIMATE_C) == 0, (
+        r_ho_ha.calls,
+    )
+    assert r_ho_ha.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_ho_ha.record["ho"] == [CLIMATE_C], (
+        r_ho_ha.final_attrs, r_ho_ha.record,
+    )
+    assert len(r_ho_ha.logs) == 1 and CLIMATE_C in r_ho_ha.logs[0]["message"], r_ho_ha.logs
+    ok("CV-H19/H23: pending reset ho handles unavailable at stop, recovery on_mode reset, non-on drop, and ha_start resolution")
+
+    # 34. CV-H23: real HA triggers: temperature/hvac_mode/action updates do NOT fire hvac_fan_change; fan_mode & h run_end DO fire
+    fired_hvac = await run_triggers(
+        text,
+        hvac_inputs(in_window=True),
+        states=base_states(
+            co2="900",
+            run_state={"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1800, "a": now_ts - 1800, "u": now_ts + 100, "n": 0},
+            **{CLIMATE_A: climate_state("heat", "on", current_temperature=68, temperature=70)},
+        ),
+        steps=[
+            # Temperature report only -> must NOT fire hvac_fan_change
+            ("set", CLIMATE_A, "heat", {"fan_mode": "on", "current_temperature": 69, "temperature": 70}),
+            ("sleep", 0.02),
+            # HVAC mode / setpoint change while fan_mode stays "on" -> must NOT fire hvac_fan_change
+            ("set", CLIMATE_A, "cool", {"fan_mode": "on", "current_temperature": 71, "temperature": 72}),
+            ("sleep", 0.02),
+            # fan_mode change -> DOES fire hvac_fan_change
+            ("set", CLIMATE_A, "cool", {"fan_mode": "auto", "current_temperature": 71, "temperature": 72}),
+            ("sleep", 0.02),
+            # run_end template trigger fires when f=[] and h non-empty and u <= now()
+            ("set", RUN_STATE, json.dumps({"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1900, "u": now_ts - 1, "n": 0}), {}),
+            ("sleep", 0.02),
+        ],
+    )
+    assert fired_hvac == [
+        ("hvac_fan_change", CLIMATE_A, "fan_mode"),
+        ("run_end", RUN_STATE, None),
+    ], f"unexpected HVAC fired triggers: {fired_hvac}"
+
+    # Trigger schema & attachment validation when BOTH fans and hvac_fans are empty
+    fired_empty = await run_triggers(
+        text,
+        full_inputs(in_window=True, fans=[], hvac_fans=[]),
+        states=base_states(co2="900"),
+        steps=[("fire", "automation_reloaded", {}), ("sleep", 0.02)],
+    )
+    assert fired_empty == [("ha_start", None, None)], fired_empty
+    ok("CV-H23: real HA triggers ignore temperature/hvac_mode updates, fire hvac_fan_change on fan_mode and run_end on h")
+
+    # 35. CV-H23: mixed instance (fans + hvac_fans): start, partial external drop, extend, ha_start refresh, stop
+    mix_cfg = full_inputs(in_window=True, fans=[FAN_A, FAN_B], hvac_fans=[CLIMATE_A, CLIMATE_B])
+    r_mix_start = await run(
+        text,
+        mix_cfg,
+        trig("co2_high", CO2),
+        states=base_states(
+            co2="1100",
+            fan_a="off",
+            fan_b="on",
+            **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_mix_start.finals[FAN_A] == "on" and r_mix_start.final_attrs[CLIMATE_A]["fan_mode"] == "on", (
+        r_mix_start.finals, r_mix_start.final_attrs,
+    )
+    assert sends(r_mix_start, FAN_B) == 0 and sends(r_mix_start, CLIMATE_B) == 0, r_mix_start.calls
+    assert r_mix_start.record["f"] == [FAN_A] and r_mix_start.record["h"] == [CLIMATE_A], r_mix_start.record
+
+    # Partial drop: FAN_A turns off externally while CLIMATE_A stays in h -> run stays active (n still 0, no Stopped logbook)
+    r_mix_part = await run(
+        text,
+        mix_cfg,
+        trig("fan_change", FAN_A, frm="on", to="off", to_ctx=Context(), to_ts=r_mix_start.record["a"] + 1.0),
+        states=base_states(
+            fan_a="off",
+            fan_b="on",
+            run_state=r_mix_start.record,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_mix_part.record["f"] == [] and r_mix_part.record["h"] == [CLIMATE_A] and r_mix_part.record["n"] == 0, r_mix_part.record
+    assert r_mix_part.logbook == [], r_mix_part.logbook
+
+    # Now CLIMATE_A also turns to auto externally -> last owned device dropped -> n set and Stopped logbook written
+    r_mix_part2 = await run(
+        text,
+        mix_cfg,
+        trig("hvac_fan_change", CLIMATE_A, frm="heat", to="heat", frm_attrs={"fan_mode": "on"}, to_attrs={"fan_mode": "auto"}),
+        states=base_states(
+            fan_a="off",
+            fan_b="on",
+            run_state=r_mix_part.record,
+            **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert r_mix_part2.record["f"] == [] and r_mix_part2.record["h"] == [] and r_mix_part2.record["n"] >= now_ts + 1790, r_mix_part2.record
+    assert len(r_mix_part2.logbook) == 1 and CLIMATE_A in r_mix_part2.logbook[0]["message"], r_mix_part2.logbook
+
+    # Mixed ha_start mid-run refreshes `a` for f while preserving h and ho
+    mix_mid_rec = {"f": [FAN_A], "o": [], "h": [CLIMATE_A], "ho": [CLIMATE_B], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    r_mix_ha = await run(
+        text,
+        mix_cfg,
+        trig("ha_start"),
+        states=base_states(
+            fan_a="on",
+            run_state=mix_mid_rec,
+            fan_ts=now_ts + 600,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("unavailable")},
+        ),
+        offset_s=600,
+    )
+    assert r_mix_ha.record["f"] == [FAN_A] and r_mix_ha.record["h"] == [CLIMATE_A] and r_mix_ha.record["ho"] == [CLIMATE_B], (
+        r_mix_ha.record,
+    )
+    assert r_mix_ha.record["a"] >= now_ts + 600, r_mix_ha.record
+
+    # Mixed stop turns off FAN_A and resets CLIMATE_A to auto
+    r_mix_stop = await run(
+        text,
+        mix_cfg,
+        trig("run_end"),
+        states=base_states(
+            fan_a="on",
+            fan_b="on",
+            run_state=r_mix_start.record,
+            fan_ts=r_mix_start.record["s"],
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+        offset_s=1805,
+    )
+    assert r_mix_stop.finals[FAN_A] == "off" and r_mix_stop.finals[FAN_B] == "on", r_mix_stop.finals
+    assert r_mix_stop.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_mix_stop.final_attrs[CLIMATE_B]["fan_mode"] == "on", (
+        r_mix_stop.final_attrs,
+    )
+    assert r_mix_stop.record["f"] == [] and r_mix_stop.record["h"] == [], r_mix_stop.record
+    ok("CV-H23: mixed instance (fans + hvac_fans) start, partial drop, ha_start preserve, and stop")
+
+    # 36. CV-H18 / CV-H23: both fans and hvac_fans empty -> no-op + one system_log warning
+    empty_cfg = full_inputs(in_window=True, fans=[], hvac_fans=[])
+    for empty_trig, is_man in (
+        (trig("co2_high", CO2), False),
+        (trig("schedule"), False),
+        (trig("ha_start"), False),
+        (None, True),
+    ):
+        r_empty = await run(
+            text,
+            empty_cfg,
+            empty_trig,
+            states=base_states(co2="1200"),
+            manual=is_man,
+            skip_conditions=is_man,
+        )
+        assert r_empty.calls == [] and r_empty.logbook == [], (empty_trig, r_empty.calls, r_empty.logbook)
+        assert len(r_empty.logs) == 1 and r_empty.logs[0]["level"] == "warning" and THIS in r_empty.logs[0]["message"], (
+            empty_trig, r_empty.logs,
+        )
+    ok("CV-H18/H23: both fans and hvac_fans empty -> no-op and one warning across triggers & manual")
+
+    # 37. CV-H19 / CV-H23: record length with h/ho and ID validation against hvac_fans
+    # 37a. Over helper max on HVAC start -> starts nothing + warning
+    hvac_over_states = base_states(
+        co2="1100",
+        **{CLIMATE_A: climate_state("heat", "auto"), CLIMATE_B: climate_state("heat", "auto")},
+    )
+    hvac_over_states[RUN_STATE] = ("", {"max": 100}, None)
+    r_hvac_over = await run(text, hvac_inputs(in_window=True), trig("co2_high", CO2), states=hvac_over_states)
+    assert r_hvac_over.calls == [] and len(r_hvac_over.logs) == 1 and "100-char" in r_hvac_over.logs[0]["message"], (
+        r_hvac_over.calls, r_hvac_over.logs,
+    )
+
+    # Pre-check includes pending-reset `ho`: h=[CLIMATE_A] fits max=145 (~123 chars),
+    # but with ho=[CLIMATE_B, CLIMATE_C] (~185 chars) > 145 -> starts nothing and logs warning
+    ho_limit_states = base_states(
+        co2="1100",
+        run_state={"f": [], "o": [], "h": [], "ho": [CLIMATE_B, CLIMATE_C], "r": "co2", "s": now_ts - 3600, "a": now_ts - 3600, "u": now_ts - 1800, "n": 0},
+        **{
+            CLIMATE_A: climate_state("heat", "auto"),
+            CLIMATE_B: climate_state("unavailable"),
+            CLIMATE_C: climate_state("unavailable"),
+        },
+    )
+    ho_limit_states[RUN_STATE] = (ho_limit_states[RUN_STATE][0], {"max": 145}, None)
+    r_ho_limit = await run(text, hvac_cfg3, trig("co2_high", CO2), states=ho_limit_states)
+    assert r_ho_limit.calls == [] and r_ho_limit.final_attrs[CLIMATE_A]["fan_mode"] == "auto", r_ho_limit.calls
+    assert len(r_ho_limit.logs) == 1 and "145-char" in r_ho_limit.logs[0]["message"], r_ho_limit.logs
+
+    # 37b. Extend with hvac_fans where only CLIMATE_B fits (max=170) and CLIMATE_C is skipped with warning
+    hvac_fit_states = base_states(
+        co2="900",
+        run_state={"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 600, "a": now_ts - 600, "u": now_ts + 300, "n": 0},
+        **{
+            CLIMATE_A: climate_state("heat", "on"),
+            CLIMATE_B: climate_state("heat", "auto"),
+            CLIMATE_C: climate_state("heat", "auto"),
+        },
+    )
+    hvac_fit_states[RUN_STATE] = (hvac_fit_states[RUN_STATE][0], {"max": 170}, None)
+    r_hvac_fit = await run(text, hvac_cfg3, trig("schedule"), states=hvac_fit_states)
+    assert sends(r_hvac_fit, CLIMATE_B, "climate.set_fan_mode") == 1 and sends(r_hvac_fit, CLIMATE_C) == 0, r_hvac_fit.calls
+    assert set(r_hvac_fit.record["h"]) == {CLIMATE_A, CLIMATE_B} and len(r_hvac_fit.logs) == 1 and CLIMATE_C in r_hvac_fit.logs[0]["message"], (
+        r_hvac_fit.record, r_hvac_fit.logs,
+    )
+
+    # 37c. 2 x 50-char thermostats record length sanity check <= 255
+    clim50_1 = "climate." + "a" * 42
+    clim50_2 = "climate." + "b" * 42
+    assert len(clim50_1) == 50 and len(clim50_2) == 50
+    r_hvac_50 = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[clim50_1, clim50_2]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1100", **{clim50_1: climate_state("heat", "auto"), clim50_2: climate_state("heat", "auto")}),
+    )
+    rec_hvac_50_raw = json.dumps(r_hvac_50.record, separators=(",", ":"))
+    assert len(rec_hvac_50_raw) <= 255 and set(r_hvac_50.record["h"]) == {clim50_1, clim50_2}, (
+        len(rec_hvac_50_raw), r_hvac_50.record,
+    )
+    print(f"50-char 2-thermostat record length: {len(rec_hvac_50_raw)} chars", flush=True)
+
+    # 37d. Stale/foreign/malformed IDs in h and ho discarded with warning and never commanded
+    bad_hvac_rec = {
+        "f": [],
+        "o": [],
+        "h": [EXTRA_BOOL, 99, "climate.stale_removed_thermostat", CLIMATE_A],
+        "ho": [OVERRIDE, None, CLIMATE_B],
+        "r": "co2",
+        "s": now_ts - 1805,
+        "a": now_ts - 1805,
+        "u": now_ts - 5,
+        "n": 0,
+    }
+    r_hvac_bad_ids = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(
+            extra="on",
+            override="on",
+            run_state=bad_hvac_rec,
+            **{CLIMATE_A: climate_state("heat", "on"), CLIMATE_B: climate_state("heat", "on")},
+        ),
+    )
+    assert sends(r_hvac_bad_ids, EXTRA_BOOL) == 0 and sends(r_hvac_bad_ids, OVERRIDE) == 0 and sends(r_hvac_bad_ids, "climate.stale_removed_thermostat") == 0, (
+        r_hvac_bad_ids.calls,
+    )
+    assert r_hvac_bad_ids.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_hvac_bad_ids.final_attrs[CLIMATE_B]["fan_mode"] == "auto", (
+        r_hvac_bad_ids.final_attrs,
+    )
+    assert r_hvac_bad_ids.record["h"] == [] and r_hvac_bad_ids.record["ho"] == [], r_hvac_bad_ids.record
+    assert len(r_hvac_bad_ids.logs) == 1 and "h=" in r_hvac_bad_ids.logs[0]["message"] and "ho=" in r_hvac_bad_ids.logs[0]["message"], (
+        r_hvac_bad_ids.logs,
+    )
+    ok("CV-H19/H23: record length pre-checks and CV-P15 ID validation work for h and ho")
+
+    # 38. CV-H19 / CV-H23: ha_start / automation_reloaded for HVAC-only: mid-run (no `a` refresh) & expired (resets to off_mode)
+    rec_hvac_live = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts, "a": now_ts, "u": now_ts + 1800, "n": 0}
+    for rt_trig in (trig("ha_start"), {"platform": "event", "id": "ha_start", "event": {"event_type": "automation_reloaded"}}):
+        r_hvac_live_ha = await run(
+            text,
+            hvac_inputs(in_window=True),
+            rt_trig,
+            states=base_states(run_state=rec_hvac_live, **{CLIMATE_A: climate_state("heat", "on", ts=now_ts + 600)}),
+            offset_s=600,
+        )
+        assert r_hvac_live_ha.calls == [] and r_hvac_live_ha.record["h"] == [CLIMATE_A] and r_hvac_live_ha.logs == [], (
+            r_hvac_live_ha.calls, r_hvac_live_ha.record, r_hvac_live_ha.logs,
+        )
+
+    # Subsequent run_end resets CLIMATE_A even though state was recreated > 120s after start (no last_changed guard on h)
+    r_hvac_after_restart = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("run_end"),
+        states=base_states(run_state=rec_hvac_live, **{CLIMATE_A: climate_state("heat", "on", ts=now_ts + 600)}),
+        offset_s=1805,
+    )
+    assert sends(r_hvac_after_restart, CLIMATE_A, "climate.set_fan_mode") == 1 and r_hvac_after_restart.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
+        r_hvac_after_restart.calls, r_hvac_after_restart.final_attrs,
+    )
+    assert r_hvac_after_restart.record["h"] == [], r_hvac_after_restart.record
+
+    # Expired HVAC run on ha_start -> resets CLIMATE_A to off_mode, clears h, sets n
+    rec_hvac_exp = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0}
+    r_hvac_exp_ha = await run(
+        text,
+        hvac_inputs(in_window=True),
+        trig("ha_start"),
+        states=base_states(run_state=rec_hvac_exp, **{CLIMATE_A: climate_state("heat", "on", ts=now_ts)}),
+    )
+    assert sends(r_hvac_exp_ha, CLIMATE_A, "climate.set_fan_mode") == 1 and r_hvac_exp_ha.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
+        r_hvac_exp_ha.calls, r_hvac_exp_ha.final_attrs,
+    )
+    assert r_hvac_exp_ha.record["h"] == [] and r_hvac_exp_ha.record["n"] >= now_ts + 1790, r_hvac_exp_ha.record
+    ok("CV-H19/H23: ha_start/reload mid-run skips a-refresh & keeps h, and expired run resets thermostat")
+
+    # 39. CV-H19: queued HA Script regression: stop writes set_fan_mode(auto), hvac_fan_change queues behind stop, finds h=[] -> no-op
+    async def test_queued_hvac_stop():
+        bp_text = text.replace("verify_settle_s: 5", "verify_settle_s: 0.05")
+        base_dt = _real_now(dt_util.UTC)
+        sec_ts = int(base_dt.timestamp())
+        _clock[0] = (base_dt, 0.0, time.monotonic())
+        with tempfile.TemporaryDirectory(prefix="co2-hvac-q-") as config:
+            hass = core.HomeAssistant(config)
+            core._hass.hass = hass
+            hass.config.time_zone = "UTC"
+            loader.async_setup(hass)
+            await trigger_helper.async_setup(hass)
+
+            t0 = sec_ts - 1805
+            init_rec = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": t0, "a": t0, "u": t0 + 1800, "n": 0}
+            init_states = base_states(co2="750", run_state=init_rec, **{CLIMATE_A: climate_state("heat", "on", ts=t0)})
+            for entity_id, entry in init_states.items():
+                state, attrs, ctx = entry[:3]
+                ts = entry[3] if len(entry) > 3 and entry[3] is not None else fake_now().timestamp()
+                hass.states.async_set(entity_id, state, attrs, context=ctx, timestamp=ts)
+            hass.states.async_set(THIS, "on", {"id": SLUG}, context=Context(id="hvac-q-init"), timestamp=fake_now().timestamp())
+            await hass.async_block_till_done()
+
+            valid = expand(bp_text, hvac_inputs(in_window=True))
+            actions = await async_validate_actions_config(hass, valid["actions"])
+            conditions = await condition_helper.async_validate_conditions_config(hass, valid.get("conditions", []))
+            triggers = await async_validate_trigger_config(hass, valid["triggers"])
+            trigger_vars = valid["trigger_variables"].async_render(hass, {}, limited=True)
+            cond_fn = await condition_helper.async_conditions_from_config(hass, conditions, None, "co2-hvac-q")
+            script = Script(hass, actions, "co2-hvac-q", "automation", script_mode=valid["mode"], max_runs=valid["max"])
+
+            run_order = []
+            queued_tasks = []
+
+            async def dispatch(run_variables, context=None):
+                trigger_ctx = Context(parent_id=context.id if context is not None else None)
+                this_st = hass.states.get(THIS)
+                vars_rendered = valid["variables"].async_render(hass, {**trigger_vars, "this": this_st, **run_variables})
+                if not cond_fn(vars_rendered):
+                    return None
+                hass.states.async_set(THIS, "on", {"id": SLUG}, context=trigger_ctx, timestamp=fake_now().timestamp())
+                script_mod.script_stack_cv.set([])
+                t = vars_rendered.get("trigger", {})
+                run_order.append(("queued", t.get("id"), t.get("entity_id")))
+                res = await script.async_run(vars_rendered, trigger_ctx)
+                run_order.append(("ran", t.get("id"), t.get("entity_id")))
+                return res
+
+            rig = Rig(hass, lambda *a: False)
+            rig.register()
+
+            async def on_ha_trigger(run_variables, context=None):
+                t = run_variables.get("trigger", {})
+                if t.get("id") == "hvac_fan_change":
+                    queued_tasks.append(hass.async_create_task(dispatch(run_variables, context)))
+
+            unsub = await async_initialize_triggers(
+                hass, triggers, on_ha_trigger, "automation", "co2-hvac-q", lambda *a, **kw: None, variables=trigger_vars,
+            )
+            try:
+                await dispatch({"trigger": trig("run_end")})
+                if queued_tasks:
+                    await asyncio.gather(*queued_tasks)
+                await hass.async_block_till_done()
+
+                assert ("queued", "hvac_fan_change", CLIMATE_A) in run_order, run_order
+                assert run_order.index(("ran", "run_end", None)) < run_order.index(("ran", "hvac_fan_change", CLIMATE_A)), run_order
+                assert sends(rig.res, RUN_STATE, "input_text.set_value") == 1, rig.res.calls
+                rec_final = json.loads(hass.states.get(RUN_STATE).state)
+                assert rec_final["h"] == [] and rec_final["ho"] == [], rec_final
+            finally:
+                if unsub:
+                    unsub()
+                _clock[0] = None
+                await script.async_stop()
+                await hass.async_stop()
+
+    await test_queued_hvac_stop()
+    ok("CV-H19: queued stop removes h before own hvac_fan_change runs (no extra drop write)")
 
     print(f"{count} scenario groups passed")
 
