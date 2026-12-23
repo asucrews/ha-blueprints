@@ -284,12 +284,17 @@ Controls lights and fan for a single room based on occupancy state changes from
   turned off at vacancy. Leaving `auto_tag_fan` empty preserves legacy
   behaviour.
 - **Fan manual-off hold (v3.8.0)** — a fan target switched off by hand (an
-  `off` state with no automation parent) while its off time is within
-  `fan_manual_off_window` (seconds, 0–600, default `60`) of occupancy start
-  stays off until vacancy: neither the on-delay timer nor the immediate
-  turn-on runs, and `auto_tag_fan` is not set. The next entry after vacancy
-  starts the fan normally. Always on; `0` only covers offs since occupancy
-  went on.
+  `off` state with no automation parent) any time after occupancy starts, or
+  within `fan_manual_off_window` (seconds, 0–600, default `60`) before it
+  (this covers short occupancy dropouts), stays off until vacancy: neither
+  the on-delay timer nor the immediate turn-on runs, and `auto_tag_fan` is
+  not set. The next entry after vacancy, once the window has passed, starts
+  the fan normally. Always on; `0` only covers offs since occupancy went on.
+  Limits: an automation run by a trigger without context (plain time trigger)
+  looks like a manual off; a fan coming back from `unavailable` to `off`
+  looks like one too, as does an off reported more than about 5 s after the
+  command, and any off in about the window's length after a Home Assistant or
+  device-integration restart. Each only skips one automatic start.
 - **Hook script payload (v3.1.0+, updated v3.3.0)** — when `lights_on_script` or
   `lights_off_script` is configured, `script.turn_on` passes `variables:` with
   WITB's resolved targets and profile settings (`lights`, `brightness_pct`,

@@ -84,7 +84,7 @@ Only `occupied_effective` is required; everything else has a default.
 - `fan_entity` (default: empty), `fan_switches` (default: empty; switch or light entities), `auto_tag_fan` (default: empty; when set and ON, a confirmed fan transition to `off` — not from `unknown`/`unavailable`, with all fan targets off — clears the tag and cancels an active `fan_runon_timer`).
 - `fan_vacancy_gate_entity` (default: empty): binary sensor that must be ON before the fan may turn OFF on vacancy.
 - `fan_turn_on_on_occupy` (default: `true`), `fan_turn_off_on_vacant` (default: `true`), `fan_claim_if_already_on` (default: `true`, applies to `fan_entity` and `fan_switches`), `fan_disable_during_night` (default: `false`).
-- `fan_manual_off_window` (default: `60` seconds, 0–600): a fan target switched off by hand while its off time is within this window of occupancy start stays off until vacancy. `0` only covers offs since occupancy went on.
+- `fan_manual_off_window` (default: `60` seconds, 0–600): a fan target switched off by hand any time after occupancy starts, or within this window before it (this covers short occupancy dropouts), stays off until vacancy. `0` only covers offs since occupancy went on. The next entry after vacancy, once the window has passed, starts the fan normally. Limits: an automation run by a trigger without context, a fan back from `unavailable` to `off`, an off reported more than about 5 s after the command, and any off in about the window's length after a Home Assistant or device-integration restart can each look like a manual off; each only skips one automatic start.
 
 ### Fan timing
 
