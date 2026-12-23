@@ -86,19 +86,24 @@ blueprint:
         skipped and it is dropped from `ho`), and leaves `ho` when seen
         available at any non-on mode (or unavailable while owned by a peer).
       • CO2 trigger (`co2_high` / `co2_high_day` / `window_start` /
-        `window_end`): when `co2_enabled` is ON and `co2_sensor` is configured,
-        the active profile's window applies (night = inside
-        `window_start`..`window_end`; day = outside it when the day profile is
-        on; `start == end` means all day and the day profile never applies),
-        CO2 is above the active profile's on threshold (held for `co2_on_for`
-        / `day_co2_on_for` on `co2_high` / `co2_high_day`, or already above at
-        `window_start` / `window_end` / reconcile), not in `cooldown`, and no
-        run is active, starts eligible fans and thermostats until `now +
-        max_run` of the active profile. A high trigger only counts when the
-        current CO2 passes the active profile's on threshold. If
-        `co2_enabled` is ON with no `co2_sensor` configured, logs one
-        `system_log` warning per trigger and skips the CO2 path while still
-        allowing scheduled and open-sensor runs.
+        `window_end` / `cooldown_end`): when `co2_enabled` is ON and
+        `co2_sensor` is configured, the active profile's window applies
+        (night = inside `window_start`..`window_end`; day = outside it when
+        the day profile is on; `start == end` means all day and the day
+        profile never applies), CO2 is above the active profile's on
+        threshold (held for `co2_on_for` / `day_co2_on_for` on `co2_high` /
+        `co2_high_day`, or already above at `window_start` / `window_end` /
+        `cooldown_end` / reconcile), not in `cooldown`, and no run is active,
+        starts eligible fans and thermostats until `now + max_run` of the
+        active profile. A high trigger only counts when the current CO2
+        passes the active profile's on threshold, and with the day profile
+        on each profile uses only its own triggers (`co2_high` / `co2_low`
+        count only while night is active, `co2_high_day` / `co2_low_day`
+        only while day is active). `cooldown_end` fires when idle once
+        cooldown expires and reconciles like `window_start` (it never stops
+        anything). If `co2_enabled` is ON with no `co2_sensor` configured,
+        logs one `system_log` warning per trigger and skips the CO2 path
+        while still allowing scheduled and open-sensor runs.
       • Day profile (optional, `day_profile_enabled` OFF by default): with it
         ON, CO2 runs are allowed around the clock. Night uses the existing
         CO2 trigger settings inside the sleep window; day uses the new Day
@@ -107,7 +112,9 @@ blueprint:
         window means day, otherwise night), and the on/off thresholds,
         `min_run`, `max_run` and `cooldown` the action uses come from the
         active profile. With it OFF, behaviour is exactly 1.4.0 (CO2 runs
-        only inside the window, `window_end` stops `"co2"` runs).
+        only inside the window, `window_end` stops `"co2"` runs), except that
+        `cooldown_end` also reconciles idle state when cooldown expires
+        (1.5.0 behaviour change).
       • Scheduled run (`schedule`): when `schedule_enabled` is ON, fires at
         `schedule_time` for `schedule_duration` regardless of sleep window or
         cooldown. If a run is already active, extends `end_by` to
@@ -300,9 +307,9 @@ blueprint:
       • `co2_high` / `co2_high_day` are edge-triggered (`numeric_state`): after
         a run ends with CO2 still above the on threshold, a new CO2 run waits
         for CO2 to drop to or below that threshold and cross above it again,
-        even after `cooldown` expires (unless a boundary/reconcile trigger such
-        as `window_start`, `window_end` (day profile on), or `override_off`
-        fires).
+        unless a reconcile trigger fires first (`cooldown_end` when idle
+        cooldown expires, or a boundary/reconcile trigger such as
+        `window_start`, `window_end` (day profile on), or `override_off`).
       • `run_end` uses a `now()` template trigger with ~1-minute resolution, so
         runs may end up to ~1 minute after `end_by`.
       • If a profile's off threshold is set >= its on threshold, that
@@ -963,6 +970,20 @@ triggers:
       {{ (f_act or h_act) and (u <= 0 or as_timestamp(now()) >= u) }}
     id: run_end
 
+  # Minute-resolution trigger driven by run_state cooldown timestamp `n`: true when idle
+  # (no `f`/`h`) with a cooldown set and `now >= n`, so a room left idle above the
+  # threshold re-checks the CO2 start gates once instead of waiting for a new crossing.
+  - trigger: template
+    value_template: >-
+      {%- set rec = states(run_state_tv) | from_json({}) -%}
+      {%- set f = rec.get('f', []) if rec is mapping else [] -%}
+      {%- set h = rec.get('h', []) if rec is mapping else [] -%}
+      {%- set n = rec.get('n', 0) | float(0) if rec is mapping else 0 -%}
+      {%- set f_act = f is iterable and f is not string and f is not mapping and (f | length > 0) -%}
+      {%- set h_act = h is iterable and h is not string and h is not mapping and (h | length > 0) -%}
+      {{ (not f_act) and (not h_act) and n > 0 and as_timestamp(now()) >= n }}
+    id: cooldown_end
+
   - trigger: time
     at: !input window_end
     id: window_end
@@ -1359,7 +1380,9 @@ variables:
     {{ (blocking_entities | default([], true) | expand)
        | selectattr('state', 'eq', 'on') | list | count == 0 }}
 
-  is_start_trigger: "{{ trig_id in ['co2_high', 'window_start', 'schedule', 'opened', 'co2_floor_high', 'override_off', 'blocker_released'] }}"
+  # window_end is excluded: it must still run its stop path when override/blockers are ON
+  # (fans are never stranded), and the start section re-checks the gates before any start.
+  is_start_trigger: "{{ trig_id in ['co2_high', 'window_start', 'cooldown_end', 'schedule', 'opened', 'co2_floor_high', 'override_off', 'blocker_released'] }}"
 
 conditions:
   - condition: template
@@ -2365,6 +2388,15 @@ actions:
             {%- endif -%}
 
   - variables:
+      # With the day profile on, each profile uses only its own CO2 triggers: raw
+      # co2_high/co2_low count only while night is active, co2_high_day/co2_low_day
+      # only while day is active. Other triggers (boundaries, reconcile) pass through.
+      # With the day profile off nothing changes.
+      co2_trigger_profile_ok: >-
+        {{ (trig_id_raw not in ['co2_high', 'co2_high_day', 'co2_low', 'co2_low_day'])
+           or (not day_profile_on)
+           or ((trig_id_raw in ['co2_high_day', 'co2_low_day']) == day_active) }}
+
       stop_reason: >-
         {%- if not rec_active -%}
           {{ '' }}
@@ -2376,6 +2408,7 @@ actions:
                  and co2_configured and co2_ok and co2_num < open_floor_val -%}
           co2_floor_low
         {%- elif trig_id == 'co2_low' and rec_r == 'co2' and co2_enabled_val and co2_ok
+                 and co2_trigger_profile_ok
                  and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
           co2_low
         {%- elif trig_id == 'window_end' and rec_r == 'co2' and window_enabled and not in_window and not day_profile_on -%}
@@ -2441,12 +2474,13 @@ actions:
            and open_can_start_or_extend }}
 
       wants_co2_start: >-
-        {{ trig_id in ['co2_high', 'window_start', 'window_end', 'override_off', 'blocker_released', 'ha_start', 'manual']
+        {{ trig_id in ['co2_high', 'window_start', 'window_end', 'cooldown_end', 'override_off', 'blocker_released', 'ha_start', 'manual']
            and (trig_id != 'window_end' or day_profile_on)
            and stop_reason == ''
            and not rec_active
            and co2_configured
            and co2_enabled_val
+           and co2_trigger_profile_ok
            and (in_window or day_active)
            and co2_ok
            and co2_num > co2_on_val
