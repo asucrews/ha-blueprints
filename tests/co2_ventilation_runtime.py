@@ -5056,9 +5056,10 @@ async def main():
     async def clear_peer_on_own_stop_write(service, target_e, cnt, hass, call):
         if service == "set_value" and target_e == RUN_STATE:
             parsed = json.loads(str(call.data["value"]))
-            write_seen_before_read.append(parsed["h"])
+            write_seen_before_read.append((parsed["h"], parsed["ho"]))
             assert parsed["h"] == [], f"own h must be cleared before reading peers: {parsed}"
-            hass.states.async_set(PEER_A, json.dumps({"h": []}), {"max": 255}, context=Context(), timestamp=fake_now().timestamp())
+            if cnt == 1:
+                hass.states.async_set(PEER_A, json.dumps({"h": []}), {"max": 255}, context=Context(), timestamp=fake_now().timestamp())
 
     r_write_first = await run(
         text,
@@ -5074,7 +5075,7 @@ async def main():
         ),
         on_call=clear_peer_on_own_stop_write,
     )
-    assert write_seen_before_read == [[]], write_seen_before_read
+    assert write_seen_before_read == [([], [CLIMATE_A]), ([], [])], write_seen_before_read
     assert sends(r_write_first, CLIMATE_A, "climate.set_fan_mode") == 1 and r_write_first.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
         r_write_first.calls, r_write_first.final_attrs,
     )
@@ -5142,6 +5143,109 @@ async def main():
         r_mix_peer_unres.record,
     )
     assert sends(r_mix_peer_unres, RUN_STATE, "input_text.set_value") == 2, r_mix_peer_unres.calls
+
+    # 58e. Stop pre-write retains `f` and moves `h` into `ho` until final write; ha_start on intermediate record recovers safely
+    intermediate_records = []
+
+    async def check_intermediate_on_reset(service, target_e, cnt, hass_ref, call):
+        if service == "set_fan_mode" and target_e == CLIMATE_A:
+            mid = json.loads(hass_ref.states.get(RUN_STATE).state)
+            assert mid["h"] == [] and mid["ho"] == [CLIMATE_A] and mid["f"] == [FAN_A], mid
+            intermediate_records.append(mid)
+
+    r_mid_stop = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A], hvac_fans=[CLIMATE_A], hvac_peer_states=[PEER_A]),
+        trig("run_end"),
+        states=base_states(
+            fan_a="on",
+            fan_ts=now_ts - 60,
+            run_state={"f": [FAN_A], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 60, "u": now_ts - 5, "n": 0},
+            **{CLIMATE_A: climate_state("heat", "on"), PEER_A: peer_entry({"h": []})},
+        ),
+        on_call=check_intermediate_on_reset,
+    )
+    assert len(intermediate_records) == 1, intermediate_records
+    assert r_mid_stop.finals[FAN_A] == "off" and r_mid_stop.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
+        r_mid_stop.finals, r_mid_stop.final_attrs,
+    )
+    assert r_mid_stop.record["f"] == [] and r_mid_stop.record["h"] == [] and r_mid_stop.record["ho"] == [], r_mid_stop.record
+
+    # Simulate restart on that captured intermediate record: without peer owner resets; with peer owner drops without resetting
+    mid_rec = intermediate_records[0]
+    r_ha_mid_no_peer = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A], hvac_fans=[CLIMATE_A], hvac_peer_states=[PEER_A]),
+        trig("ha_start"),
+        states=base_states(
+            fan_a="on",
+            run_state=mid_rec,
+            **{CLIMATE_A: climate_state("heat", "on"), PEER_A: peer_entry({"h": []})},
+        ),
+    )
+    assert sends(r_ha_mid_no_peer, CLIMATE_A, "climate.set_fan_mode") == 1 and r_ha_mid_no_peer.final_attrs[CLIMATE_A]["fan_mode"] == "auto", (
+        r_ha_mid_no_peer.calls, r_ha_mid_no_peer.final_attrs,
+    )
+    assert r_ha_mid_no_peer.finals[FAN_A] == "off" and r_ha_mid_no_peer.record["f"] == [] and r_ha_mid_no_peer.record["ho"] == [], (
+        r_ha_mid_no_peer.finals, r_ha_mid_no_peer.record,
+    )
+
+    r_ha_mid_with_peer = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A], hvac_fans=[CLIMATE_A], hvac_peer_states=[PEER_A]),
+        trig("ha_start"),
+        states=base_states(
+            fan_a="on",
+            run_state=mid_rec,
+            **{CLIMATE_A: climate_state("heat", "on"), PEER_A: peer_entry({"h": [CLIMATE_A]})},
+        ),
+    )
+    assert sends(r_ha_mid_with_peer, CLIMATE_A) == 0 and r_ha_mid_with_peer.final_attrs[CLIMATE_A]["fan_mode"] == "on", (
+        r_ha_mid_with_peer.calls, r_ha_mid_with_peer.final_attrs,
+    )
+    assert r_ha_mid_with_peer.finals[FAN_A] == "off" and r_ha_mid_with_peer.record["f"] == [] and r_ha_mid_with_peer.record["ho"] == [], (
+        r_ha_mid_with_peer.finals, r_ha_mid_with_peer.record,
+    )
+    assert len(r_ha_mid_with_peer.logs) == 1 and r_ha_mid_with_peer.logs[0]["level"] == "info", r_ha_mid_with_peer.logs
+
+    # 58f. Unconditional final stop write persists stop_rec even when pre-write failed twice and stop_rec == stop_pre_rec (F2),
+    # and keeps unresolved thermostats in ho while reset/peer-skipped ones leave ho.
+    r_f2_pre_fail = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[CLIMATE_A, CLIMATE_B, CLIMATE_C], hvac_peer_states=[PEER_A]),
+        trig("run_end"),
+        states=base_states(
+            run_state={"f": [], "o": [], "h": [CLIMATE_A, CLIMATE_B, CLIMATE_C], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                CLIMATE_B: climate_state("unavailable"),
+                CLIMATE_C: climate_state("heat", "on"),
+                PEER_A: peer_entry({"h": [CLIMATE_C]}),
+            },
+        ),
+        drop=dropped(RUN_STATE, 1, 2),
+    )
+    assert sends(r_f2_pre_fail, RUN_STATE, "input_text.set_value") == 3, r_f2_pre_fail.calls
+    assert r_f2_pre_fail.final_attrs[CLIMATE_A]["fan_mode"] == "auto" and r_f2_pre_fail.final_attrs[CLIMATE_C]["fan_mode"] == "on", (
+        r_f2_pre_fail.final_attrs,
+    )
+    assert r_f2_pre_fail.record["h"] == [] and r_f2_pre_fail.record["ho"] == [CLIMATE_B], r_f2_pre_fail.record
+    assert len(r_f2_pre_fail.logs) == 3 and "failed to persist stop state" in r_f2_pre_fail.logs[0]["message"], (
+        r_f2_pre_fail.logs,
+    )
+
+    r_f2_same_rec = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[CLIMATE_A], hvac_peer_states=[PEER_A]),
+        trig("run_end"),
+        states=base_states(
+            run_state={"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1805, "a": now_ts - 1805, "u": now_ts - 5, "n": 0},
+            **{CLIMATE_A: climate_state("unavailable"), PEER_A: peer_entry({"h": []})},
+        ),
+        drop=dropped(RUN_STATE, 1, 2),
+    )
+    assert sends(r_f2_same_rec, RUN_STATE, "input_text.set_value") == 3, r_f2_same_rec.calls
+    assert r_f2_same_rec.record["h"] == [] and r_f2_same_rec.record["ho"] == [CLIMATE_A], r_f2_same_rec.record
     ok("CV-S8/S9: peer stop skips reset (info log), partial/last stop resets, write-first-read-second & bad peer fail-toward-reset verified")
 
     # 59. CV-S8: true E2E simultaneous stops of two blueprint instances -> at least one resets, neither leaves fan stuck on

@@ -3012,12 +3012,11 @@ actions:
             {%- endif -%}
           stop_need_pre_write: "{{ has_hvac_peers and ((rec_h | count > 0) or (rec_ho | count > 0)) }}"
           stop_pre_rec: >-
-            {{ ({'f': [], 'o': rec_o}
-                | combine({'h': [], 'ho': rec_ho} if has_hvac_keys else {})
+            {{ ({'f': rec_f, 'o': rec_o}
+                | combine({'h': [], 'ho': (rec_ho + rec_h) | unique | list} if has_hvac_keys else {})
                 | combine({'r': rec_r, 's': rec_s | int, 'a': stop_a | int, 'u': rec_u | int, 'n': (stop_pre_ts + cooldown_s) | int})
                 | combine({'x': stop_new_x | int} if has_open_keys else {})) }}
-          stop_pre_failed: false
-      # When sharing HVAC thermostats with peers, persist our own stop record (h cleared) BEFORE reading peers (CV-S8).
+      # When sharing HVAC thermostats with peers, clear `h` (keeping `f` and moving `h` into `ho`) BEFORE reading peers (CV-S8).
       - if:
           - condition: template
             alias: Peer HVAC states configured and HVAC targets exist; persist stop record before reading peers
@@ -3054,8 +3053,6 @@ actions:
                     {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
                     CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
                     (state={{ states(run_state_e) }}).
-              - variables:
-                  stop_pre_failed: true
       - variables:
           # Re-read peer `h` lists AFTER persisting our stop record in the same action run (CV-S8).
           hvac_stop_peer_h: >-
@@ -3433,46 +3430,41 @@ actions:
                 CO2 Ventilation ({{ who }}) skipped resetting HVAC fan(s) on stop ({{ stop_reason }}, target fan_mode={{ hvac_off_mode }}):
                 {{ skipped_all | join(', ') }} still owned by peer(s).
 
+      - action: input_text.set_value
+        target:
+          entity_id: "{{ run_state_e }}"
+        data:
+          value: "{{ stop_rec | to_json }}"
+        # Verified and retried below; helper write failure should not prevent logbook write.
+        continue_on_error: true
       - if:
           - condition: template
-            alias: Stop state needs persisting or changed after verify
-            value_template: "{{ (not stop_need_pre_write) or ((stop_rec | to_json) != (stop_pre_rec | to_json)) or ((not stop_pre_failed) and (states(run_state_e) != (stop_rec | to_json))) }}"
+            alias: Stop write mismatch; retry once
+            value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
         then:
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
             data:
               value: "{{ stop_rec | to_json }}"
-            # Verified and retried below; helper write failure should not prevent logbook write.
             continue_on_error: true
-          - if:
-              - condition: template
-                alias: Stop write mismatch; retry once
-                value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
-            then:
-              - action: input_text.set_value
-                target:
-                  entity_id: "{{ run_state_e }}"
-                data:
-                  value: "{{ stop_rec | to_json }}"
-                continue_on_error: true
-          - if:
-              - condition: template
-                alias: Stop write still failed after retry
-                value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
-            then:
-              - action: system_log.write
-                continue_on_error: true
-                data:
-                  level: warning
-                  logger: blueprints.co2_ventilation
-                  message: >-
-                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
-                    CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
-                    (state={{ states(run_state_e) }}); fan(s) still on:
-                    {{ (stop_failed_on | join(', ')) if (stop_failed_on | count > 0) else 'none' }};
-                    HVAC fan(s) still at {{ hvac_on_mode }}:
-                    {{ (hvac_stop_failed_on | join(', ')) if (hvac_stop_failed_on | count > 0) else 'none' }}.
+      - if:
+          - condition: template
+            alias: Stop write still failed after retry
+            value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
+        then:
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: warning
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
+                (state={{ states(run_state_e) }}); fan(s) still on:
+                {{ (stop_failed_on | join(', ')) if (stop_failed_on | count > 0) else 'none' }};
+                HVAC fan(s) still at {{ hvac_on_mode }}:
+                {{ (hvac_stop_failed_on | join(', ')) if (hvac_stop_failed_on | count > 0) else 'none' }}.
       - action: logbook.log
         # Logbook failure is non-fatal (assumes logbook integration is loaded).
         continue_on_error: true
