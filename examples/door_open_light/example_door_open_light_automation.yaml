@@ -2,7 +2,7 @@
   alias: Example Door Open Light
   description: >-
     Turn the example hall lights on when the example front door opens at
-    night and they are off.
+    night and they are off; they go off 10 minutes after the door closes.
   use_blueprint:
     # Replace the WHOLE path with the installed path of this blueprint (for a standard
     # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
@@ -13,3 +13,6 @@
       lights:
         - light.example_hall
       night_entity: binary_sensor.example_night
+      # Minutes after the example front door closes before the hall light
+      # goes off again. 0 (the default) means never.
+      auto_off_minutes: 10
