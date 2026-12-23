@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
   author: asucrews
-  name: CO2 Ventilation (1.3.0)
+  name: CO2 Ventilation (1.4.0)
   description: |
-    Version: 1.3.0 — see CHANGELOG_co2_ventilation.md for full version history.
+    Version: 1.4.0 — see CHANGELOG_co2_ventilation.md for full version history.
 
     Runs one or more exhaust fans and/or thermostat / HVAC fans when room CO2
     rises above a threshold during a sleep window, on an optional daily
@@ -29,15 +29,27 @@ blueprint:
         changes do not move `last_changed`, and temperature reports update
         `last_updated` and context, so `hvac_fans` are tracked by `fan_mode`
         value transitions (`h` and `ho`) instead of context or `last_changed`.
-        Only thermostats that are available and currently at `hvac_fan_off_mode`
-        are started (`climate.set_fan_mode` to `hvac_fan_on_mode`) and recorded
-        in `h`; thermostats already at `hvac_fan_on_mode` or any third mode are
-        never owned or reset. HVAC mode, set points, and schedules are never
-        touched. If an owned thermostat's `fan_mode` changes (`hvac_fan_change`)
-        and its current `fan_mode` at execution is not `hvac_fan_on_mode` (and
-        the entity is available), it is dropped from `h`/`ho`. Stop resets only
-        owned or pending-reset thermostats in `h`/`ho` still at
-        `hvac_fan_on_mode` back to `hvac_fan_off_mode`.
+        Thermostats that are available and at `hvac_fan_off_mode` are started
+        (`climate.set_fan_mode` to `hvac_fan_on_mode`) and recorded in `h`.
+        When `hvac_peer_states` is configured, thermostats already at
+        `hvac_fan_on_mode` join this instance's `h` without sending a command
+        only if at least one peer helper's `h` lists that thermostat
+        (peer-owned, not manual); thermostats at `hvac_fan_on_mode` with no
+        peer owner (manual "on") or at any third mode are never owned or reset.
+        Peer helpers are parsed with `from_json({})` reading only `h` (never
+        `ho`), ignoring this instance's own `run_state` if listed, never
+        written, and treating `unavailable`, unparsable, or non-mapping peers as
+        not owning (failing safe toward reset). HVAC mode, set points, and
+        schedules are never touched. If an owned thermostat's `fan_mode` changes
+        (`hvac_fan_change`) and its current `fan_mode` at execution is not
+        `hvac_fan_on_mode` (and the entity is available), it is dropped from
+        `h`/`ho` independently on each instance. On stop (including `ha_start` /
+        `automation_reloaded` / manual stops), when `hvac_peer_states` is set
+        and `h`/`ho` has entries, this instance persists its stop record (`h`
+        cleared) first, then re-reads peer helpers in the same action run:
+        resetting to `hvac_fan_off_mode` is skipped (logged at `info`, not a
+        warning) if any peer's `h` still lists the thermostat, and proceeds
+        otherwise (`verify`, `re-send`, `ho`).
       • Persistent run state (`run_state` input_text): stores compact JSON
         `{"f":[...],"o":[...],"h":[...],"ho":[...],"r":"co2"|"sched"|"open","s":<start>,"a":<last_actuation>,"u":<end_by>,"n":<cooldown_until>,"x":0|1}`
         (`h` and `ho` are omitted when `hvac_fans` is empty and no HVAC keys
@@ -70,7 +82,9 @@ blueprint:
         turned "on" from "off" with a foreign context. A pending-reset thermostat
         in `ho` showing `hvac_fan_on_mode` on `hvac_fan_change` / `ha_start` /
         `automation_reloaded` / manual run gets `hvac_fan_off_mode` (verify +
-        one re-send), and leaves `ho` when seen available at any non-on mode.
+        one re-send) unless a peer's `h` lists it (in which case reset is
+        skipped and it is dropped from `ho`), and leaves `ho` when seen
+        available at any non-on mode (or unavailable while owned by a peer).
       • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON and
         `co2_sensor` is configured, current time is inside
         `window_start`..`window_end` (`start == end` means all day; `start > end`
@@ -122,10 +136,11 @@ blueprint:
         when CO2 returns `>= open_co2_floor + open_co2_floor_band` for
         `open_co2_floor_for`). Scheduled runs always finish their full duration
         unless extended into an `"open"` run. Stopping turns off owned fans
-        still "on" (within `a + 120 s` or own context), resets owned/pending
-        thermostats in `h`/`ho` still at `hvac_fan_on_mode` to
-        `hvac_fan_off_mode`, moves unresolved devices to `o`/`ho`, clears
-        `f`/`h`, and writes cooldown `n = now + cooldown`.
+        still "on" (within `a + 120 s` or own context), persists `h: []` before
+        re-reading `hvac_peer_states` (when peers are set), resets owned/pending
+        thermostats in `h`/`ho` still at `hvac_fan_on_mode` (and not listed in
+        any peer's `h`) to `hvac_fan_off_mode`, moves unresolved devices to
+        `o`/`ho`, clears `f`/`h`, and writes cooldown `n = now + cooldown`.
       • Verify and retry: exhaust fan commands use `homeassistant.turn_on` /
         `turn_off` and thermostat commands use `climate.set_fan_mode` per
         entity with `continue_on_error: true`, a 5 s verify wait (exiting early
@@ -172,7 +187,7 @@ blueprint:
          runs still finish normally. Reconciles when the last blocker clears.
       3. Extra Conditions → optional user conditions checked before starting.
 
-    KNOWN LIMITS (v1.3.0)
+    KNOWN LIMITS (v1.4.0)
       • Home Assistant `input_text` helpers are limited to 255 characters (or
         the helper's `max` attribute, whichever is smaller), which holds roughly
         4 entity IDs depending on entity ID length (less when pending-off `o` /
@@ -282,6 +297,13 @@ blueprint:
         occurring less than `1 s` after this automation's own actuation is
         treated as stale, so the fan remains recorded in `f` while `off`
         (harmless at stop because stop only turns off fans that are `on`).
+      • Shared HVAC simultaneous stops & peer failures (`hvac_peer_states`):
+        stop persists this instance's cleared `h` before reading peers so two
+        instances stopping simultaneously cannot both skip resetting the
+        thermostat; if both writes land before either reads, both send
+        `hvac_fan_off_mode` (idempotent). Unavailable, unparsable, or
+        non-mapping peer helpers count as not owning (failing toward reset so a
+        fan is never left stuck on).
       • Single per-run actuation timestamp (`a`): `a` is one timestamp for the
         whole run, so with a busy queue a later extend or another owned fan's
         `unavailable` → `on` recovery can advance `a` past a person's genuine
@@ -342,7 +364,8 @@ blueprint:
       icon: mdi:hvac
       description: >
         Optional climate entities whose fan_mode is switched between on and off
-        modes without touching HVAC mode or temperature set points.
+        modes without touching HVAC mode or temperature set points, with
+        optional peer coordination across instances sharing a thermostat.
       collapsed: true
       input:
         hvac_fans:
@@ -350,9 +373,11 @@ blueprint:
           description: >
             Optional climate entities to circulate air during ventilation runs.
             Only thermostats that are available and at the HVAC fan off mode at
-            start are commanded and tracked for reset. At least one of Exhaust
-            fans or Thermostat / HVAC fans must be set (when both are empty,
-            the automation logs one warning per trigger and does nothing).
+            start are commanded and tracked for reset (or already at on mode
+            when listed in a peer helper's h via hvac_peer_states). At least one
+            of Exhaust fans or Thermostat / HVAC fans must be set (when both are
+            empty, the automation logs one warning per trigger and does
+            nothing).
           default: []
           selector:
             entity:
@@ -381,8 +406,12 @@ blueprint:
           name: Peer HVAC run state helpers (optional)
           description: >
             Optional input_text run_state helpers of other CO2 Ventilation
-            instances sharing the same thermostat(s). Leave empty for
-            standalone thermostats (1.3.0 behaviour).
+            instances sharing the same thermostat(s). When set, thermostats
+            already at hvac_fan_on_mode because a peer owns them join this
+            instance's h without sending a command, and stop / pending-reset
+            skip resetting to hvac_fan_off_mode while any peer's h still lists
+            the thermostat. Leave empty for standalone thermostats (1.3.0
+            behaviour).
           default: []
           selector:
             entity:

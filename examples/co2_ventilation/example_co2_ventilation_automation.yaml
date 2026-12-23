@@ -16,9 +16,12 @@
         - fan.exhaust_fan
       # Optional thermostat / HVAC fan control via climate.set_fan_mode:
       # hvac_fans:
-      #   - climate.bedroom_thermostat
+      #   - climate.example_thermostat
       # hvac_fan_on_mode: "on"
       # hvac_fan_off_mode: "auto"
+      # Optional peer run_state helpers when multiple rooms share the same thermostat:
+      # hvac_peer_states:
+      #   - input_text.example_room_b_co2_state
       run_state: input_text.bedroom_co2_ventilation_state
       co2_enabled: true
       co2_on_threshold: 1000

@@ -7,6 +7,8 @@
 #   Room Friendly Name -> Human name      (e.g. Bedroom)
 #
 # Do not set `initial:` so Home Assistant restores the value on restart.
+# When sharing an HVAC thermostat across rooms, create one helper per instance
+# and list the other instances' helpers in `hvac_peer_states`.
 
 input_text:
   room_slug_co2_ventilation_state:
