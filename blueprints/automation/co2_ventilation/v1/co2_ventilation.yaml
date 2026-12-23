@@ -578,7 +578,9 @@ blueprint:
         day_co2_on_for:
           name: Day CO2 high hold duration
           description: >
-            How long CO2 must stay above the day turn-on threshold before starting.
+            How long CO2 must stay above the day turn-on threshold before
+            co2_high_day fires. Counts only while the day profile is active
+            (outside the sleep window).
           default:
             hours: 0
             minutes: 10
@@ -603,8 +605,9 @@ blueprint:
         day_co2_off_for:
           name: Day CO2 low hold duration
           description: >
-            How long CO2 must stay below the day turn-off threshold before stopping
-            a day CO2-started run early.
+            How long CO2 must stay below the day turn-off threshold before
+            co2_low_day fires to stop a day CO2-started run early. Counts
+            only while the day profile is active (outside the sleep window).
           default:
             hours: 0
             minutes: 5
