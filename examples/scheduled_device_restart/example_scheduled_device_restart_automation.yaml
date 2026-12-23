@@ -1,0 +1,16 @@
+- id: example_scheduled_device_restart
+  alias: Example Scheduled Device Restart
+  description: >-
+    Press the example restart buttons one at a time each morning and notify
+    if any button does not come back.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/scheduled_device_restart.yaml
+    input:
+      restart_buttons:
+        - button.example_restart_1
+        - button.example_restart_2
+      restart_time: '04:00:00'
+      notify_action: notify.mobile_app_example_phone
+      notification_tag: example-scheduled-restart
