@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
   author: asucrews
-  name: CO2 Ventilation (1.4.0)
+  name: CO2 Ventilation (1.5.0)
   description: |
-    Version: 1.4.0 — see CHANGELOG_co2_ventilation.md for full version history.
+    Version: 1.5.0 — see CHANGELOG_co2_ventilation.md for full version history.
 
     Runs one or more exhaust fans and/or thermostat / HVAC fans when room CO2
     rises above a threshold during a sleep window, on an optional daily
@@ -85,16 +85,29 @@ blueprint:
         one re-send) unless a peer's `h` lists it (in which case reset is
         skipped and it is dropped from `ho`), and leaves `ho` when seen
         available at any non-on mode (or unavailable while owned by a peer).
-      • CO2 trigger (`co2_high` / `window_start`): when `co2_enabled` is ON and
-        `co2_sensor` is configured, current time is inside
-        `window_start`..`window_end` (`start == end` means all day; `start > end`
-        crosses midnight), CO2 is above `co2_on_threshold` (held for
-        `co2_on_for` on `co2_high`, or already above at `window_start` /
-        reconcile), not in `cooldown`, and no run is active, starts eligible
-        fans and thermostats until `now + max_run`. If `co2_enabled` is ON with
-        no `co2_sensor` configured, logs one `system_log` warning per trigger
-        and skips the CO2 path while still allowing scheduled and open-sensor
-        runs.
+      • CO2 trigger (`co2_high` / `co2_high_day` / `window_start` /
+        `window_end`): when `co2_enabled` is ON and `co2_sensor` is configured,
+        the active profile's window applies (night = inside
+        `window_start`..`window_end`; day = outside it when the day profile is
+        on; `start == end` means all day and the day profile never applies),
+        CO2 is above the active profile's on threshold (held for `co2_on_for`
+        / `day_co2_on_for` on `co2_high` / `co2_high_day`, or already above at
+        `window_start` / `window_end` / reconcile), not in `cooldown`, and no
+        run is active, starts eligible fans and thermostats until `now +
+        max_run` of the active profile. A high trigger only counts when the
+        current CO2 passes the active profile's on threshold. If
+        `co2_enabled` is ON with no `co2_sensor` configured, logs one
+        `system_log` warning per trigger and skips the CO2 path while still
+        allowing scheduled and open-sensor runs.
+      • Day profile (optional, `day_profile_enabled` OFF by default): with it
+        ON, CO2 runs are allowed around the clock. Night uses the existing
+        CO2 trigger settings inside the sleep window; day uses the new Day
+        Profile settings outside it. One profile is active at a time
+        (`day_profile_enabled` and windowed (not all day) and outside the
+        window means day, otherwise night), and the on/off thresholds,
+        `min_run`, `max_run` and `cooldown` the action uses come from the
+        active profile. With it OFF, behaviour is exactly 1.4.0 (CO2 runs
+        only inside the window, `window_end` stops `"co2"` runs).
       • Scheduled run (`schedule`): when `schedule_enabled` is ON, fires at
         `schedule_time` for `schedule_duration` regardless of sleep window or
         cooldown. If a run is already active, extends `end_by` to
@@ -125,7 +138,13 @@ blueprint:
         < co2_off_threshold` for `co2_off_for`, or immediately on `ha_start` /
         `automation_reloaded` / manual without waiting `co2_off_for`) stops only
         `"co2"` runs when `co2_enabled` and `min_run` has elapsed; `window_end`
-        stops only `"co2"` runs (when `window_start != window_end`);
+        stops only `"co2"` runs (when `window_start != window_end`, and never
+        when the day profile is on — then it reconciles under the day profile
+        instead: an active `"co2"` run already below the day off threshold
+        past day `min_run` stops with `co2_low`, otherwise the run continues,
+        and an idle run starts when CO2 is above the day on threshold and not
+        in cooldown; `window_start` reconciles the same way under the night
+        profile);
         `all_closed` (all `open_sensors` not `"on"` for `closed_for`, or
         `ha_start` / `automation_reloaded` / manual when every open sensor is
         currently not `"on"`) stops `"open"` runs and clears `x` without stopping
@@ -140,7 +159,9 @@ blueprint:
         re-reading `hvac_peer_states` (when peers are set), resets owned/pending
         thermostats in `h`/`ho` still at `hvac_fan_on_mode` (and not listed in
         any peer's `h`) to `hvac_fan_off_mode`, moves unresolved devices to
-        `o`/`ho`, clears `f`/`h`, and writes cooldown `n = now + cooldown`.
+        `o`/`ho`, clears `f`/`h`, and writes cooldown `n = now + cooldown` of
+        the active profile (the run deadline `u` keeps the starting profile's
+        `max_run` and is never recomputed at a boundary).
       • Verify and retry: exhaust fan commands use `homeassistant.turn_on` /
         `turn_off` and thermostat commands use `climate.set_fan_mode` per
         entity with `continue_on_error: true`, a 5 s verify wait (exiting early
@@ -187,7 +208,7 @@ blueprint:
          runs still finish normally. Reconciles when the last blocker clears.
       3. Extra Conditions → optional user conditions checked before starting.
 
-    KNOWN LIMITS (v1.4.0)
+    KNOWN LIMITS (v1.5.0)
       • Home Assistant `input_text` helpers are limited to 255 characters (or
         the helper's `max` attribute, whichever is smaller), which holds roughly
         4 entity IDs depending on entity ID length (less when pending-off `o` /
@@ -273,16 +294,19 @@ blueprint:
       • `co2_low` arriving before `min_run` has elapsed is ignored and does not
         re-fire while CO2 remains below `co2_off_threshold` (`numeric_state` is
         edge-triggered), so that run lasts until `max_run` (`run_end`) or
-        `window_end`.
-      • `co2_high` is edge-triggered (`numeric_state`): after a run ends with
-        CO2 still above `co2_on_threshold`, a new CO2 run waits for CO2 to drop
-        to or below `co2_on_threshold` and cross above it again, even after
-        `cooldown` expires (unless a boundary/reconcile trigger such as
-        `window_start` or `override_off` fires).
+        `window_end` (`window_end` only stops when the day profile is off;
+        each profile applies the off-threshold, `min_run`, `max_run` and
+        `cooldown` rule to its own values).
+      • `co2_high` / `co2_high_day` are edge-triggered (`numeric_state`): after
+        a run ends with CO2 still above the on threshold, a new CO2 run waits
+        for CO2 to drop to or below that threshold and cross above it again,
+        even after `cooldown` expires (unless a boundary/reconcile trigger such
+        as `window_start`, `window_end` (day profile on), or `override_off`
+        fires).
       • `run_end` uses a `now()` template trigger with ~1-minute resolution, so
         runs may end up to ~1 minute after `end_by`.
-      • If `co2_off_threshold` is set >= `co2_on_threshold`, `co2_low` stops are
-        suppressed and `max_run` bounds the run.
+      • If a profile's off threshold is set >= its on threshold, that
+        profile's `co2_low` stops are suppressed and `max_run` bounds the run.
       • Unavailable/unknown `co2_sensor` blocks CO2 starts and `co2_low` stops;
         `run_end`, `window_end`, and scheduled runs still operate normally.
       • If Home Assistant is down across `co2_high` or `schedule_time`, `ha_start`
@@ -427,7 +451,7 @@ blueprint:
     co2_trigger:
       name: CO2 Trigger
       icon: mdi:molecule-co2
-      description: Thresholds, debounce durations, and minimum/maximum runtimes for CO2-driven runs.
+      description: Night CO2 thresholds, debounce durations, and minimum/maximum runtimes (used inside the sleep window; Day Profile below is used outside it).
       collapsed: false
       input:
         co2_enabled:
@@ -506,6 +530,109 @@ blueprint:
           name: Maximum CO2 run duration
           description: >
             Failsafe maximum duration for a CO2-started run.
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+    day_profile:
+      name: Day Profile
+      icon: mdi:weather-sunny
+      description: Optional daytime CO2 settings used outside the sleep window (same shape as the night settings above).
+      collapsed: true
+      input:
+        day_profile_enabled:
+          name: Enable day profile
+          description: >
+            When ON, CO2 runs are allowed around the clock: night settings
+            apply inside the sleep window, day settings outside it. When OFF,
+            CO2 runs only inside the sleep window (1.4.0 behaviour). Ignored
+            when window_start equals window_end (all day).
+          default: false
+          selector:
+            boolean: {}
+
+        day_co2_on_threshold:
+          name: Day CO2 turn-on threshold (ppm)
+          description: >
+            Start ventilation when CO2 rises above this level outside the
+            sleep window while the day profile is enabled.
+          default: 1000
+          selector:
+            number:
+              min: 400
+              max: 5000
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
+        day_co2_on_for:
+          name: Day CO2 high hold duration
+          description: >
+            How long CO2 must stay above the day turn-on threshold before starting.
+          default:
+            hours: 0
+            minutes: 10
+            seconds: 0
+          selector:
+            duration: {}
+
+        day_co2_off_threshold:
+          name: Day CO2 turn-off threshold (ppm)
+          description: >
+            Stop a day CO2-started run early when CO2 drops below this level
+            after minimum runtime. Must be below the day turn-on threshold.
+          default: 800
+          selector:
+            number:
+              min: 300
+              max: 4999
+              step: 1
+              mode: box
+              unit_of_measurement: ppm
+
+        day_co2_off_for:
+          name: Day CO2 low hold duration
+          description: >
+            How long CO2 must stay below the day turn-off threshold before stopping
+            a day CO2-started run early.
+          default:
+            hours: 0
+            minutes: 5
+            seconds: 0
+          selector:
+            duration: {}
+
+        day_min_run:
+          name: Day minimum CO2 run duration
+          description: >
+            Minimum time a day CO2-started run must run before co2_low can stop it
+            early. Does not delay max_run stops.
+          default:
+            hours: 0
+            minutes: 10
+            seconds: 0
+          selector:
+            duration: {}
+
+        day_max_run:
+          name: Day maximum CO2 run duration
+          description: >
+            Failsafe maximum duration for a day CO2-started run.
+          default:
+            hours: 0
+            minutes: 30
+            seconds: 0
+          selector:
+            duration: {}
+
+        day_cooldown:
+          name: Day cooldown after run ends
+          description: >
+            Minimum wait after a run stops before day CO2 triggers may start a
+            new run. Scheduled runs ignore cooldown.
           default:
             hours: 0
             minutes: 30
@@ -742,6 +869,7 @@ trigger_variables:
   fans_tv: !input fans
   hvac_fans_tv: !input hvac_fans
   co2_enabled_tv: !input co2_enabled
+  day_profile_enabled_tv: !input day_profile_enabled
   schedule_enabled_tv: !input schedule_enabled
   open_sensors_tv: !input open_sensors
   open_co2_floor_tv: !input open_co2_floor
@@ -792,6 +920,13 @@ triggers:
     id: co2_high
     enabled: "{{ (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
 
+  - trigger: numeric_state
+    entity_id: !input co2_sensor
+    above: !input day_co2_on_threshold
+    for: !input day_co2_on_for
+    id: co2_high_day
+    enabled: "{{ (day_profile_enabled_tv | bool(false)) and (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
+
   - trigger: time
     at: !input window_start
     id: window_start
@@ -808,6 +943,13 @@ triggers:
     for: !input co2_off_for
     id: co2_low
     enabled: "{{ (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
+
+  - trigger: numeric_state
+    entity_id: !input co2_sensor
+    below: !input day_co2_off_threshold
+    for: !input day_co2_off_for
+    id: co2_low_day
+    enabled: "{{ (day_profile_enabled_tv | bool(false)) and (co2_enabled_tv | bool(true)) and has_co2_sensor_tv }}"
 
   # Minute-resolution deadline trigger driven by run_state end-by timestamp `u`.
   - trigger: template
@@ -918,6 +1060,13 @@ variables:
   min_run_in: !input min_run
   max_run_in: !input max_run
 
+  day_profile_enabled_in: !input day_profile_enabled
+  day_co2_on_thresh_in: !input day_co2_on_threshold
+  day_co2_off_thresh_in: !input day_co2_off_threshold
+  day_min_run_in: !input day_min_run
+  day_max_run_in: !input day_max_run
+  day_cooldown_in: !input day_cooldown
+
   window_start_in: !input window_start
   window_end_in: !input window_end
 
@@ -1001,10 +1150,13 @@ variables:
 
   co2_enabled_val: "{{ co2_enabled_in | bool(true) }}"
   schedule_enabled_val: "{{ schedule_enabled_in | bool(true) }}"
-  co2_on_val: "{{ co2_on_thresh_in | float(1000) }}"
-  co2_off_val: "{{ co2_off_thresh_in | float(800) }}"
+  day_profile_enabled_val: "{{ day_profile_enabled_in | bool(false) }}"
+  night_co2_on_val: "{{ co2_on_thresh_in | float(1000) }}"
+  night_co2_off_val: "{{ co2_off_thresh_in | float(800) }}"
+  day_co2_on_val: "{{ day_co2_on_thresh_in | float(1000) }}"
+  day_co2_off_val: "{{ day_co2_off_thresh_in | float(800) }}"
 
-  min_run_s: >-
+  night_min_run_s: >-
     {%- set d = min_run_in -%}
     {%- if d is mapping -%}
       {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
@@ -1017,8 +1169,34 @@ variables:
       600
     {%- endif -%}
 
-  max_run_s: >-
+  day_min_run_s: >-
+    {%- set d = day_min_run_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      600
+    {%- endif -%}
+
+  night_max_run_s: >-
     {%- set d = max_run_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      1800
+    {%- endif -%}
+
+  day_max_run_s: >-
+    {%- set d = day_max_run_in -%}
     {%- if d is mapping -%}
       {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
           + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
@@ -1100,8 +1278,21 @@ variables:
       0
     {%- endif -%}
 
-  cooldown_s: >-
+  night_cooldown_s: >-
     {%- set d = cooldown_in -%}
+    {%- if d is mapping -%}
+      {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
+          + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
+    {%- elif d is number and not (d is boolean) -%}
+      {{ [d | float(0), 0] | max | int }}
+    {%- elif d is string and as_timedelta(d) is not none -%}
+      {{ [as_timedelta(d).total_seconds(), 0] | max | int }}
+    {%- else -%}
+      1800
+    {%- endif -%}
+
+  day_cooldown_s: >-
+    {%- set d = day_cooldown_in -%}
     {%- if d is mapping -%}
       {{ [(d.get('days', 0) | float(0)) * 86400 + (d.get('hours', 0) | float(0)) * 3600
           + (d.get('minutes', 0) | float(0)) * 60 + (d.get('seconds', 0) | float(0)), 0] | max | int }}
@@ -1131,7 +1322,20 @@ variables:
        or (window_start_hms < window_end_hms and window_start_hms <= now_hms and now_hms < window_end_hms)
        or (window_start_hms > window_end_hms and (now_hms >= window_start_hms or now_hms < window_end_hms)) }}
 
-  trig_id: "{{ trigger.id if (trigger is defined and trigger.id is defined) else 'manual' }}"
+  # Day profile: night settings apply inside the sleep window, day settings outside it.
+  # day_profile_on is the feature flag (false means 1.4.0 behaviour); day_active picks the profile.
+  day_profile_on: "{{ day_profile_enabled_val and window_enabled }}"
+  day_active: "{{ day_profile_on and not in_window }}"
+  profile: "{{ 'day' if day_active else 'night' }}"
+  co2_on_val: "{{ day_co2_on_val if day_active else night_co2_on_val }}"
+  co2_off_val: "{{ day_co2_off_val if day_active else night_co2_off_val }}"
+  min_run_s: "{{ day_min_run_s if day_active else night_min_run_s }}"
+  max_run_s: "{{ day_max_run_s if day_active else night_max_run_s }}"
+  cooldown_s: "{{ day_cooldown_s if day_active else night_cooldown_s }}"
+
+  trig_id_raw: "{{ trigger.id if (trigger is defined and trigger.id is defined) else 'manual' }}"
+  # Day triggers share the night trigger logic; keep the raw id for traces.
+  trig_id: "{{ {'co2_high_day': 'co2_high', 'co2_low_day': 'co2_low'}.get(trig_id_raw, trig_id_raw) }}"
   trig_entity: "{{ trigger.entity_id if (trigger is defined and trigger.entity_id is defined) else '' }}"
   is_cold_ha_start: >-
     {{ trig_id == 'ha_start'
@@ -2174,8 +2378,11 @@ actions:
         {%- elif trig_id == 'co2_low' and rec_r == 'co2' and co2_enabled_val and co2_ok
                  and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
           co2_low
-        {%- elif trig_id == 'window_end' and rec_r == 'co2' and window_enabled and not in_window -%}
+        {%- elif trig_id == 'window_end' and rec_r == 'co2' and window_enabled and not in_window and not day_profile_on -%}
           window_end
+        {%- elif trig_id in ['window_start', 'window_end'] and rec_r == 'co2' and day_profile_on and co2_enabled_val and co2_ok
+                 and co2_off_val < co2_on_val and co2_num < co2_off_val and (now_ts - rec_s) >= min_run_s -%}
+          co2_low
         {%- elif trig_id in ['ha_start', 'manual'] and (rec_u <= 0 or now_ts >= rec_u) -%}
           run_end
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and open_sensors_all_closed -%}
@@ -2183,7 +2390,7 @@ actions:
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'open' and (open_floor_val | float(0) > 0)
                  and co2_configured and co2_ok and (co2_num | float(0)) < (open_floor_val | float(0)) -%}
           co2_floor_low
-        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window -%}
+        {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and window_enabled and not in_window and not day_profile_on -%}
           window_end
         {%- elif trig_id in ['ha_start', 'manual'] and rec_r == 'co2' and co2_enabled_val and co2_ok
                  and (co2_off_val | float(0)) < (co2_on_val | float(0))
@@ -2234,12 +2441,13 @@ actions:
            and open_can_start_or_extend }}
 
       wants_co2_start: >-
-        {{ trig_id in ['co2_high', 'window_start', 'override_off', 'blocker_released', 'ha_start', 'manual']
+        {{ trig_id in ['co2_high', 'window_start', 'window_end', 'override_off', 'blocker_released', 'ha_start', 'manual']
+           and (trig_id != 'window_end' or day_profile_on)
            and stop_reason == ''
            and not rec_active
            and co2_configured
            and co2_enabled_val
-           and in_window
+           and (in_window or day_active)
            and co2_ok
            and co2_num > co2_on_val
            and not in_cooldown }}
