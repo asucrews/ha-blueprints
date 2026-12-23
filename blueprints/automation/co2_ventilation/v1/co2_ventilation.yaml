@@ -1789,7 +1789,34 @@ actions:
           # Use current fan_mode at execution (not trigger.to_state); ignore unavailable/missing fan_mode dropouts.
           hfc_drop_h: "{{ (trig_entity in rec_h) and hfc_mode_ok and (hfc_cur_mode != hvac_on_mode) }}"
           hfc_in_ho: "{{ trig_entity in rec_ho }}"
-          hfc_ho_reset: "{{ hfc_in_ho and hfc_mode_ok and (hfc_cur_mode == hvac_on_mode) }}"
+          hfc_peer_h: >-
+            {%- if (not has_hvac_peers) or (not hfc_in_ho) -%}
+              []
+            {%- else -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for p in hvac_peer_states_list -%}
+                {%- set raw_p = states(p) -%}
+                {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+                  {%- set parsed_p = raw_p | from_json({}) -%}
+                  {%- if parsed_p is mapping -%}
+                    {%- set ph = parsed_p.get('h') -%}
+                    {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                      {%- for x in ph -%}
+                        {%- if x is string -%}
+                          {%- set xs = x | trim -%}
+                          {%- if xs != '' and xs not in ns.out -%}
+                            {%- set ns.out = ns.out + [xs] -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- endif -%}
+          hfc_ho_peer_skip: "{{ hfc_in_ho and ((not hfc_mode_ok) or (hfc_cur_mode == hvac_on_mode)) and (trig_entity in hfc_peer_h) }}"
+          hfc_ho_reset: "{{ hfc_in_ho and hfc_mode_ok and (hfc_cur_mode == hvac_on_mode) and (trig_entity not in hfc_peer_h) }}"
           hfc_ho_drop: "{{ hfc_in_ho and hfc_mode_ok and (hfc_cur_mode != hvac_on_mode) }}"
       - if:
           - condition: template
@@ -1855,6 +1882,75 @@ actions:
 
       - if:
           - condition: template
+            alias: Pending-reset HVAC fan is owned by a peer; skip reset and drop from ho
+            value_template: "{{ hfc_ho_peer_skip }}"
+        then:
+          - variables:
+              po_hvac_peer_ho: >-
+                {%- set ns = namespace(out=[]) -%}
+                {%- for e in rec_ho -%}
+                  {%- set e_avail = has_value(e) and state_attr(e, 'fan_mode') is not none -%}
+                  {%- set e_mode = (state_attr(e, 'fan_mode') | string) if e_avail else '' -%}
+                  {%- if e != trig_entity and (e not in hfc_peer_h) and (not e_avail or e_mode == hvac_on_mode) -%}
+                    {%- set ns.out = ns.out + [e] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.out }}
+              po_hvac_peer_rec: >-
+                {{ ({'f': rec_f, 'o': rec_o, 'h': rec_h, 'ho': po_hvac_peer_ho,
+                     'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int, 'n': rec_n | int}
+                    | combine({'x': rec_x | int} if has_open_keys else {})) }}
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: info
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                CO2 Ventilation ({{ who }}) skipped pending-reset on {{ trig_id }} for peer-owned HVAC fan {{ trig_entity }}
+                (target fan_mode={{ hvac_off_mode }}).
+          - action: logbook.log
+            continue_on_error: true
+            data:
+              name: CO2 Ventilation
+              message: >-
+                Dropped pending HVAC fan (peer-owned, {{ trig_id }}{{ co2_log_part }}): {{ trig_entity }}
+              entity_id: "{{ logbook_entity }}"
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ run_state_e }}"
+            data:
+              value: "{{ po_hvac_peer_rec | to_json }}"
+            continue_on_error: true
+          - if:
+              - condition: template
+                alias: Pending-reset peer-drop write mismatch; retry once
+                value_template: "{{ states(run_state_e) != (po_hvac_peer_rec | to_json) }}"
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ po_hvac_peer_rec | to_json }}"
+                continue_on_error: true
+          - if:
+              - condition: template
+                alias: Pending-reset peer-drop write still failed after retry
+                value_template: "{{ states(run_state_e) != (po_hvac_peer_rec | to_json) }}"
+            then:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) failed to persist pending-reset peer drop for {{ trig_entity }}
+                    on {{ run_state_e }} after retry (state={{ states(run_state_e) }}).
+          - stop: Dropped HVAC fan from pending-reset list (owned by peer).
+
+      - if:
+          - condition: template
             alias: Pending-reset HVAC fan shows on_mode; reset to off_mode
             value_template: "{{ hfc_ho_reset }}"
         then:
@@ -1902,7 +1998,7 @@ actions:
                 {%- for e in rec_ho -%}
                   {%- set e_avail = has_value(e) and state_attr(e, 'fan_mode') is not none -%}
                   {%- set e_mode = (state_attr(e, 'fan_mode') | string) if e_avail else '' -%}
-                  {%- if (e == trig_entity and po_hfc_keep) or (e != trig_entity and (not e_avail or e_mode == hvac_on_mode)) -%}
+                  {%- if (e == trig_entity and po_hfc_keep) or (e != trig_entity and (e not in hfc_peer_h) and (not e_avail or e_mode == hvac_on_mode)) -%}
                     {%- set ns.out = ns.out + [e] -%}
                   {%- endif -%}
                 {%- endfor -%}
@@ -1986,7 +2082,7 @@ actions:
                 {%- for e in rec_ho -%}
                   {%- set e_avail = has_value(e) and state_attr(e, 'fan_mode') is not none -%}
                   {%- set e_mode = (state_attr(e, 'fan_mode') | string) if e_avail else '' -%}
-                  {%- if e != trig_entity and (not e_avail or e_mode == hvac_on_mode) -%}
+                  {%- if e != trig_entity and (e not in hfc_peer_h) and (not e_avail or e_mode == hvac_on_mode) -%}
                     {%- set ns.out = ns.out + [e] -%}
                   {%- endif -%}
                 {%- endfor -%}
@@ -2165,10 +2261,36 @@ actions:
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
+          po_peer_h: >-
+            {%- if (not has_hvac_peers) or (rec_ho | count == 0) -%}
+              []
+            {%- else -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for p in hvac_peer_states_list -%}
+                {%- set raw_p = states(p) -%}
+                {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+                  {%- set parsed_p = raw_p | from_json({}) -%}
+                  {%- if parsed_p is mapping -%}
+                    {%- set ph = parsed_p.get('h') -%}
+                    {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                      {%- for x in ph -%}
+                        {%- if x is string -%}
+                          {%- set xs = x | trim -%}
+                          {%- if xs != '' and xs not in ns.out -%}
+                            {%- set ns.out = ns.out + [xs] -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- endif -%}
           po_hvac_targets: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in rec_ho -%}
-              {%- if has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
+              {%- if (e not in po_peer_h) and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -2176,8 +2298,20 @@ actions:
           po_hvac_unavail: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in rec_ho -%}
-              {%- if (not has_value(e)) or (state_attr(e, 'fan_mode') is none) -%}
+              {%- if (e not in po_peer_h) and ((not has_value(e)) or (state_attr(e, 'fan_mode') is none)) -%}
                 {%- set ns.out = ns.out + [e] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.out }}
+          po_hvac_peer_dropped: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for e in rec_ho -%}
+              {%- if e in po_peer_h -%}
+                {%- set e_avail = has_value(e) and state_attr(e, 'fan_mode') is not none -%}
+                {%- set e_mode = (state_attr(e, 'fan_mode') | string) if e_avail else '' -%}
+                {%- if (not e_avail) or (e_mode == hvac_on_mode) -%}
+                  {%- set ns.out = ns.out + [e] -%}
+                {%- endif -%}
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
@@ -2440,6 +2574,20 @@ actions:
                 Still at {{ hvac_on_mode }}: {{ (po_hvac_still_on | join(', ')) if (po_hvac_still_on | count > 0) else 'none' }}.
       - if:
           - condition: template
+            alias: Pending-reset HVAC fans skipped because owned by peer
+            value_template: "{{ po_hvac_peer_dropped | count > 0 }}"
+        then:
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: info
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                CO2 Ventilation ({{ who }}) skipped pending-reset on {{ trig_id }} for peer-owned HVAC fan(s) (target fan_mode={{ hvac_off_mode }}):
+                {{ po_hvac_peer_dropped | join(', ') }}.
+      - if:
+          - condition: template
             alias: Pending-off fans reversed externally during verify; warn that they were left on
             value_template: "{{ po_reversed | count > 0 }}"
         then:
@@ -2493,14 +2641,14 @@ actions:
       - if:
           - condition: template
             alias: Turned off, reset, or dropped pending devices
-            value_template: "{{ (po_turned_off | count > 0) or (po_reversed | count > 0) or (po_hvac_reset | count > 0) or (po_hvac_dropped_other | count > 0) }}"
+            value_template: "{{ (po_turned_off | count > 0) or (po_reversed | count > 0) or (po_hvac_reset | count > 0) or (po_hvac_dropped_other | count > 0) or (po_hvac_peer_dropped | count > 0) }}"
         then:
           - action: logbook.log
             continue_on_error: true
             data:
               name: CO2 Ventilation
               message: >-
-                {%- if (po_hvac_reset | count == 0) and (po_hvac_dropped_other | count == 0) -%}
+                {%- if (po_hvac_reset | count == 0) and (po_hvac_dropped_other | count == 0) and (po_hvac_peer_dropped | count == 0) -%}
                   {%- if (po_turned_off | count > 0) -%}
                     Stopped pending-off fan(s) ({{ trig_id }}{{ co2_log_part }}): {{ po_turned_off | join(', ') }}{{ ('; dropped (external): ' ~ (po_reversed | join(', '))) if (po_reversed | count > 0) else '' }}
                   {%- else -%}
@@ -2512,6 +2660,7 @@ actions:
                   {%- if po_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (po_reversed | join(', '))] -%}{%- endif -%}
                   {%- if po_hvac_reset | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_off_mode ~ ': ' ~ (po_hvac_reset | join(', '))] -%}{%- endif -%}
                   {%- if po_hvac_dropped_other | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (po_hvac_dropped_other | join(', '))] -%}{%- endif -%}
+                  {%- if po_hvac_peer_dropped | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped pending reset (peer-owned): ' ~ (po_hvac_peer_dropped | join(', '))] -%}{%- endif -%}
                   Resolved pending devices ({{ trig_id }}{{ co2_log_part }}): {{ ns.parts | join('; ') }}
                 {%- endif -%}
               entity_id: "{{ logbook_entity }}"
@@ -2821,10 +2970,103 @@ actions:
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
+          stop_pre_ts: "{{ as_timestamp(now()) | int }}"
+          stop_new_x: >-
+            {%- if not has_open_keys -%}
+              0
+            {%- elif stop_reason == 'all_closed' or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed) -%}
+              0
+            {%- elif stop_reason == 'run_end' and rec_r == 'open' and (open_sensors_open | count > 0) -%}
+              1
+            {%- else -%}
+              {{ rec_x | int }}
+            {%- endif -%}
+          stop_need_pre_write: "{{ has_hvac_peers and ((rec_h | count > 0) or (rec_ho | count > 0)) }}"
+          stop_pre_rec: >-
+            {{ ({'f': [], 'o': rec_o}
+                | combine({'h': [], 'ho': rec_ho} if has_hvac_keys else {})
+                | combine({'r': rec_r, 's': rec_s | int, 'a': stop_a | int, 'u': rec_u | int, 'n': (stop_pre_ts + cooldown_s) | int})
+                | combine({'x': stop_new_x | int} if has_open_keys else {})) }}
+          stop_pre_failed: false
+      # When sharing HVAC thermostats with peers, persist our own stop record (h cleared) BEFORE reading peers (CV-S8).
+      - if:
+          - condition: template
+            alias: Peer HVAC states configured and HVAC targets exist; persist stop record before reading peers
+            value_template: "{{ stop_need_pre_write }}"
+        then:
+          - action: input_text.set_value
+            target:
+              entity_id: "{{ run_state_e }}"
+            data:
+              value: "{{ stop_pre_rec | to_json }}"
+            continue_on_error: true
+          - if:
+              - condition: template
+                alias: Pre-actuate stop write mismatch; retry once
+                value_template: "{{ states(run_state_e) != (stop_pre_rec | to_json) }}"
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ stop_pre_rec | to_json }}"
+                continue_on_error: true
+          - if:
+              - condition: template
+                alias: Pre-actuate stop write still failed after retry
+                value_template: "{{ states(run_state_e) != (stop_pre_rec | to_json) }}"
+            then:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
+                    (state={{ states(run_state_e) }}).
+              - variables:
+                  stop_pre_failed: true
+      - variables:
+          # Re-read peer `h` lists AFTER persisting our stop record in the same action run (CV-S8).
+          hvac_stop_peer_h: >-
+            {%- if not stop_need_pre_write -%}
+              []
+            {%- else -%}
+              {%- set ns = namespace(out=[]) -%}
+              {%- for p in hvac_peer_states_list -%}
+                {%- set raw_p = states(p) -%}
+                {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+                  {%- set parsed_p = raw_p | from_json({}) -%}
+                  {%- if parsed_p is mapping -%}
+                    {%- set ph = parsed_p.get('h') -%}
+                    {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                      {%- for x in ph -%}
+                        {%- if x is string -%}
+                          {%- set xs = x | trim -%}
+                          {%- if xs != '' and xs not in ns.out -%}
+                            {%- set ns.out = ns.out + [xs] -%}
+                          {%- endif -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.out }}
+            {%- endif -%}
           hvac_stop_targets: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in (rec_h + rec_ho) | unique | list -%}
-              {%- if has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
+              {%- if (e not in hvac_stop_peer_h) and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
+                {%- set ns.out = ns.out + [e] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.out }}
+          hvac_stop_peer_skipped: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for e in (rec_h + rec_ho) | unique | list -%}
+              {%- if (e in hvac_stop_peer_h) and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -2832,7 +3074,15 @@ actions:
           hvac_stop_unavail: >-
             {%- set ns = namespace(out=[]) -%}
             {%- for e in (rec_h + rec_ho) | unique | list -%}
-              {%- if (not has_value(e)) or (state_attr(e, 'fan_mode') is none) -%}
+              {%- if (e not in hvac_stop_peer_h) and ((not has_value(e)) or (state_attr(e, 'fan_mode') is none)) -%}
+                {%- set ns.out = ns.out + [e] -%}
+              {%- endif -%}
+            {%- endfor -%}
+            {{ ns.out }}
+          hvac_stop_peer_unavail_dropped: >-
+            {%- set ns = namespace(out=[]) -%}
+            {%- for e in (rec_h + rec_ho) | unique | list -%}
+              {%- if (e in hvac_stop_peer_h) and ((not has_value(e)) or (state_attr(e, 'fan_mode') is none)) -%}
                 {%- set ns.out = ns.out + [e] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -3084,17 +3334,7 @@ actions:
               {%- endif -%}
             {%- endfor -%}
             {{ ns.out }}
-          stop_ts: "{{ as_timestamp(now()) | int }}"
-          stop_new_x: >-
-            {%- if not has_open_keys -%}
-              0
-            {%- elif stop_reason == 'all_closed' or (trig_id in ['ha_start', 'manual'] and open_sensors_all_closed) -%}
-              0
-            {%- elif stop_reason == 'run_end' and rec_r == 'open' and (open_sensors_open | count > 0) -%}
-              1
-            {%- else -%}
-              {{ rec_x | int }}
-            {%- endif -%}
+          stop_ts: "{{ stop_pre_ts if stop_need_pre_write else (as_timestamp(now()) | int) }}"
           stop_rec: >-
             {{ ({'f': [], 'o': stop_new_o}
                 | combine({'h': [], 'ho': stop_new_ho} if (has_hvac_keys or (stop_new_ho | count > 0)) else {})
@@ -3148,48 +3388,69 @@ actions:
                 CO2 Ventilation ({{ who }}) left on: changed outside this automation during stop ({{ stop_reason }}):
                 {% for e in stop_reversed %}{{ e }} ({{ states(e) }}){{ ', ' if not loop.last }}{% endfor %}.
 
-      - action: input_text.set_value
-        target:
-          entity_id: "{{ run_state_e }}"
-        data:
-          value: "{{ stop_rec | to_json }}"
-        # Verified and retried below; helper write failure should not prevent logbook write.
-        continue_on_error: true
       - if:
           - condition: template
-            alias: Stop write mismatch; retry once
-            value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
+            alias: Owned or pending-reset HVAC fans skipped reset because owned by peer
+            value_template: "{{ (hvac_stop_peer_skipped | count > 0) or (hvac_stop_peer_unavail_dropped | count > 0) }}"
+        then:
+          - action: system_log.write
+            continue_on_error: true
+            data:
+              level: info
+              logger: blueprints.co2_ventilation
+              message: >-
+                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                {%- set skipped_all = (hvac_stop_peer_skipped + hvac_stop_peer_unavail_dropped) | unique | list -%}
+                CO2 Ventilation ({{ who }}) skipped resetting HVAC fan(s) on stop ({{ stop_reason }}, target fan_mode={{ hvac_off_mode }}):
+                {{ skipped_all | join(', ') }} still owned by peer(s).
+
+      - if:
+          - condition: template
+            alias: Stop state needs persisting or changed after verify
+            value_template: "{{ (not stop_need_pre_write) or ((stop_rec | to_json) != (stop_pre_rec | to_json)) or ((not stop_pre_failed) and (states(run_state_e) != (stop_rec | to_json))) }}"
         then:
           - action: input_text.set_value
             target:
               entity_id: "{{ run_state_e }}"
             data:
               value: "{{ stop_rec | to_json }}"
+            # Verified and retried below; helper write failure should not prevent logbook write.
             continue_on_error: true
-      - if:
-          - condition: template
-            alias: Stop write still failed after retry
-            value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
-        then:
-          - action: system_log.write
-            continue_on_error: true
-            data:
-              level: warning
-              logger: blueprints.co2_ventilation
-              message: >-
-                {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
-                CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
-                (state={{ states(run_state_e) }}); fan(s) still on:
-                {{ (stop_failed_on | join(', ')) if (stop_failed_on | count > 0) else 'none' }};
-                HVAC fan(s) still at {{ hvac_on_mode }}:
-                {{ (hvac_stop_failed_on | join(', ')) if (hvac_stop_failed_on | count > 0) else 'none' }}.
+          - if:
+              - condition: template
+                alias: Stop write mismatch; retry once
+                value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
+            then:
+              - action: input_text.set_value
+                target:
+                  entity_id: "{{ run_state_e }}"
+                data:
+                  value: "{{ stop_rec | to_json }}"
+                continue_on_error: true
+          - if:
+              - condition: template
+                alias: Stop write still failed after retry
+                value_template: "{{ states(run_state_e) != (stop_rec | to_json) }}"
+            then:
+              - action: system_log.write
+                continue_on_error: true
+                data:
+                  level: warning
+                  logger: blueprints.co2_ventilation
+                  message: >-
+                    {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                    CO2 Ventilation ({{ who }}) failed to persist stop state on {{ run_state_e }} after retry
+                    (state={{ states(run_state_e) }}); fan(s) still on:
+                    {{ (stop_failed_on | join(', ')) if (stop_failed_on | count > 0) else 'none' }};
+                    HVAC fan(s) still at {{ hvac_on_mode }}:
+                    {{ (hvac_stop_failed_on | join(', ')) if (hvac_stop_failed_on | count > 0) else 'none' }}.
       - action: logbook.log
         # Logbook failure is non-fatal (assumes logbook integration is loaded).
         continue_on_error: true
         data:
           name: CO2 Ventilation
           message: >-
-            {%- if (hvac_stop_targets | count == 0) and (stop_new_ho | count == 0) and (hvac_stop_changed_other | count == 0) -%}
+            {%- if (hvac_stop_targets | count == 0) and (stop_new_ho | count == 0) and (hvac_stop_changed_other | count == 0) and (hvac_stop_peer_skipped | count == 0) and (hvac_stop_peer_unavail_dropped | count == 0) -%}
               Stopped ({{ stop_reason }}{{ co2_log_part }}): {{ (stop_turned_off | join(', ')) if (stop_turned_off | count > 0) else ('none' if (stop_reversed | count > 0 and stop_new_o | count == 0) else 'none (already off or unresolved)') }}{{ ('; pending off: ' ~ (stop_new_o | join(', '))) if (stop_new_o | count > 0) else '' }}{{ ('; dropped (external): ' ~ (stop_reversed | join(', '))) if (stop_reversed | count > 0) else '' }}
             {%- else -%}
               {%- set ns = namespace(parts=[]) -%}
@@ -3199,6 +3460,8 @@ actions:
               {%- if hvac_stop_reset | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_off_mode ~ ': ' ~ (hvac_stop_reset | join(', '))] -%}{%- endif -%}
               {%- if stop_new_ho | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC pending reset (target fan_mode=' ~ hvac_off_mode ~ '): ' ~ (stop_new_ho | join(', '))] -%}{%- endif -%}
               {%- if hvac_stop_changed_other | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC already non-on: ' ~ (hvac_stop_changed_other | join(', '))] -%}{%- endif -%}
+              {%- if hvac_stop_peer_skipped | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC kept on (peer-owned): ' ~ (hvac_stop_peer_skipped | join(', '))] -%}{%- endif -%}
+              {%- if hvac_stop_peer_unavail_dropped | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped pending reset (peer-owned): ' ~ (hvac_stop_peer_unavail_dropped | join(', '))] -%}{%- endif -%}
               Stopped ({{ stop_reason }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
             {%- endif -%}
           entity_id: "{{ logbook_entity }}"
