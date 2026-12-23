@@ -5,6 +5,18 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.3] — 2026-12-23 — Failsafe respects presence (#121)
+
+- **Failsafe hard deadlock break (block 8 Condition B)** no longer clears while the presence
+  sensor is exactly ON (configured and `mmwave_blocks_clear` true); the failsafe timer
+  restarts instead, as for a sealed room. Clearing resumes at the next expiry once
+  presence is off.
+- The new presence guard checks the sensor state directly instead of reusing `mm_clear_ok`,
+  so an `unavailable`/`unknown` sensor still lets the deadlock break clear, as before.
+  A sensor stuck ON holds the room until it is fixed or `mmwave_blocks_clear` is off.
+
+---
+
 ## [4.6.2] — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`).

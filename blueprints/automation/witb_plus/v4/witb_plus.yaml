@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_plus/v4/witb_plus.yaml
-  name: WITB+ (4.6.2)
+  name: WITB+ (4.6.3)
   description: |
-    Version: 4.6.2 — see CHANGELOG_witb_plus.md for full version history.
+    Version: 4.6.3 — see CHANGELOG_witb_plus.md for full version history.
 
     Occupancy inference for a single room using doors, PIR motion, and optional
     mmWave presence. Drives an input_boolean occupancy helper that downstream
@@ -40,6 +40,7 @@ blueprint:
       • Safe: never clears while seal door is closed — restarts instead.
       • Hard deadlock break: clears if motion is OFF, motion has been off for
         1.5× the failsafe duration, AND force_occupied / manual_occupied are OFF.
+        Never clears while presence is ON (when mmwave_blocks_clear is on) — the timer restarts instead.
 
     ENTRY GATING (optional)
       • Prevents walk-by false positives on open-door sightlines.
@@ -1769,11 +1770,16 @@ action:
               # cleared by this deadlock break.
               # v4.2.2: Also guarded against manual_on (adjoining room still occupied).
               # v4.2.3: force_on now true if ANY force_occupied helper is ON.
+              # v4.6.3: Also blocked while the presence sensor is exactly ON
+              # (configured and mmwave_blocks_clear true). Checked directly instead
+              # of mm_clear_ok so an unavailable/unknown sensor still lets B clear.
               - conditions:
                   - condition: template
                     value_template: "{{ not force_on }}"
                   - condition: template
                     value_template: "{{ not manual_on }}"
+                  - condition: template
+                    value_template: "{{ not (mm_enabled and mm_block and is_state(mm, 'on')) }}"
                   - condition: template
                     value_template: "{{ is_state(motion, 'off') }}"
                   - condition: template
