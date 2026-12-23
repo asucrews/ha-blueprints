@@ -351,6 +351,8 @@ async def main():
         bp(text, make_inputs()),
         {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", FAN_SW_1, "off"),
             ("state", FAN_SW_1, "on"),
@@ -369,6 +371,8 @@ async def main():
         bp(text, make_inputs(lights=[LIGHT_1])),
         {OCC: "off", LIGHT_1: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", OCC, "off"),
             ("state", FAN_SW_1, "off"),
@@ -388,6 +392,8 @@ async def main():
         bp(text, make_inputs(lights=[LIGHT_1])),
         {OCC: "off", LIGHT_1: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", OCC, "off"),
             ("timer_finished", RUNON_TIMER),
@@ -401,6 +407,8 @@ async def main():
         bp(text, make_inputs(fan_runon_timer="")),
         {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", OCC, "off"),
         ],
@@ -413,6 +421,8 @@ async def main():
         bp(text, make_inputs(fan_runon_timer="", fan_vacancy_gate_entity=FAN_GATE)),
         {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", FAN_GATE: "off", ON_DELAY_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", OCC, "off"),
             ("state", FAN_GATE, "on"),
@@ -586,6 +596,8 @@ async def main():
         bp(text, make_inputs(fan_switches=[], fan_entity=FAN_ENT)),
         {OCC: "off", FAN_ENT: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", FAN_ENT, "off"),
             ("state", FAN_ENT, "on"),
@@ -603,6 +615,8 @@ async def main():
         bp(text, make_inputs(lights=[LIGHT_1], fan_switches=[], fan_entity=FAN_ENT)),
         {OCC: "off", LIGHT_1: "off", FAN_ENT: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", OCC, "off"),
             ("state", FAN_ENT, "off"),
@@ -628,6 +642,8 @@ async def main():
         bp(text, make_inputs(lights=[LIGHT_1], auto_tag_fan="", fan_switches=[FAN_SW_1])),
         {OCC: "off", LIGHT_1: "off", FAN_SW_1: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", FAN_SW_1, "off"),
             ("state", FAN_SW_1, "on"),
@@ -643,6 +659,8 @@ async def main():
         bp(text, make_inputs(lights=[LIGHT_1], auto_tag_fan="", fan_switches=[], fan_entity=FAN_ENT)),
         {OCC: "off", LIGHT_1: "off", FAN_ENT: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", FAN_ENT, "off"),
             ("state", FAN_ENT, "on"),

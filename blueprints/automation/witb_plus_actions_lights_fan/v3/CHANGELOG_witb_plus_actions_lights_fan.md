@@ -5,6 +5,34 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.8.0] — 2026-12-23 — Keep a manually switched-off fan off until vacancy (#104)
+
+### Fixed
+- **`witb_plus_actions_lights_fan.yaml` 3.8.0:** a fan target switched off by
+  hand (an `off` state with no automation parent: a person or a physical
+  switch) any time after occupancy starts, or within the new
+  `fan_manual_off_window` before it (this covers short occupancy dropouts),
+  now stays off until vacancy. Both fan-on paths (`occupied_on` and
+  `fan_on_delay_done`) skip the on-delay timer, the turn-on, and the
+  `auto_tag_fan` write while the hold is active; a running on-delay timer is
+  left to finish and then does nothing, and `occupied_on` with delay 0
+  recomputes the hold live just before its Fan ON step so a manual off during
+  the light calls still holds. The next entry after vacancy, once the window
+  has passed, starts the fan normally.
+- New optional input `fan_manual_off_window` (seconds, 0–600, default `60`):
+  how long before occupancy starts a manual fan off still counts toward the
+  hold. `0` only covers offs since occupancy went on. Always on; there is no
+  toggle.
+- Known limits (documented in the blueprint description): an automation run
+  by a trigger without context (plain time trigger) looks like a manual off;
+  a fan coming back from `unavailable` to `off` looks like one too, as does
+  an off reported more than about 5 s after the command (a slow device report
+  of an automation's own off), and any off in about the window's length after
+  a Home Assistant or device-integration restart. Each only skips one
+  automatic start.
+
+---
+
 ## [3.7.2] — 2026-12-21 — Clear fan ownership tag on confirmed fan-off
 
 ### Fixed
