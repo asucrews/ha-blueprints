@@ -3260,7 +3260,33 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
-              # Only available thermostats at hvac_off_mode are eligible; already at on_mode or any third mode are untouched.
+              # Only available thermostats at hvac_off_mode are eligible to command; already at on_mode join `h` only when a peer's `h` lists them (CV-S7).
+              start_peer_h: >-
+                {%- if not has_hvac_peers -%}
+                  []
+                {%- else -%}
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for p in hvac_peer_states_list -%}
+                    {%- set raw_p = states(p) -%}
+                    {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+                      {%- set parsed_p = raw_p | from_json({}) -%}
+                      {%- if parsed_p is mapping -%}
+                        {%- set ph = parsed_p.get('h') -%}
+                        {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                          {%- for x in ph -%}
+                            {%- if x is string -%}
+                              {%- set xs = x | trim -%}
+                              {%- if xs != '' and xs not in ns.out -%}
+                                {%- set ns.out = ns.out + [xs] -%}
+                              {%- endif -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+                {%- endif -%}
               raw_hvac_start_targets: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in hvac_fans_list -%}
@@ -3269,6 +3295,18 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
+              raw_hvac_join_targets: >-
+                {%- if not has_hvac_peers -%}
+                  []
+                {%- else -%}
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for e in hvac_fans_list -%}
+                    {%- if e not in rec_h and e not in raw_hvac_start_targets and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode and (e in start_peer_h) -%}
+                      {%- set ns.out = ns.out + [e] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+                {%- endif -%}
               dur_s: "{{ open_max_run_s if start_reason == 'open' else (sched_dur_s if start_reason == 'sched' else max_run_s) }}"
               new_x: "{{ effective_x | int }}"
               start_open_names: "{{ open_sensors_open | join(', ') }}"
@@ -3278,7 +3316,7 @@ actions:
               target_u: "{{ start_ts + dur_s }}"
               new_u: "{{ ([rec_u | int, target_u] | max) if rec_active else target_u }}"
               projected_fans: "{{ (rec_f + raw_start_targets) | unique | list }}"
-              projected_hvac: "{{ (rec_h + raw_hvac_start_targets) | unique | list }}"
+              projected_hvac: "{{ (rec_h + raw_hvac_start_targets + raw_hvac_join_targets) | unique | list }}"
               projected_o: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in current_o -%}
@@ -3393,6 +3431,42 @@ actions:
                   {%- endfor -%}
                   {{ ns.keep }}
                 {%- endif -%}
+              fit_hvac_join_targets: >-
+                {%- if not rec_active or not projected_over_limit -%}
+                  {{ raw_hvac_join_targets }}
+                {%- elif base_extend_over_limit -%}
+                  []
+                {%- else -%}
+                  {%- set ns = namespace(keep=[]) -%}
+                  {%- set limit = run_state_max | int -%}
+                  {%- set cand_f = (rec_f + fit_extend_targets) | unique | list -%}
+                  {%- set cand_o_ns = namespace(out=[]) -%}
+                  {%- for oe in current_o -%}
+                    {%- if oe not in cand_f and states(oe) != 'off' -%}
+                      {%- set cand_o_ns.out = cand_o_ns.out + [oe] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set cand_a = start_a_ts if (fit_extend_targets | count > 0) else (rec_a | int) -%}
+                  {%- for e in raw_hvac_join_targets -%}
+                    {%- set cand_h = (rec_h + fit_hvac_extend_targets + ns.keep + [e]) | unique | list -%}
+                    {%- set cand_ho_ns = namespace(out=[]) -%}
+                    {%- for hoe in current_ho -%}
+                      {%- set hoe_avail = has_value(hoe) and state_attr(hoe, 'fan_mode') is not none -%}
+                      {%- set hoe_mode = (state_attr(hoe, 'fan_mode') | string) if hoe_avail else '' -%}
+                      {%- if hoe not in cand_h and (not hoe_avail or hoe_mode == hvac_on_mode) -%}
+                        {%- set cand_ho_ns.out = cand_ho_ns.out + [hoe] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set cand_open = {'x': new_x | int} if has_open_keys else {} -%}
+                    {%- set cand_p = ({'f': cand_f, 'o': cand_o_ns.out, 'h': cand_h, 'ho': cand_ho_ns.out,
+                                       'r': start_reason, 's': new_s | int, 'a': cand_a | int, 'u': new_u | int, 'n': rec_n | int}
+                                      | combine(cand_open)) | to_json -%}
+                    {%- if (cand_p | length) <= limit -%}
+                      {%- set ns.keep = ns.keep + [e] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.keep }}
+                {%- endif -%}
               skipped_extend_targets: >-
                 {%- if not rec_active or not projected_over_limit or base_extend_over_limit -%}
                   []
@@ -3403,13 +3477,15 @@ actions:
                 {%- if not rec_active or not projected_over_limit or base_extend_over_limit -%}
                   []
                 {%- else -%}
-                  {{ raw_hvac_start_targets | reject('in', fit_hvac_extend_targets) | list }}
+                  {{ ((raw_hvac_start_targets | reject('in', fit_hvac_extend_targets) | list)
+                      + (raw_hvac_join_targets | reject('in', fit_hvac_join_targets) | list)) | unique | list }}
                 {%- endif -%}
               start_targets: "{{ fit_extend_targets if rec_active else ([] if projected_over_limit else raw_start_targets) }}"
               hvac_start_targets: "{{ fit_hvac_extend_targets if rec_active else ([] if projected_over_limit else raw_hvac_start_targets) }}"
+              hvac_join_targets: "{{ fit_hvac_join_targets if rec_active else ([] if projected_over_limit else raw_hvac_join_targets) }}"
               new_a: "{{ start_a_ts if (not rec_active or (start_targets | count > 0)) else (rec_a | int) }}"
               new_f: "{{ (rec_f + start_targets) | unique | list }}"
-              new_h: "{{ (rec_h + hvac_start_targets) | unique | list }}"
+              new_h: "{{ (rec_h + hvac_start_targets + hvac_join_targets) | unique | list }}"
               new_o: >-
                 {%- set ns = namespace(out=[]) -%}
                 {%- for e in current_o -%}
@@ -3867,30 +3943,37 @@ actions:
                             CO2 Ventilation ({{ who }}) failed to confirm fan_mode={{ hvac_on_mode }} for HVAC fan(s) after retry (ownership retained):
                             {% for e in failed_hvac_on %}{{ e }} (state={{ states(e) }}, fan_mode={{ state_attr(e, 'fan_mode') }}){{ ', ' if not loop.last }}{% endfor %}.
 
-              - action: logbook.log
-                # Logbook failure is non-fatal (assumes logbook integration is loaded).
-                continue_on_error: true
-                data:
-                  name: CO2 Ventilation
-                  message: >-
-                    {%- if (final_h | count == 0) and (all_hvac_start_reversed | count == 0) -%}
-                      {%- if (final_f | count > 0) -%}
-                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
-                      {%- else -%}
-                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
-                      {%- endif -%}
-                    {%- else -%}
-                      {%- set ns = namespace(parts=[]) -%}
-                      {%- if final_f | count > 0 -%}{%- set ns.parts = ns.parts + [final_f | join(', ')] -%}{%- endif -%}
-                      {%- if all_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (all_start_reversed | join(', '))] -%}{%- endif -%}
-                      {%- if final_h | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_on_mode ~ ': ' ~ (final_h | join(', '))] -%}{%- endif -%}
-                      {%- if all_hvac_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (all_hvac_start_reversed | join(', '))] -%}{%- endif -%}
-                      {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
-                    {%- endif -%}
-                  entity_id: "{{ logbook_entity }}"
-              - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
-            else:
-              - stop: No eligible fans or HVAC fans started; no-op.
+              - if:
+                  - condition: template
+                    alias: Devices were started or peer-owned thermostats joined
+                    value_template: "{{ (start_targets | count > 0) or (hvac_start_targets | count > 0) or (hvac_join_targets | count > 0) }}"
+                then:
+                  - action: logbook.log
+                    # Logbook failure is non-fatal (assumes logbook integration is loaded).
+                    continue_on_error: true
+                    data:
+                      name: CO2 Ventilation
+                      message: >-
+                        {%- if (final_h | count == 0) and (all_hvac_start_reversed | count == 0) -%}
+                          {%- if (final_f | count > 0) -%}
+                            {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
+                          {%- else -%}
+                            {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
+                          {%- endif -%}
+                        {%- else -%}
+                          {%- set final_h_commanded = final_h | reject('in', hvac_join_targets) | list -%}
+                          {%- set ns = namespace(parts=[]) -%}
+                          {%- if final_f | count > 0 -%}{%- set ns.parts = ns.parts + [final_f | join(', ')] -%}{%- endif -%}
+                          {%- if all_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (all_start_reversed | join(', '))] -%}{%- endif -%}
+                          {%- if final_h_commanded | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_on_mode ~ ': ' ~ (final_h_commanded | join(', '))] -%}{%- endif -%}
+                          {%- if hvac_join_targets | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC shared (peer-owned, fan_mode=' ~ hvac_on_mode ~ '): ' ~ (hvac_join_targets | join(', '))] -%}{%- endif -%}
+                          {%- if all_hvac_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (all_hvac_start_reversed | join(', '))] -%}{%- endif -%}
+                          {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
+                        {%- endif -%}
+                      entity_id: "{{ logbook_entity }}"
+                  - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
+                else:
+                  - stop: No eligible fans or HVAC fans started; no-op.
         else:
           - stop: Blocked by override, blocking entity, or extra conditions; no-op.
 
