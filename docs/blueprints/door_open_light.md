@@ -15,7 +15,7 @@ Implementation documentation for `door_open_light.yaml` (`v1.1.0`).
 Turns lights on when a door opens, when it is dark and every selected light is off. One automation instance per door or room. Optionally turns the lights back off a fixed time after the doors close.
 
 - **Does:** trigger on `off` → `on` of the selected door sensors, check an optional night entity, override, blocking entities and extra conditions, and call `light.turn_on` on the selected lights with no brightness unless one is set. With `auto_off_minutes` above 0 it then snapshots the lights it turned on and calls `light.turn_off` on the ones still unchanged once the doors have been closed for the set minutes.
-- **Does not:** track who turned a light on, delay, retry, or act on a light that is already on. With `auto_off_minutes` at 0 it never turns lights off. Night entity and extra conditions are not rechecked at the auto-off.
+- **Does not:** track who turned a light on, delay (other than the 10 s wait after the turn-on that auto-off uses), retry, or act on a light that is already on. With `auto_off_minutes` at 0 it never turns lights off. Night entity and extra conditions are not rechecked at the auto-off.
 
 ## Min HA Version
 

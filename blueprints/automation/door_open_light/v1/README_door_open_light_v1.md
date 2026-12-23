@@ -38,8 +38,10 @@ Turns lights on when a door opens, but only when it is dark and every selected l
 ## Notes & Limits
 
 - **A door opened in the dark early morning** turns the lights on, and with auto-off at 0 they stay on: limit it with the night entity or an `extra_conditions` time range.
-- **An HA restart, an automation reload or disabling the automation** ends the auto-off wait, and the lights stay on (1.0.0 behaviour).
+- **An HA restart, a reload that changes this automation, a reload of a selected light's or door's integration, group or template, or disabling the automation** ends or skips the auto-off wait, and the lights stay on (1.0.0 behaviour).
 - **Colour-only changes** during the wait aren't seen, so the light still goes off; another automation changing brightness counts as a change and leaves that light on.
 - **A light that is already on** at the turn-on is never taken over.
 - **Missed opens:** a door opened while Home Assistant restarts, automations reload or the sensor is `unavailable` is missed.
-- **Group lights** count as one light: a group is `off` only when every member is off.
+- **Group lights** count as one light: a group is `off` only when every member is off. If one member is switched off but the group stays `on` at about the same average brightness, the rest still go off when due.
+- **A light still not reporting `on` 10 s after the turn-on** is not tracked and stays on; only lights reporting `on` at the snapshot are ours.
+- **A light dimmed and then restored to about its original level** counts as unchanged and still goes off when due.
