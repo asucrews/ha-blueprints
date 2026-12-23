@@ -4235,37 +4235,32 @@ actions:
                             CO2 Ventilation ({{ who }}) failed to confirm fan_mode={{ hvac_on_mode }} for HVAC fan(s) after retry (ownership retained):
                             {% for e in failed_hvac_on %}{{ e }} (state={{ states(e) }}, fan_mode={{ state_attr(e, 'fan_mode') }}){{ ', ' if not loop.last }}{% endfor %}.
 
-              - if:
-                  - condition: template
-                    alias: Devices were started or peer-owned thermostats joined
-                    value_template: "{{ (start_targets | count > 0) or (hvac_start_targets | count > 0) or (hvac_join_targets | count > 0) }}"
-                then:
-                  - action: logbook.log
-                    # Logbook failure is non-fatal (assumes logbook integration is loaded).
-                    continue_on_error: true
-                    data:
-                      name: CO2 Ventilation
-                      message: >-
-                        {%- if (final_h | count == 0) and (all_hvac_start_reversed | count == 0) -%}
-                          {%- if (final_f | count > 0) -%}
-                            {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
-                          {%- else -%}
-                            {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
-                          {%- endif -%}
-                        {%- else -%}
-                          {%- set final_h_commanded = final_h | reject('in', hvac_join_targets) | list -%}
-                          {%- set ns = namespace(parts=[]) -%}
-                          {%- if final_f | count > 0 -%}{%- set ns.parts = ns.parts + [final_f | join(', ')] -%}{%- endif -%}
-                          {%- if all_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (all_start_reversed | join(', '))] -%}{%- endif -%}
-                          {%- if final_h_commanded | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_on_mode ~ ': ' ~ (final_h_commanded | join(', '))] -%}{%- endif -%}
-                          {%- if hvac_join_targets | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC shared (peer-owned, fan_mode=' ~ hvac_on_mode ~ '): ' ~ (hvac_join_targets | join(', '))] -%}{%- endif -%}
-                          {%- if all_hvac_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (all_hvac_start_reversed | join(', '))] -%}{%- endif -%}
-                          {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
-                        {%- endif -%}
-                      entity_id: "{{ logbook_entity }}"
-                  - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
-                else:
-                  - stop: No eligible fans or HVAC fans started; no-op.
+              - action: logbook.log
+                # Logbook failure is non-fatal (assumes logbook integration is loaded).
+                continue_on_error: true
+                data:
+                  name: CO2 Ventilation
+                  message: >-
+                    {%- if (final_h | count == 0) and (all_hvac_start_reversed | count == 0) -%}
+                      {%- if (final_f | count > 0) -%}
+                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ final_f | join(', ') }}{{ ('; dropped (external): ' ~ (all_start_reversed | join(', '))) if (all_start_reversed | count > 0) else '' }}
+                      {%- else -%}
+                        {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): none (turned off externally: {{ all_start_reversed | join(', ') }})
+                      {%- endif -%}
+                    {%- else -%}
+                      {%- set final_h_commanded = final_h | reject('in', hvac_join_targets) | list -%}
+                      {%- set ns = namespace(parts=[]) -%}
+                      {%- if final_f | count > 0 -%}{%- set ns.parts = ns.parts + [final_f | join(', ')] -%}{%- endif -%}
+                      {%- if all_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['dropped (external): ' ~ (all_start_reversed | join(', '))] -%}{%- endif -%}
+                      {%- if final_h_commanded | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC fan_mode=' ~ hvac_on_mode ~ ': ' ~ (final_h_commanded | join(', '))] -%}{%- endif -%}
+                      {%- if hvac_join_targets | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC shared (peer-owned, fan_mode=' ~ hvac_on_mode ~ '): ' ~ (hvac_join_targets | join(', '))] -%}{%- endif -%}
+                      {%- if all_hvac_start_reversed | count > 0 -%}{%- set ns.parts = ns.parts + ['HVAC dropped (external): ' ~ (all_hvac_start_reversed | join(', '))] -%}{%- endif -%}
+                      {{ 'Extended' if rec_active else 'Started' }} ({{ start_reason_label }}{{ co2_log_part }}): {{ (ns.parts | join('; ')) if (ns.parts | count > 0) else 'none' }}
+                    {%- endif -%}
+                  entity_id: "{{ logbook_entity }}"
+              - stop: "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }})."
+            else:
+              - stop: No eligible fans or HVAC fans started; no-op.
         else:
           - stop: Blocked by override, blocking entity, or extra conditions; no-op.
 

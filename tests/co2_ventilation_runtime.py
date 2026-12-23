@@ -5441,6 +5441,47 @@ async def main():
     raw_peer_50 = json.dumps(r_peer_50.record, separators=(",", ":"))
     assert len(raw_peer_50) <= 255 and set(r_peer_50.record["h"]) == {clim50_1, clim50_2}, (len(raw_peer_50), r_peer_50.record)
     assert set(r_peer_50.record.keys()) == {"f", "o", "h", "ho", "r", "s", "a", "u", "n"}, r_peer_50.record
+
+    # Extend-only runs (all owned devices already on) still log Extended (sched...) and extend u
+    r_hvac_ext_only = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[CLIMATE_A], hvac_peer_states=[]),
+        trig("schedule"),
+        states=base_states(
+            co2="900",
+            run_state={"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": now_ts - 1500, "a": now_ts - 1500, "u": now_ts + 300, "n": 0},
+            **{CLIMATE_A: climate_state("heat", "on")},
+        ),
+    )
+    assert [c for c in r_hvac_ext_only.calls if c[0] != "input_text.set_value"] == [], r_hvac_ext_only.calls
+    assert r_hvac_ext_only.record["u"] >= now_ts + 1790 and r_hvac_ext_only.record["r"] == "sched", r_hvac_ext_only.record
+    assert len(r_hvac_ext_only.logbook) == 1 and r_hvac_ext_only.logbook[0]["message"].startswith("Extended (sched"), (
+        r_hvac_ext_only.logbook,
+    )
+    assert r_hvac_ext_only.logbook[0]["message"] == f"Extended (sched, CO2 900 ppm): HVAC fan_mode=on: {CLIMATE_A}", (
+        r_hvac_ext_only.logbook,
+    )
+    assert r_hvac_ext_only.stop == "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }}).", r_hvac_ext_only.stop
+
+    r_fan_ext_only = await run(
+        text,
+        full_inputs(in_window=True, fans=[FAN_A]),
+        trig("schedule"),
+        states=base_states(
+            co2="900",
+            fan_a="on",
+            run_state={"f": [FAN_A], "o": [], "r": "co2", "s": now_ts - 1500, "a": now_ts - 1500, "u": now_ts + 300, "n": 0},
+        ),
+    )
+    assert [c for c in r_fan_ext_only.calls if c[0] != "input_text.set_value"] == [], r_fan_ext_only.calls
+    assert r_fan_ext_only.record["u"] >= now_ts + 1790 and r_fan_ext_only.record["r"] == "sched", r_fan_ext_only.record
+    assert len(r_fan_ext_only.logbook) == 1 and r_fan_ext_only.logbook[0]["message"].startswith("Extended (sched"), (
+        r_fan_ext_only.logbook,
+    )
+    assert r_fan_ext_only.logbook[0]["message"] == f"Extended (sched, CO2 900 ppm): {FAN_A}", (
+        r_fan_ext_only.logbook,
+    )
+    assert r_fan_ext_only.stop == "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }}).", r_fan_ext_only.stop
     ok("CV-S6/S12: empty hvac_peer_states preserves 1.3.0 behavior & record keys, and 2x50-char shared record <= 255")
 
     print(f"{count} scenario groups passed")
