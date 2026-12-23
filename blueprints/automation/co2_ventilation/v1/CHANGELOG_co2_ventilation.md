@@ -1,5 +1,13 @@
 # CHANGELOG — CO2 Ventilation
 
+## v1.4.0
+
+- Add optional `hvac_peer_states` input (`input_text` entity selector, `multiple: true`, `default: []`) under `HVAC fan` to coordinate multiple CO2 Ventilation instances sharing the same thermostat(s). When `hvac_peer_states` is empty, `v1.3.0` behaviour is unchanged.
+- **Shared ownership on start/extend (`CV-S7`):** Thermostats already at `hvac_fan_on_mode` join this instance's `h` without sending any `climate.set_fan_mode` command when at least one peer's `h` currently lists them (included in all 255-char payload pre-checks and extend fit checks). Thermostats at `hvac_fan_on_mode` with no peer owner (manual `on`) remain untouched, and `hvac_fan_off_mode` thermostats start as before.
+- **Last-owner reset on stop & restart stops (`CV-S8`, `CV-S11`):** At stop (including `CV-R1`/`CV-R2` restart, reload, and manual stops) when `hvac_peer_states` is non-empty and `h`/`ho` has entries, persist this instance's stop record (`h` cleared) first, then re-read peer `h` lists inside the same action run. Skip resetting to `hvac_fan_off_mode` (logged at `info`, not a warning) if any peer's `h` still lists the thermostat; otherwise reset as before (`verify`, one `re-send`, `ho`). Writing first and reading second ensures simultaneous stops cannot both skip (worst case is an idempotent reset by both).
+- **Pending-reset (`ho`) resolution (`CV-S11`):** `hvac_fan_change` and `ha_start`/`manual` `ho` resolution also skip resetting and drop from `ho` when any peer's `h` lists the thermostat.
+- **Safe peer parsing & unchanged record format (`CV-S9`, `CV-S10`, `CV-S12`):** Peer helpers are read with `from_json({})` reading only `h` (never `ho`), never written, and ignore this instance's own `run_state` if listed; `unavailable`, unparsable, or non-mapping peers count as not owning (failing safe toward reset). External `hvac_fan_change` drops remain independent per instance, and no new `run_state` JSON keys are added.
+
 ## v1.3.0
 
 - Add optional `open_co2_floor_band` input (ppm, `default: 0`, `min: 0`, `max: 1000`, `mode: box`) under `Open sensors` to avoid cycling around `open_co2_floor` (`0` preserves `v1.2.0` time-only hysteresis). Active `"open"` runs still stop below `open_co2_floor` and fresh `opened` events still start at `>= open_co2_floor`, while `co2_floor_high` and every other open start/restart (`ha_start` cold start/reload, `manual`, `override_off`, `blocker_released`) require `>= open_co2_floor + open_co2_floor_band`. No new `run_state` JSON keys are added.
