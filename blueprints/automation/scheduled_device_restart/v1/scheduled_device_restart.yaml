@@ -1,0 +1,310 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/scheduled_device_restart/v1/scheduled_device_restart.yaml
+  author: asucrews
+  name: Scheduled Device Restart (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_scheduled_device_restart.md for full version history.
+
+    Presses each configured restart button in order, one at a time, waiting
+    for each device to drop off and come back before moving on. Sends one
+    notification at the end, but only if something went wrong.
+
+    HOW IT WORKS
+      • Trigger: daily at `restart_time` (time trigger). A manual Run does
+        the same (it skips the conditions, so it also runs when the extra
+        conditions would block a scheduled run).
+      • For each button in `restart_buttons` order:
+          - Already `unavailable` (or missing): not pressed, recorded as
+            "offline, not restarted".
+          - Otherwise `button.press`, then wait up to
+            `offline_timeout_seconds` for the button to turn `unavailable`
+            (the reboot). A failed press is not fatal: the button then never
+            goes unavailable, so it is recorded as "did not restart" and the
+            run moves on.
+          - Once it went unavailable, wait up to `return_timeout_seconds`
+            for it to come back (`unknown` counts as back). On timeout it is
+            recorded as "did not come back" and the run stops: the remaining
+            buttons are recorded as "skipped" without being pressed, so one
+            network fault can't take every device down.
+          - A short `gap_seconds` pause separates devices, so two are never
+            restarting at once; there is no pause after the last one.
+      • Notification: one summary listing device names and reasons, only if
+        anything was recorded, and only if `notify_action` is set. A failed
+        notify call does not fail the run.
+      • Runs in `mode: single` (silent): a second start while a run is active
+        is dropped.
+
+    CONTROLS (priority order)
+      1. Extra conditions must pass (scheduled runs; a manual Run skips them).
+
+    KNOWN LIMITS (v1.0.0)
+      • This only confirms each button went away and came back; it cannot
+        tell whether the restart actually fixed the device.
+      • Use restart buttons (for example `button.example_device_restart`),
+        never safe-mode, factory-reset, or other destructive buttons.
+      • An HA restart, an automation reload, or disabling the automation
+        mid-run drops the rest of the run until the next day.
+  input:
+    devices:
+      name: Devices
+      icon: mdi:restart
+      description: Restart buttons, pressed one at a time in the order listed.
+      collapsed: false
+      input:
+        restart_buttons:
+          name: Restart buttons
+          description: >
+            Button entities that reboot the devices (for example
+            `button.example_device_restart`). Each run presses them one at a
+            time, in the order listed here, and waits for each device to drop
+            off and come back before pressing the next one. A single button
+            may be given as one entity ID instead of a list.
+          selector:
+            entity:
+              domain: button
+              multiple: true
+
+    schedule:
+      name: Schedule
+      icon: mdi:clock-outline
+      description: When the run starts and how long it waits between steps.
+      collapsed: false
+      input:
+        restart_time:
+          name: Restart time (optional)
+          description: >
+            Time of day the run starts. Leave at the default for an early
+            morning run.
+          default: "04:00:00"
+          selector:
+            time: {}
+
+        gap_seconds:
+          name: Gap between devices (optional)
+          description: >
+            Seconds to wait after each device comes back before pressing the
+            next button. 0 means no pause.
+          default: 60
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 1
+              unit_of_measurement: "s"
+              mode: slider
+
+        offline_timeout_seconds:
+          name: Offline timeout (optional)
+          description: >
+            Seconds to wait after pressing a button for it to turn
+            `unavailable` before recording "did not restart" and moving on.
+          default: 60
+          selector:
+            number:
+              min: 5
+              max: 600
+              step: 1
+              unit_of_measurement: "s"
+              mode: slider
+
+        return_timeout_seconds:
+          name: Return timeout (optional)
+          description: >
+            Seconds to wait after a button turns `unavailable` for it to come
+            back before recording "did not come back" and stopping (the rest
+            are recorded as "skipped").
+          default: 180
+          selector:
+            number:
+              min: 10
+              max: 1800
+              step: 1
+              unit_of_measurement: "s"
+              mode: slider
+
+        extra_conditions:
+          name: Extra conditions (optional)
+          description: >
+            Optional additional conditions that must pass for a scheduled run
+            (a manual Run skips them).
+          default: []
+          selector:
+            condition: {}
+
+    notification:
+      name: Notification (optional)
+      icon: mdi:bell-alert-outline
+      description: Summary notification, sent once at the end and only if something went wrong.
+      collapsed: true
+      input:
+        notify_action:
+          name: Notify action (optional)
+          description: >
+            Full notification action name (for example:
+            notify.mobile_app_example_phone). Empty means no notification.
+          default: ""
+          selector:
+            text: {}
+
+        notification_title:
+          name: Notification title (optional)
+          description: Title shown on the restart summary notification.
+          default: Device restart issues
+          selector:
+            text: {}
+
+        notification_message:
+          name: Notification message (optional)
+          description: >
+            Message body for the restart summary notification. Supports Jinja
+            templates with variable `failures` (a list of `entity`, `name`
+            and `reason` for each device that did not restart cleanly).
+          default: >-
+            Scheduled restart problems: {% for f in failures %}{{ f.name }} ({{ f.reason }}){{ '; ' if not loop.last else '' }}{% endfor %}
+          selector:
+            text:
+              multiline: true
+
+        notification_tag:
+          name: Notification tag (optional)
+          description: >
+            Tag attached to the restart summary notification so each day's
+            report replaces the previous one.
+          default: scheduled-device-restart
+          selector:
+            text: {}
+
+# single: one run restarts every device in order; a second start meanwhile is
+# dropped silently.
+mode: single
+max_exceeded: silent
+
+variables:
+  buttons_raw: !input restart_buttons
+  gap_in: !input gap_seconds
+  offline_timeout_in: !input offline_timeout_seconds
+  return_timeout_in: !input return_timeout_seconds
+  notify_action_in: !input notify_action
+
+  # A single selected button may arrive as a string; normalise to a list.
+  buttons: >-
+    {%- set x = buttons_raw | default([], true) -%}
+    {{ ([x] if (x is string) else ((x | list) if (x is iterable) else [])) }}
+  notify_service: "{{ notify_action_in | default('', true) | trim }}"
+  gap_secs: "{{ gap_in | int(60) }}"
+  # Timeouts as HH:MM:SS so wait `timeout:` values always parse.
+  offline_wait: >-
+    {%- set s = offline_timeout_in | int(60) -%}
+    {{ '%02d:%02d:%02d' | format(s // 3600, (s % 3600) // 60, s % 60) }}
+  return_wait: >-
+    {%- set s = return_timeout_in | int(180) -%}
+    {{ '%02d:%02d:%02d' | format(s // 3600, (s % 3600) // 60, s % 60) }}
+  gap_wait: >-
+    {%- set s = gap_in | int(60) -%}
+    {{ '%02d:%02d:%02d' | format(s // 3600, (s % 3600) // 60, s % 60) }}
+
+triggers:
+  - trigger: time
+    id: scheduled_time
+    at: !input restart_time
+
+conditions:
+  - condition: and
+    alias: Extra conditions
+    conditions: !input extra_conditions
+
+actions:
+  # Failures and the stop flag accumulate inside this repeat, and the summary
+  # notification goes out on the last iteration: variables set inside a
+  # repeat must not be read after it ends.
+  - repeat:
+      for_each: "{{ buttons }}"
+      sequence:
+        # `failures` / `stopped` carry over from the previous iteration; the
+        # defaults cover the first one.
+        - variables:
+            current: "{{ repeat.item }}"
+            failures_here: "{{ failures | default([], true) }}"
+            stopped_here: "{{ stopped | default(false, true) | bool(false) }}"
+            device_name: "{{ state_attr(repeat.item, 'friendly_name') | default(repeat.item, true) }}"
+            device_missing: "{{ repeat.item not in (states | map(attribute='entity_id') | list) }}"
+            device_state: "{{ states(repeat.item) }}"
+
+        - if:
+            - condition: template
+              alias: An earlier device did not come back
+              value_template: "{{ stopped_here | bool(false) }}"
+          then:
+            # Stop pressing: record the rest as skipped.
+            - variables:
+                failures: "{{ failures_here + [{'entity': current, 'name': device_name, 'reason': 'skipped'}] }}"
+          else:
+            - if:
+                - condition: template
+                  alias: Button already offline or missing
+                  value_template: "{{ (device_missing | bool(false)) or (device_state == 'unavailable') }}"
+              then:
+                - variables:
+                    failures: "{{ failures_here + [{'entity': current, 'name': device_name, 'reason': 'offline, not restarted'}] }}"
+              else:
+                # A failed press must not abort the run (continue_on_error):
+                # the button then never goes unavailable, so the offline wait
+                # below records "did not restart".
+                - action: button.press
+                  target:
+                    entity_id: "{{ current }}"
+                  continue_on_error: true
+                - wait_template: "{{ is_state(current, 'unavailable') }}"
+                  timeout: "{{ offline_wait }}"
+                  continue_on_timeout: true
+                - if:
+                    - condition: template
+                      alias: Button went unavailable
+                      value_template: "{{ wait.completed | bool(false) }}"
+                  then:
+                    # `unknown` counts as back (a button that was never
+                    # pressed sits at `unknown`).
+                    - wait_template: "{{ not is_state(current, 'unavailable') }}"
+                      timeout: "{{ return_wait }}"
+                      continue_on_timeout: true
+                    - if:
+                        - condition: template
+                          alias: Button did not come back
+                          value_template: "{{ not (wait.completed | bool(false)) }}"
+                      then:
+                        - variables:
+                            failures: "{{ failures_here + [{'entity': current, 'name': device_name, 'reason': 'did not come back'}] }}"
+                            stopped: true
+                  else:
+                    - variables:
+                        failures: "{{ failures_here + [{'entity': current, 'name': device_name, 'reason': 'did not restart'}] }}"
+
+        # Pause between devices so two are never restarting at once; no pause
+        # after the last one.
+        - if:
+            - condition: template
+              alias: Pause between devices
+              value_template: "{{ (gap_secs | int(0) > 0) and not (repeat.last | bool(false)) }}"
+          then:
+            - delay: "{{ gap_wait }}"
+
+        # One summary at the end, only if something was recorded and a notify
+        # action is set. A failed notify must not fail the run.
+        - if:
+            - condition: template
+              alias: Summary notification due
+              value_template: >-
+                {{ (repeat.last | bool(false))
+                   and (((failures | default([], true)) | length) > 0)
+                   and (notify_service != '') }}
+          then:
+            - action: "{{ notify_service }}"
+              data:
+                title: !input notification_title
+                message: !input notification_message
+                data:
+                  tag: !input notification_tag
+              continue_on_error: true

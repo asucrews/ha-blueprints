@@ -11,6 +11,7 @@ Fixtures use generic placeholder entities only.
 import asyncio
 from datetime import datetime, timedelta
 import json
+import math
 from pathlib import Path
 import tempfile
 import time
@@ -716,6 +717,10 @@ async def main():
     assert r_corrupt.finals[FAN_A] == "on" and r_corrupt.record["r"] == "co2", (r_corrupt.finals, r_corrupt.record)
 
     # Active record with missing or <=0 `u` is treated as expired on ha_start, manual, and run_end
+    # Refresh `now_ts`: the earlier cases burned wall-clock, and the 120 s
+    # actuation guard below compares these records against it. A stale `now_ts`
+    # reads the fan as manually restarted and skips the turn-off.
+    now_ts = int(_real_now().timestamp())
     for bad_rec in (
         {"f": [FAN_A], "r": "co2", "s": now_ts - 100, "n": 0},
         {"f": [FAN_A], "r": "co2", "s": now_ts - 100, "u": 0, "n": 0},
@@ -2397,28 +2402,44 @@ async def main():
     # 28. CV-P22a: every write of `a` rounds UP to the next whole second (ceil) so same-second stale 'off' never drops unconfirmed fans
     # 28a. Sub-second stale 'off' later in the same wall-clock second as `a`'s write (with B still off) keeps B in `f`
     #      Tested across all 3 `a`-writing paths: start/extend, owned-fan unavailable->on recovery, and ha_start refresh.
-    def subsec_anchor():
+    def subsec_offset():
+        # Shift the fake clock so an `a` write lands mid-second. The anchor
+        # second itself is read back from each run's own record below, so HA
+        # setup time no longer eats into a pre-run budget.
         snap = _real_now(dt_util.UTC)
-        return int(snap.timestamp()), 0.2 - (snap.microsecond / 1_000_000.0)
+        return 0.2 - (snap.microsecond / 1_000_000.0)
 
-    sec_start, off_start = subsec_anchor()
+    a_writes = []
+
+    async def note_a_write(kind, entity, cnt, hass, call):
+        if kind == "set_value" and entity == RUN_STATE:
+            a_writes.append(fake_now().timestamp())
+
+    def assert_ceiled(label, a_val):
+        # `a` is ceil() of the render instant; the first run_state write lands
+        # just after it. Tolerate only a render straddling a whole second.
+        assert a_writes, (label, "no run_state write observed")
+        w = a_writes[0]
+        if a_val == math.floor(w) and w - math.floor(w) < 0.05:
+            return
+        assert a_val == math.ceil(w), (label, a_val, w)
+
     r_p22_start = await run(
         text,
         full_inputs(in_window=True),
         trig("schedule"),
         states=base_states(co2="750", fan_a="off", fan_b="off"),
         drop=dropped(FAN_B),
-        offset_s=off_start,
+        offset_s=subsec_offset(),
     )
-    assert r_p22_start.record["s"] == sec_start and r_p22_start.record["a"] == sec_start + 1, (
-        sec_start, r_p22_start.record,
-    )
+    s0 = r_p22_start.record["s"]
+    assert r_p22_start.record["a"] == s0 + 1, (s0, r_p22_start.record)
     assert set(r_p22_start.record["f"]) == {FAN_A, FAN_B}, r_p22_start.record
 
     r_p22_same_sec_off = await run(
         text,
         full_inputs(in_window=True),
-        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_start + 0.4),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=s0 + 0.4),
         states=base_states(fan_a="on", fan_b="off", run_state=r_p22_start.record),
     )
     assert r_p22_same_sec_off.calls == [] and set(r_p22_same_sec_off.record["f"]) == {FAN_A, FAN_B}, (
@@ -2435,20 +2456,23 @@ async def main():
     assert r_p22_real_off.record["f"] == [FAN_A], r_p22_real_off.record
 
     # Owned-fan recovery (unavailable -> on) rounds `a` up -> same-second stale 'off' for unconfirmed FAN_B keeps FAN_B in `f`
-    sec_recov, off_recov = subsec_anchor()
-    rec_before_recov = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": sec_recov - 600, "a": sec_recov - 600, "u": sec_recov + 1200, "n": 0}
+    now_recov = int(_real_now().timestamp())
+    rec_before_recov = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_recov - 600, "a": now_recov - 600, "u": now_recov + 1200, "n": 0}
+    del a_writes[:]
     r_p22_recov = await run(
         text,
         full_inputs(in_window=True),
         trig("fan_change", FAN_A, frm="unavailable", to="on", to_ctx=Context()),
         states=base_states(fan_a="on", fan_b="off", run_state=rec_before_recov),
-        offset_s=off_recov,
+        offset_s=subsec_offset(),
+        on_call=note_a_write,
     )
-    assert r_p22_recov.record["a"] == sec_recov + 1, (sec_recov, r_p22_recov.record)
+    assert r_p22_recov.record["a"] > rec_before_recov["a"], (rec_before_recov, r_p22_recov.record)
+    assert_ceiled("recov", r_p22_recov.record["a"])
     r_p22_recov_stale = await run(
         text,
         full_inputs(in_window=True),
-        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_recov + 0.4),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=r_p22_recov.record["a"] - 0.6),
         states=base_states(fan_a="on", fan_b="off", run_state=r_p22_recov.record),
     )
     assert r_p22_recov_stale.calls == [] and set(r_p22_recov_stale.record["f"]) == {FAN_A, FAN_B}, (
@@ -2456,20 +2480,23 @@ async def main():
     )
 
     # ha_start refresh rounds `a` up -> same-second stale 'off' for unconfirmed FAN_B keeps FAN_B in `f`
-    sec_ha, off_ha = subsec_anchor()
-    rec_before_ha = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": sec_ha - 600, "a": sec_ha - 600, "u": sec_ha + 1200, "n": 0}
+    now_ha = int(_real_now().timestamp())
+    rec_before_ha = {"f": [FAN_A, FAN_B], "o": [], "r": "co2", "s": now_ha - 600, "a": now_ha - 600, "u": now_ha + 1200, "n": 0}
+    del a_writes[:]
     r_p22_ha = await run(
         text,
         full_inputs(in_window=True),
         trig("ha_start"),
-        states=base_states(fan_a="on", fan_b="off", run_state=rec_before_ha, fan_ts=sec_ha),
-        offset_s=off_ha,
+        states=base_states(fan_a="on", fan_b="off", run_state=rec_before_ha, fan_ts=now_ha),
+        offset_s=subsec_offset(),
+        on_call=note_a_write,
     )
-    assert r_p22_ha.record["a"] == sec_ha + 1, (sec_ha, r_p22_ha.record)
+    assert r_p22_ha.record["a"] > rec_before_ha["a"], (rec_before_ha, r_p22_ha.record)
+    assert_ceiled("ha_start", r_p22_ha.record["a"])
     r_p22_ha_stale = await run(
         text,
         full_inputs(in_window=True),
-        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=sec_ha + 0.4),
+        trig("fan_change", FAN_B, frm="on", to="off", to_ctx=Context(), to_ts=r_p22_ha.record["a"] - 0.6),
         states=base_states(fan_a="on", fan_b="off", run_state=r_p22_ha.record),
     )
     assert r_p22_ha_stale.calls == [] and set(r_p22_ha_stale.record["f"]) == {FAN_A, FAN_B}, (
@@ -2855,6 +2882,9 @@ async def main():
     ok("CV-H19/H23: pending reset ho handles unavailable at stop, recovery on_mode reset, non-on drop, and ha_start resolution")
 
     # 34. CV-H23: real HA triggers: temperature/hvac_mode/action updates do NOT fire hvac_fan_change; fan_mode & h run_end DO fire
+    # Refresh `now_ts`: the run_end re-arm below needs its initial `u` in the
+    # future, and the earlier cases burned ~100 s of wall-clock.
+    now_ts = int(_real_now().timestamp())
     fired_hvac = await run_triggers(
         text,
         hvac_inputs(in_window=True),

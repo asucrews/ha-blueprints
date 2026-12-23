@@ -87,6 +87,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - Halo Display Sync automation instance (Halo Display Sync v1 blueprint).
 - `away_arm_check/`
   - Leave and arm script example with pre-arm scripts, lock/cover verification, and failure alerts (Leave and arm with checks v1 blueprint).
+- `scheduled_device_restart/`
+  - Scheduled device restart automation example (Scheduled Device Restart v1 blueprint).
 
 Blueprints with no example folder: Air Purifier, Camera Person Alert, HVAC Smart Vent by Room Temperature,
 Proximity Garage Opener and Proximity Test, and the WITB+ Actions Tag Cleanup and deprecated Lights-only variants.
