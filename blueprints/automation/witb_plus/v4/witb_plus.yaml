@@ -40,7 +40,7 @@ blueprint:
       • Safe: never clears while seal door is closed — restarts instead.
       • Hard deadlock break: clears if motion is OFF, motion has been off for
         1.5× the failsafe duration, AND force_occupied / manual_occupied are OFF.
-        Never clears while presence is ON — the timer restarts instead.
+        Never clears while presence is ON (when mmwave_blocks_clear is on) — the timer restarts instead.
 
     ENTRY GATING (optional)
       • Prevents walk-by false positives on open-door sightlines.

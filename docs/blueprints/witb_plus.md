@@ -19,7 +19,7 @@ Door inputs accept a `binary_sensor` with device class `door` (`on` = open) or a
 1. Motion asserts occupancy.
 2. Occupancy clears only when exit is possible.
 3. Closed seal door blocks normal clear behavior (unless `allow_idle_when_sealed` is on).
-4. Optional failsafe timer can clear only when exit conditions are valid; it restarts while the seal door is closed. A hard deadlock break clears the room when motion has been off for 1.5 times the failsafe duration, no `force_occupied` / `manual_occupied` helper is on, and the presence sensor is not on (an unavailable sensor still lets it clear).
+4. Optional failsafe timer can clear only when exit conditions are valid; it restarts while the seal door is closed. A hard deadlock break clears the room when motion has been off for 1.5 times the failsafe duration, no `force_occupied` / `manual_occupied` helper is on, and the presence sensor is not on (when `mmwave_blocks_clear` is on; an unavailable sensor still lets it clear).
 5. Optional control booleans gate behavior:
    - `automation_override` ON: automation is hands-off.
    - `force_occupied` ON: pins occupancy ON.
