@@ -45,7 +45,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `ups_alerts.yaml` | automation | `v1.1.0` | `2026.12.1` | [`ups_alerts.md`](./ups_alerts.md) |
 | `door_open_light.yaml` | automation | `v1.1.0` | `2026.12.1` | [`door_open_light.md`](./door_open_light.md) |
 | `halo_display_sync.yaml` | automation | `v1.0.0` | `2026.12.1` | [`halo_display_sync.md`](./halo_display_sync.md) |
-| `co2_ventilation.yaml` | automation | `v1.4.0` | `2026.12.1` | [`co2_ventilation.md`](./co2_ventilation.md) |
+| `co2_ventilation.yaml` | automation | `v1.5.0` | `2026.12.1` | [`co2_ventilation.md`](./co2_ventilation.md) |
 | `scheduled_device_restart.yaml` | automation | `v1.0.0` | `2026.12.1` | [`scheduled_device_restart.md`](./scheduled_device_restart.md) |
 | `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
 | `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
@@ -204,7 +204,7 @@ This folder contains implementation-focused documentation for the active bluepri
 
 36. [CO2 Ventilation](./co2_ventilation.md)
     - Source: `blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml`
-    - Examples: `examples/co2_ventilation/example_co2_ventilation_automation.yaml`, `examples/co2_ventilation/example_window_ventilation_automation.yaml`
+    - Examples: `examples/co2_ventilation/example_co2_ventilation_automation.yaml`, `examples/co2_ventilation/example_co2_day_profile_automation.yaml`, `examples/co2_ventilation/example_window_ventilation_automation.yaml`
 
 37. [Scheduled Device Restart](./scheduled_device_restart.md)
     - Source: `blueprints/automation/scheduled_device_restart/v1/scheduled_device_restart.yaml`
