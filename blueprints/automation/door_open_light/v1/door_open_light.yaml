@@ -4,13 +4,14 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/door_open_light/v1/door_open_light.yaml
   author: asucrews
-  name: Door Open Light (1.0.0)
+  name: Door Open Light (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_door_open_light.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_door_open_light.md for full version history.
 
     Turns lights on when a door opens, but only when it is dark (optional
     night entity) and every selected light is off. Add one automation per
-    door or room. The lights are never turned off by this blueprint.
+    door or room. Optionally turns the lights back off a fixed time after
+    the doors close.
 
     HOW IT WORKS
       • Trigger: a selected door sensor goes `off` → `on` (state trigger with
@@ -25,23 +26,45 @@ blueprint:
         on the selected lights. No brightness is sent unless
         `brightness_pct` is above 0, so each light comes on at its own
         turn-on level.
-      • `mode: single`, `max_exceeded: silent`: a second door open during a
-        run is ignored without a warning.
+      • Auto-off (optional, `auto_off_minutes` above 0): after the turn-on the
+        run waits 10 s for ramps, then snapshots each selected light that is
+        `on` (entity, `last_changed`, brightness). Only those lights are
+        "ours". The run then waits until ALL door sensors are `off` and the
+        set minutes have passed since the latest of the turn-on and each
+        door's `last_changed`, and calls `light.turn_off` on the lights that
+        are still ours. A door that is open, `unavailable` or `unknown`
+        holds the lights on. A light that was switched off, switched off and
+        on again, became `unavailable` or was dimmed by hand is left alone;
+        the rest still go off. With 0 (the default) the run ends right after
+        the turn-on, exactly as in 1.0.0.
+      • `mode: single`, `max_exceeded: silent`: a second door open during the
+        wait does not start a new run, but the wait watches the doors, so the
+        countdown restarts.
       • A manual Run skips the conditions and turns the lights on if they are
-        all off (useful to test the lights and the trace).
+        all off (useful to test the lights and the trace); with auto-off on
+        and the doors already closed it still waits the full set minutes.
 
     CONTROLS (priority order)
       1. Automation Override ON → nothing happens.
       2. Blocking Entities (any ON) → nothing happens.
       3. Night entity and extra conditions → must pass.
       4. All selected lights off → required for the turn-on.
+      5. At the auto-off, the override and blocking entities are checked
+         again: if set, the lights stay on. (Night entity and extra
+         conditions are not rechecked.)
 
-    KNOWN LIMITS (v1.0.0)
-      • No auto-off: the lights stay on until something else turns them off.
-        A door opened in the early morning while it is still dark leaves the
-        lights on all day unless another automation or a person turns them
-        off. Use the night entity or extra conditions (for example a time
-        range) to limit when it runs.
+    KNOWN LIMITS (v1.1.0)
+      • With `auto_off_minutes` at 0 the lights stay on until something else
+        turns them off. A door opened in the early morning while it is still
+        dark leaves the lights on all day unless another automation or a
+        person turns them off. Use the night entity or extra conditions (for
+        example a time range) to limit when it runs.
+      • An HA restart, an automation reload or disabling the automation ends
+        the auto-off wait, and the lights stay on (1.0.0 behaviour).
+      • Colour-only changes during the wait aren't seen, so the light still
+        goes off; another automation changing brightness counts as a change
+        and leaves that light on.
+      • A light that is already on at the turn-on is never taken over.
       • A door opened while Home Assistant restarts, an automation reloads or
         the door sensor is `unavailable` is missed.
       • Brightness is ignored by lights that only support on/off.
@@ -145,7 +168,29 @@ blueprint:
                 - binary_sensor
               multiple: true
 
-# single: a run is one service call; a second door open meanwhile is ignored.
+    auto_off:
+      name: Auto-off (optional)
+      icon: mdi:timer-off-outline
+      description: Turn the lights back off a fixed time after the doors close.
+      collapsed: true
+      input:
+        auto_off_minutes:
+          name: Auto-off after close (optional)
+          description: >
+            Minutes after the doors close before the lights turned on by this
+            run are turned off again. 0 means never: the run ends right after
+            the turn-on. A door that stays open holds the lights on.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 240
+              step: 1
+              unit_of_measurement: "min"
+              mode: slider
+
+# single: a run is one service call, plus the optional auto-off wait; a second
+# door open meanwhile starts no new run, but the wait watches the doors.
 mode: single
 max_exceeded: silent
 
@@ -154,6 +199,9 @@ variables:
   override_raw: !input automation_override
   blocking_raw: !input blocking_entities
   brightness_pct_in: !input brightness_pct
+  auto_off_in: !input auto_off_minutes
+  lights_raw: !input lights
+  doors_raw: !input door_sensors
 
   # Normalise optional single-entity inputs (accept [] / list and "" / string).
   night_e: >-
@@ -172,6 +220,16 @@ variables:
         else ((x | select('string') | map('trim') | reject('eq', '') | list)
               if (x is iterable and x is not string) else [])) | list }}
   brightness_set: "{{ brightness_pct_in | float(0) > 0 }}"
+
+  # Normalise entity lists (a single selected entity may arrive as a string).
+  lights_list: >-
+    {%- set x = lights_raw | default([], true) -%}
+    {{ ([x] if (x is string) else ((x | list) if (x is iterable) else [])) }}
+  doors_list: >-
+    {%- set x = doors_raw | default([], true) -%}
+    {{ ([x] if (x is string) else ((x | list) if (x is iterable) else [])) }}
+  auto_off_secs: "{{ auto_off_in | float(0) * 60 }}"
+  auto_off_enabled: "{{ auto_off_in | float(0) > 0 }}"
 
 triggers:
   - trigger: state
@@ -217,3 +275,135 @@ actions:
           - action: light.turn_on
             target:
               entity_id: !input lights
+      # Auto-off: with auto_off_minutes above 0 the run stays alive and turns
+      # its own lights off once the doors have been closed for that long.
+      # With 0 the run ends here, exactly as in 1.0.0.
+      - if:
+          - condition: template
+            alias: Auto-off is enabled
+            value_template: "{{ auto_off_enabled }}"
+        then:
+          # Fixed ramp wait: slow bulbs report their final level first.
+          - delay:
+              seconds: 10
+          - variables:
+              # Turn-on moment. The countdown runs from the latest of this and
+              # each door's last_changed, so a manual Run with the door closed
+              # long ago still waits the full time.
+              auto_off_anchor: "{{ now().timestamp() }}"
+              # Snapshot of every selected light that is on: only these are
+              # "ours". JSON-safe on purpose (timestamps, brightness or null).
+              auto_off_ours: >-
+                {%- set ns = namespace(items=[]) -%}
+                {%- for e in lights_list -%}
+                  {%- if is_state(e, 'on') -%}
+                    {%- set ns.items = ns.items + [{'entity': e, 'changed': as_timestamp(states[e].last_changed), 'brightness': state_attr(e, 'brightness')}] -%}
+                  {%- endif -%}
+                {%- endfor -%}
+                {{ ns.items }}
+          # Wait until the doors are closed and the countdown is over, or
+          # until no light is ours any more. Recomputed from live states each
+          # pass, so a change between passes is never missed. The wait wakes
+          # on any selected light or door state change, times out at the due
+          # moment while the doors are closed (minimum 1 s, never 0), and
+          # otherwise rechecks slowly (30 min) while a door holds the lights.
+          - repeat:
+              while:
+                - condition: template
+                  alias: A light is still ours and the countdown is not due
+                  value_template: >-
+                    {%- set snap = auto_off_ours | default([], true) -%}
+                    {%- set snap = snap if (snap is iterable and snap is not string) else [] -%}
+                    {%- set ns = namespace(ours=[]) -%}
+                    {%- for item in snap -%}
+                      {%- set st = states[item.entity] -%}
+                      {%- set cur_b = state_attr(item.entity, 'brightness') -%}
+                      {%- set snap_b = item.brightness -%}
+                      {%- set b_ok = (cur_b == snap_b) or (cur_b is none and snap_b is none) or (cur_b is not none and snap_b is not none and ((cur_b - snap_b) | abs <= 3)) -%}
+                      {%- if st is not none and st.state == 'on' and as_timestamp(st.last_changed) == item.changed and b_ok -%}
+                        {%- set ns.ours = ns.ours + [item.entity] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set closed_all = (doors_list | default([], true) | reject('is_state', 'off') | list | length == 0) -%}
+                    {%- set ts = namespace(stamps=[auto_off_anchor | float(0)]) -%}
+                    {%- for d in doors_list | default([], true) -%}
+                      {%- set dst = states[d] -%}
+                      {%- if dst is not none -%}
+                        {%- set ts.stamps = ts.stamps + [as_timestamp(dst.last_changed)] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set due_at = (ts.stamps | max) + (auto_off_secs | float(0)) -%}
+                    {%- set due = closed_all and (now().timestamp() >= due_at) -%}
+                    {{ (ns.ours | length > 0) and not due }}
+              sequence:
+                - wait_for_trigger:
+                    - trigger: state
+                      entity_id: !input lights
+                    - trigger: state
+                      entity_id: !input door_sensors
+                  timeout: >-
+                    {%- set closed_all = (doors_list | default([], true) | reject('is_state', 'off') | list | length == 0) -%}
+                    {%- set ts = namespace(stamps=[auto_off_anchor | float(0)]) -%}
+                    {%- for d in doors_list | default([], true) -%}
+                      {%- set dst = states[d] -%}
+                      {%- if dst is not none -%}
+                        {%- set ts.stamps = ts.stamps + [as_timestamp(dst.last_changed)] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {%- set due_at = (ts.stamps | max) + (auto_off_secs | float(0)) -%}
+                    {%- set remaining = due_at - now().timestamp() -%}
+                    {{ 1800 if not closed_all else (([remaining, 1.0] | max) | int) }}
+          # The night entity and extra conditions are not rechecked here, but
+          # the override and blocking entities are: if set now, leave on.
+          - if:
+              - condition: template
+                alias: Countdown is due and a light is still ours
+                value_template: >-
+                  {%- set snap = auto_off_ours | default([], true) -%}
+                  {%- set snap = snap if (snap is iterable and snap is not string) else [] -%}
+                  {%- set ns = namespace(ours=[]) -%}
+                  {%- for item in snap -%}
+                    {%- set st = states[item.entity] -%}
+                    {%- set cur_b = state_attr(item.entity, 'brightness') -%}
+                    {%- set snap_b = item.brightness -%}
+                    {%- set b_ok = (cur_b == snap_b) or (cur_b is none and snap_b is none) or (cur_b is not none and snap_b is not none and ((cur_b - snap_b) | abs <= 3)) -%}
+                    {%- if st is not none and st.state == 'on' and as_timestamp(st.last_changed) == item.changed and b_ok -%}
+                      {%- set ns.ours = ns.ours + [item.entity] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set closed_all = (doors_list | default([], true) | reject('is_state', 'off') | list | length == 0) -%}
+                  {%- set ts = namespace(stamps=[auto_off_anchor | float(0)]) -%}
+                  {%- for d in doors_list | default([], true) -%}
+                    {%- set dst = states[d] -%}
+                    {%- if dst is not none -%}
+                      {%- set ts.stamps = ts.stamps + [as_timestamp(dst.last_changed)] -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {%- set due_at = (ts.stamps | max) + (auto_off_secs | float(0)) -%}
+                  {%- set due = closed_all and (now().timestamp() >= due_at) -%}
+                  {{ (ns.ours | length > 0) and due }}
+              - condition: template
+                alias: Automation override is not on (rechecked)
+                value_template: "{{ not (override_e != '' and is_state(override_e, 'on')) }}"
+              - condition: template
+                alias: No blocking entity is on (rechecked)
+                value_template: >-
+                  {{ blocking_list | select('is_state', 'on') | list | length == 0 }}
+            then:
+              # Only the lights that are still ours.
+              - action: light.turn_off
+                target:
+                  entity_id: >-
+                    {%- set snap = auto_off_ours | default([], true) -%}
+                    {%- set snap = snap if (snap is iterable and snap is not string) else [] -%}
+                    {%- set ns = namespace(ours=[]) -%}
+                    {%- for item in snap -%}
+                      {%- set st = states[item.entity] -%}
+                      {%- set cur_b = state_attr(item.entity, 'brightness') -%}
+                      {%- set snap_b = item.brightness -%}
+                      {%- set b_ok = (cur_b == snap_b) or (cur_b is none and snap_b is none) or (cur_b is not none and snap_b is not none and ((cur_b - snap_b) | abs <= 3)) -%}
+                      {%- if st is not none and st.state == 'on' and as_timestamp(st.last_changed) == item.changed and b_ok -%}
+                        {%- set ns.ours = ns.ours + [item.entity] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.ours | join(', ') }}
