@@ -414,39 +414,63 @@ def sends(res, entity, service=None):
 # Intended name differences between the three desired-state/dim-source template
 # copies: top-level variables, post-settle `_now` variables, and per-retry `hds_`
 # variables (live ring/screen targets). Anything else must match exactly.
-DRIFT_RENAMES = [
-    ("hds_now_hms", "NOW"),
-    ("now_hms_post", "NOW"),
-    ("now_hms", "NOW"),
-    ("hds_in_off_window", "IN_OFF"),
-    ("in_off_window_now", "IN_OFF"),
-    ("in_off_window", "IN_OFF"),
-    ("hds_dim_source_ok", "DIM_OK"),
-    ("dim_source_ok_now", "DIM_OK"),
-    ("dim_source_ok", "DIM_OK"),
-    ("hds_is_dim", "IS_DIM"),
-    ("is_dim_now", "IS_DIM"),
-    ("is_dim", "IS_DIM"),
-    ("hds_desired_state", "DES"),
-    ("desired_state_now", "DES"),
-    ("desired_state", "DES"),
-    ("hds_live_ring_pct", "RING_PCT"),
-    ("desired_ring_pct_now", "RING_PCT"),
-    ("desired_ring_pct", "RING_PCT"),
-    ("hds_live_screen_pct", "SCREEN_PCT"),
-    ("desired_screen_pct_now", "SCREEN_PCT"),
-    ("desired_screen_pct", "SCREEN_PCT"),
-]
+#
+# Each copy maps ONLY its own names, so a copy that reads another scope's
+# variable keeps that foreign name visible and the comparison below fails (a
+# global rename would hide it, since renames are Jinja-scope-blind). Names every
+# copy legitimately reads as-is are shared inputs/constants, listed explicitly:
+# off_start_hms, off_end_hms, off_window_enabled, dim_enabled_in, dim_entity_e,
+# dim_ring_pct_val, dim_screen_pct_val, day_ring_pct_val, day_screen_pct_val.
+DRIFT_RENAMES = {
+    "top": [
+        ("now_hms", "NOW"),
+        ("in_off_window", "IN_OFF"),
+        ("dim_source_ok", "DIM_OK"),
+        ("is_dim", "IS_DIM"),
+        ("desired_state", "DES"),
+        ("desired_ring_pct", "RING_PCT"),
+        ("desired_screen_pct", "SCREEN_PCT"),
+    ],
+    "post": [
+        ("now_hms_post", "NOW"),
+        ("in_off_window_now", "IN_OFF"),
+        ("dim_source_ok_now", "DIM_OK"),
+        ("is_dim_now", "IS_DIM"),
+        ("desired_state_now", "DES"),
+        ("desired_ring_pct_now", "RING_PCT"),
+        ("desired_screen_pct_now", "SCREEN_PCT"),
+    ],
+    "live": [
+        ("hds_now_hms", "NOW"),
+        ("hds_in_off_window", "IN_OFF"),
+        ("hds_dim_source_ok", "DIM_OK"),
+        ("hds_is_dim", "IS_DIM"),
+        ("hds_desired_state", "DES"),
+        ("hds_live_ring_pct", "RING_PCT"),
+        ("hds_live_screen_pct", "SCREEN_PCT"),
+    ],
+}
+DRIFT_COPIES = ("top", "post", "live")
 
 # The six desired-state/dim-source templates, one name per copy site.
 DRIFT_GROUPS = [
-    ("in_off_window", "in_off_window_now", "hds_in_off_window"),
-    ("dim_source_ok", "dim_source_ok_now", "hds_dim_source_ok"),
-    ("is_dim", "is_dim_now", "hds_is_dim"),
-    ("desired_state", "desired_state_now", "hds_desired_state"),
-    ("desired_ring_pct", "desired_ring_pct_now", "hds_live_ring_pct"),
-    ("desired_screen_pct", "desired_screen_pct_now", "hds_live_screen_pct"),
+    ("in_off_window", "in_off_window", "in_off_window_now", "hds_in_off_window"),
+    ("dim_source_ok", "dim_source_ok", "dim_source_ok_now", "hds_dim_source_ok"),
+    ("is_dim", "is_dim", "is_dim_now", "hds_is_dim"),
+    ("desired_state", "desired_state", "desired_state_now", "hds_desired_state"),
+    ("desired_ring_pct", "desired_ring_pct", "desired_ring_pct_now", "hds_live_ring_pct"),
+    ("desired_screen_pct", "desired_screen_pct", "desired_screen_pct_now", "hds_live_screen_pct"),
 ]
+
+# Every variable definition that looks like a desired-state/dim-source copy. A
+# fourth copy added to the blueprint shows up here and fails the count below.
+DRIFT_KNOWN = frozenset(
+    name for group in DRIFT_GROUPS for name in group[1:]
+) | frozenset({"now_hms", "now_hms_post", "hds_now_hms"})
+DRIFT_STEMS = (
+    "now_hms", "in_off_window", "dim_source_ok", "is_dim", "desired_state",
+    "desired_ring_pct", "desired_screen_pct", "live_ring_pct", "live_screen_pct",
+)
 
 
 def drift_template_of(raw, name):
@@ -456,21 +480,49 @@ def drift_template_of(raw, name):
         raw,
     )
     assert m is not None, f"template block {name} not found in blueprint"
-    return m.group(2) if m.group(2) is not None else m.group(3) + "\n"
+    body = m.group(2) if m.group(2) is not None else m.group(3) + "\n"
+    assert body.strip() != "", f"template block {name} is empty"
+    return body
 
 
-def drift_canonical(raw, name):
-    """Return the whitespace-collapsed template with intended renames applied."""
+def drift_canonical(raw, name, copy):
+    """Return the whitespace-collapsed template with only that copy's renames applied."""
     body = drift_template_of(raw, name)
-    for old, new in DRIFT_RENAMES:
+    for old, new in DRIFT_RENAMES[copy]:
         body = re.sub(r"\b" + re.escape(old) + r"\b", new, body)
     return " ".join(body.split())
 
 
 def drift_check(raw):
-    """Return [(group, top, post, live)] canonical triples for every template group."""
-    return [(g, drift_canonical(raw, g[0]), drift_canonical(raw, g[1]), drift_canonical(raw, g[2]))
-            for g in DRIFT_GROUPS]
+    """Return [(group, top, post, live)] canonical triples, one rename scope per copy."""
+    out = []
+    for group in DRIFT_GROUPS:
+        c = [drift_canonical(raw, name, copy) for name, copy in zip(group[1:], DRIFT_COPIES)]
+        out.append((group[0], *c))
+    return out
+
+
+def drift_foreign_names(raw, name, copy):
+    """Return other copies' variable names still visible in this copy's body."""
+    body = drift_template_of(raw, name)
+    own = {old for old, _ in DRIFT_RENAMES[copy]}
+    found = []
+    for other in DRIFT_COPIES:
+        if other == copy:
+            continue
+        for old, _ in DRIFT_RENAMES[other]:
+            if old not in own and re.search(r"\b" + re.escape(old) + r"\b", body):
+                found.append(old)
+    return found
+
+
+def drift_defined_names(raw):
+    """Return every defined variable name that looks like a drift-copy template."""
+    names = set()
+    for m in re.finditer(r"(?m)^[ ]*(\w+)\s*:", raw):
+        if any(stem in m.group(1) for stem in DRIFT_STEMS):
+            names.add(m.group(1))
+    return names
 
 
 async def main():
@@ -1013,12 +1065,31 @@ async def main():
     assert sends(r, RING, "light.turn_on") == 1 and r.finals[RING][:2] == ("on", 127), (
         r.calls, r.finals,
     )
+    # Negative control: the ring already at its target must not pass the
+    # off-target condition and must send nothing, so the correction above is
+    # meaningful (replacing the condition with `{{ true }}` fails this run).
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("manual_change", RING, "on", "on"),
+        states=base_states(ring=("on", 127), screen=("on", 255)),
+    )
+    assert r.cond_passed is False and r.calls == [], (r.cond_passed, r.calls)
     ok("half-take corrected: manual_change fires after grace and reconciles the wrong brightness")
 
     # 24. Drift guard: the top-level, post-settle, and per-retry desired-state and
-    # dim-source templates stay identical apart from the intended renames above.
+    # dim-source templates stay identical apart from the intended per-copy
+    # renames. Each copy is canonicalized with only its own renames, so a stale
+    # cross-scope reference keeps its foreign name visible and fails below.
     for group, top, post, live in drift_check(text):
         assert top == post == live, (group, top, post, live)
+    for label, top_name, post_name, live_name in DRIFT_GROUPS:
+        for name, copy in zip((top_name, post_name, live_name), DRIFT_COPIES):
+            foreign = drift_foreign_names(text, name, copy)
+            assert foreign == [], (label, copy, name, foreign)
+    assert drift_defined_names(text) == set(DRIFT_KNOWN), (
+        sorted(drift_defined_names(text) ^ set(DRIFT_KNOWN)),
+    )
     ok("drift guard: top-level, post-settle, and per-retry desired-state templates match")
 
     print(f"{count} scenario groups passed")
