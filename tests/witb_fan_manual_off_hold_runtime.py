@@ -38,6 +38,7 @@ FAN_SW_2 = "switch.example_room_fan_2"
 FAN_TAG = "input_boolean.example_room_auto_fan"
 ON_DELAY_TIMER = "timer.example_room_actions_fan_on_delay"
 RUNON_TIMER = "timer.example_room_actions_fan_runon"
+LIGHT = "light.example_room_main"
 
 
 def expand(text, bp_inputs):
@@ -57,7 +58,10 @@ def bp(text, bp_inputs):
     return lambda: expand(text, bp_inputs)
 
 
-async def run(automations, initial, steps):
+async def run(automations, initial, steps, trip_fan_off_during_light_turn_on=None):
+    # trip_fan_off_during_light_turn_on: optional fan entity id switched off by
+    # hand (no automation parent) inside the light.turn_on call, simulating a
+    # manual off that lands while the occupied_on light calls are in progress.
     fake_now = datetime(2026, 6, 15, 14, 0, 0, tzinfo=timezone.utc)
     scheduled = []
     calls = []
@@ -164,8 +168,26 @@ async def run(automations, initial, steps):
             for ent in ents:
                 hass.states.async_set(ent, "idle")
 
+        @core.callback
+        def svc_light_turn_on(call):
+            ents = _extract_entities(call)
+            calls.append(("light.turn_on", ents))
+            for ent in ents:
+                hass.states.async_set(ent, "on")
+            if trip_fan_off_during_light_turn_on is not None:
+                hass.states.async_set(trip_fan_off_during_light_turn_on, "off")
+
+        @core.callback
+        def svc_light_turn_off(call):
+            ents = _extract_entities(call)
+            calls.append(("light.turn_off", ents))
+            for ent in ents:
+                hass.states.async_set(ent, "off")
+
         hass.services.async_register("homeassistant", "turn_on", svc_ha_turn_on)
         hass.services.async_register("homeassistant", "turn_off", svc_ha_turn_off)
+        hass.services.async_register("light", "turn_on", svc_light_turn_on)
+        hass.services.async_register("light", "turn_off", svc_light_turn_off)
         hass.services.async_register("fan", "turn_on", svc_fan_turn_on)
         hass.services.async_register("fan", "turn_off", svc_fan_turn_off)
         hass.services.async_register("input_boolean", "turn_on", svc_bool_turn_on)
@@ -451,6 +473,20 @@ async def main():
         assert on_call in r["calls"], r["calls"]
         assert tag_on in r["calls"], r["calls"]
         ok(f"{tag} delay 0, no prior manual off: turns on immediately")
+
+        # 7b. Delay 0 with lights: manual off lands while the light call is in
+        # progress (auto tag off). The live recompute still holds the fan off.
+        r = await run(
+            bp(text, make_inputs(fan_kind, fan_on_delay="00:00:00", lights=[LIGHT])),
+            {OCC: "off", fan: "on", LIGHT: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
+            [("state", OCC, "on")],
+            trip_fan_off_during_light_turn_on=fan,
+        )
+        assert ("light.turn_on", [LIGHT]) in r["calls"], r["calls"]
+        assert on_call not in r["calls"], r["calls"]
+        assert tag_on not in r["calls"], r["calls"]
+        assert r["states"][fan] == "off" and r["states"][FAN_TAG] == "off", r["states"]
+        ok(f"{tag} delay 0, manual off during light call: stays off, no turn-on, no tag")
 
         # 8. Window 0: off before occupancy starts; off after occupancy holds.
         r = await run(

@@ -134,15 +134,20 @@ blueprint:
         fan_runon_timer so a subsequent manual turn-on is not turned off at
         vacancy.
       • Manual-off hold (v3.8.0): a fan target switched off by hand (an 'off'
-        state with no automation parent: a person or a physical switch) while
-        its off time is within fan_manual_off_window of occupancy start stays
-        off until vacancy — neither the on-delay timer nor the immediate
-        turn-on runs, and auto_tag_fan is not set. The next entry after vacancy
-        starts the fan normally. Always on; set the window to 0 to only cover
-        offs since occupancy went on.
+        state with no automation parent: a person or a physical switch) any time
+        after occupancy starts, or within fan_manual_off_window before it (this
+        covers short occupancy dropouts), stays off until vacancy — neither the
+        on-delay timer nor the immediate turn-on runs, and auto_tag_fan is not
+        set. The next entry after vacancy, once the window has passed, starts
+        the fan normally. Always on; set the window to 0 to only cover offs
+        since occupancy went on.
         Limits: an automation run by a trigger without context (plain time
         trigger) looks like a manual off; a fan coming back from unavailable
-        to off looks like one too. Both only skip one automatic start.
+        to off looks like one too, as does an off reported more than about 5 s
+        after the command (a slow device report of an automation's own off),
+        and any off in about the window's length after a Home Assistant or
+        device-integration restart (state history is rebuilt then). Each only
+        skips one automatic start.
 
     GATING
       • blocking_entities: if a blocking entity turns OFF while the room is
@@ -764,10 +769,12 @@ blueprint:
         fan_manual_off_window:
           name: 'Fan: manual-off hold window'
           description: >
-            Seconds after occupancy starts during which a manual fan off keeps
-            the fan off until vacancy. A manual off is an off transition with
-            no automation parent (a person or a physical switch) on a configured
-            fan target. 0 only covers offs since occupancy went on.
+            Seconds before occupancy starts during which a manual fan off still
+            counts toward the hold (this covers short occupancy dropouts).
+            A manual off is an off transition with no automation parent (a person
+            or a physical switch) on a configured fan target; a manual off any
+            time after occupancy starts always holds the fan off until vacancy.
+            0 only covers offs since occupancy went on.
           default: 60
           selector:
             number:
@@ -1503,8 +1510,10 @@ variables:
     {{ (fan_is_on | bool(false)) or (any_fan_switch_on | bool(false)) }}
 
   # Manual-off hold: a fan target switched off by hand (off with no automation
-  # parent) while its off time is within the window of occupancy start keeps
-  # the fan off until vacancy. Missing data fails safe to no hold.
+  # parent) any time after occupancy starts, or within the window before it,
+  # keeps the fan off until vacancy. Missing data fails safe to no hold.
+  # occupied_on recomputes this live just before its Fan ON step (light calls
+  # run first); fan_on_delay_done runs fresh, so its run-start value is live.
   fan_manual_off_hold: >-
     {%- set ns = namespace(hold=false) -%}
     {%- set window_s = fan_manual_off_window | float(0) -%}
@@ -1841,6 +1850,42 @@ actions:
                     continue_on_error: true
 
           # ---- Fan ON (event-driven via fan_on_delay_timer) ----
+          # Recompute live: the light calls above run first, and a manual off
+          # during them must still hold (top-level variables are run-start).
+          - variables:
+              fan_manual_off_hold: >-
+                {%- set ns = namespace(hold=false) -%}
+                {%- set window_s = fan_manual_off_window | float(0) -%}
+                {%- set occ_st = states[occ] if (occ is string and occ != '') else none -%}
+                {%- if occ_st is not none and occ_st.last_changed is defined and occ_st.last_changed is not none -%}
+                  {%- set occ_ts = as_timestamp(occ_st.last_changed, none) -%}
+                  {%- if occ_ts is not none -%}
+                    {%- set cutoff = occ_ts - window_s -%}
+                    {%- set cands = [] -%}
+                    {%- if fan_entity is string and fan_entity != '' -%}
+                      {%- set cands = cands + [fan_entity] -%}
+                    {%- endif -%}
+                    {%- if fan_switches is string and fan_switches != '' -%}
+                      {%- set cands = cands + [fan_switches] -%}
+                    {%- elif fan_switches is iterable and fan_switches is not mapping -%}
+                      {%- set cands = cands + (fan_switches | select('ne', '') | list) -%}
+                    {%- endif -%}
+                    {%- for eid in cands -%}
+                      {%- set st = states[eid] -%}
+                      {%- if st is defined and st is not none and is_state(eid, 'off')
+                           and st.last_changed is defined and st.last_changed is not none -%}
+                        {%- set lc_ts = as_timestamp(st.last_changed, none) -%}
+                        {%- set ctx = st.context if (st.context is defined) else none -%}
+                        {%- if lc_ts is not none and lc_ts >= cutoff
+                             and ctx is not none and ctx.parent_id is defined
+                             and ctx.parent_id is none -%}
+                          {%- set ns.hold = true -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                  {%- endif -%}
+                {%- endif -%}
+                {{ ns.hold }}
           - choose:
               - conditions:
                   - condition: template
