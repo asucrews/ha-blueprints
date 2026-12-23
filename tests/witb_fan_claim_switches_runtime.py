@@ -301,6 +301,8 @@ async def main():
         bp(text, make_inputs(fan_claim_if_already_on=False, fan_on_delay="00:00:15")),
         {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
         [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
             ("state", OCC, "on"),
             ("state", FAN_SW_1, "on"),
             ("timer_finished", ON_DELAY_TIMER),
@@ -316,7 +318,11 @@ async def main():
     r = await run(
         bp(text, make_inputs(fan_claim_if_already_on=False, fan_switches=[FAN_SW_1, FAN_SW_2])),
         {OCC: "off", FAN_SW_1: "on", FAN_SW_2: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
-        [("state", OCC, "on")],
+        [
+            # Age the initial off past the manual-off hold window.
+            ("advance", 61),
+            ("state", OCC, "on"),
+        ],
     )
     assert all(c[0] not in ("homeassistant.turn_on", "input_boolean.turn_on") for c in r["calls"]), r
     assert r["states"][FAN_TAG] == "off" and r["states"][FAN_SW_2] == "off", r["states"]
@@ -329,6 +335,8 @@ async def main():
             bp(text, make_inputs(**overrides)),
             {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
             [
+                # Age the initial off past the manual-off hold window.
+                ("advance", 61),
                 ("state", OCC, "on"),
                 ("state", OCC, "off"),
                 ("timer_finished", RUNON_TIMER),
@@ -345,6 +353,8 @@ async def main():
             bp(text, make_inputs(fan_on_delay="00:00:15", **overrides)),
             {OCC: "off", FAN_SW_1: "off", FAN_TAG: "off", ON_DELAY_TIMER: "idle", RUNON_TIMER: "idle"},
             [
+                # Age the initial off past the manual-off hold window.
+                ("advance", 61),
                 ("state", OCC, "on"),
                 ("timer_finished", ON_DELAY_TIMER),
                 ("state", OCC, "off"),
