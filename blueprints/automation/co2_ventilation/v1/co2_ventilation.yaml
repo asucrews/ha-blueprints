@@ -1353,29 +1353,6 @@ actions:
       rec_active: "{{ (rec_f | count > 0) or (rec_h | count > 0) }}"
       has_hvac_keys: "{{ (hvac_fans_list | count > 0) or (rec_h | count > 0) or (rec_ho | count > 0) }}"
       has_hvac_peers: "{{ hvac_peer_states_list | count > 0 }}"
-      # Read only peer `h` lists (never `ho`); unavailable/unparsable/non-mapping peers count as not owning.
-      hvac_peer_owned: >-
-        {%- set ns = namespace(out=[]) -%}
-        {%- for p in hvac_peer_states_list -%}
-          {%- set raw_p = states(p) -%}
-          {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
-            {%- set parsed_p = raw_p | from_json({}) -%}
-            {%- if parsed_p is mapping -%}
-              {%- set ph = parsed_p.get('h') -%}
-              {%- if ph is iterable and ph is not string and ph is not mapping -%}
-                {%- for x in ph -%}
-                  {%- if x is string -%}
-                    {%- set xs = x | trim -%}
-                    {%- if xs != '' and xs not in ns.out -%}
-                      {%- set ns.out = ns.out + [xs] -%}
-                    {%- endif -%}
-                  {%- endif -%}
-                {%- endfor -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.out }}
       has_open_keys: "{{ has_open_sensors }}"
       in_cooldown: "{{ rec_n > 0 and now_ts < rec_n }}"
 
