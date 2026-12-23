@@ -21,7 +21,10 @@ blueprint:
         is never recorded and never turned off by this automation. If an owned
         fan is turned off externally, `fan_change` drops it from the record
         immediately without fighting (drop writes are verified and retried once,
-        with a warning logged on failure). As a belt-and-suspenders guard, stop
+        with a warning logged on failure). When the drop leaves nothing owned,
+        the drop sets `n = now + cooldown`, so a manual or external off lasts
+        one cooldown and `cooldown_end` restarts the run while CO2 stays above
+        the on threshold (1.4.0 waited for a new crossing). As a belt-and-suspenders guard, stop
         never turns off a fan whose current "on" state began after `a + 120 s`
         (`a` = last actuation timestamp, falling back to `s`) unless that
         state's context matches this automation's context.
@@ -33,17 +36,24 @@ blueprint:
         (`climate.set_fan_mode` to `hvac_fan_on_mode`) and recorded in `h`.
         When `hvac_peer_states` is configured, thermostats already at
         `hvac_fan_on_mode` join this instance's `h` without sending a command
-        only if at least one peer helper's `h` lists that thermostat
-        (peer-owned, not manual); thermostats at `hvac_fan_on_mode` with no
-        peer owner (manual "on") or at any third mode are never owned or reset.
-        Peer helpers are parsed with `from_json({})` reading only `h` (never
-        `ho`), ignoring this instance's own `run_state` if listed, never
-        written, and treating `unavailable`, unparsable, or non-mapping peers as
-        not owning (failing safe toward reset). HVAC mode, set points, and
-        schedules are never touched. If an owned thermostat's `fan_mode` changes
+        only if at least one peer helper's `h` or `ho` lists that thermostat
+        (peer-owned or peer-resetting, not manual); thermostats at
+        `hvac_fan_on_mode` with no peer owner (manual "on") or at any third
+        mode are never owned or reset. A thermostat joined from a peer's `ho`
+        waits (bounded and event-driven) for the peer stop to finish, then is
+        commanded back to `hvac_fan_on_mode` when it reaches
+        `hvac_fan_off_mode` (or dropped without a command if a person changed
+        its mode or override/blocker gates closed while waiting). Peer helpers
+        are parsed with `from_json({})` reading `h` and `ho`, ignoring this
+        instance's own `run_state` if listed, never written, and treating
+        `unavailable`, unparsable, or non-mapping peers as not owning (failing
+        safe toward reset). HVAC mode, set points, and schedules are never
+        touched. If an owned thermostat's `fan_mode` changes
         (`hvac_fan_change`) and its current `fan_mode` at execution is not
         `hvac_fan_on_mode` (and the entity is available), it is dropped from
-        `h`/`ho` independently on each instance. On stop (including `ha_start` /
+        `h`/`ho` independently on each instance; as with exhaust fans, when the
+        drop leaves nothing owned the drop sets `n = now + cooldown`, so the
+        off lasts one cooldown before `cooldown_end` restarts the run. On stop (including `ha_start` /
         `automation_reloaded` / manual stops), when `hvac_peer_states` is set
         and `h`/`ho` has entries, this instance persists its stop record (`h`
         cleared) first, then re-reads peer helpers in the same action run:
@@ -93,9 +103,12 @@ blueprint:
         profile never applies), CO2 is above the active profile's on
         threshold (held for `co2_on_for` / `day_co2_on_for` on `co2_high` /
         `co2_high_day`, or already above at `window_start` / `window_end` /
-        `cooldown_end` / reconcile), not in `cooldown`, and no run is active,
+        `cooldown_end` / reconcile, which check only the current value with no
+        hold duration), not in `cooldown`, and no run is active,
         starts eligible fans and thermostats until `now + max_run` of the
-        active profile. A high trigger only counts when the current CO2
+        active profile. When the active profile's `cooldown` is 0,
+        `cooldown_end` never starts a run (0 keeps its 1.4.0 meaning: no wait
+        before the next crossing, and no re-check). A high trigger only counts when the current CO2
         passes the active profile's on threshold, and with the day profile
         on each profile uses only its own triggers (`co2_high` / `co2_low`
         count only while night is active, `co2_high_day` / `co2_low_day`
@@ -339,8 +352,15 @@ blueprint:
         disabled mid-run while its `h` still lists the thermostat keeps every
         other instance from resetting it, until that peer runs again or someone
         changes the `fan_mode`.
-      • Shared HVAC join/stop race (`hvac_peer_states`): a rare join/stop race
-        fails toward resetting the fan; the joining instance then drops it.
+      • Shared HVAC join/stop race (`hvac_peer_states`): a thermostat at
+        `hvac_fan_on_mode` listed in a peer's `h` or `ho` is now joined after a
+        bounded confirm (it waits while a peer stop is resetting it, then takes
+        over or commands it back on). Remaining limit: a stopper's late
+        duplicate reset (its first command delayed past the joiner's on and
+        verify) can still make the joiner drop the thermostat with a cooldown,
+        as in 1.5.0 but much rarer. A restart during the confirm wait can do
+        the same. Neither can leave the fan stuck on: the joiner's `run_end`
+        resets it if on.
       • Single per-run actuation timestamp (`a`): `a` is one timestamp for the
         whole run, so with a busy queue a later extend or another owned fan's
         `unavailable` → `on` recovery can advance `a` past a person's genuine
@@ -411,7 +431,7 @@ blueprint:
             Optional climate entities to circulate air during ventilation runs.
             Only thermostats that are available and at the HVAC fan off mode at
             start are commanded and tracked for reset (or already at on mode
-            when listed in a peer helper's h via hvac_peer_states). At least one
+            when listed in a peer helper's h or ho via hvac_peer_states). At least one
             of Exhaust fans or Thermostat / HVAC fans must be set (when both are
             empty, the automation logs one warning per trigger and does
             nothing).
@@ -444,11 +464,12 @@ blueprint:
           description: >
             Optional input_text run_state helpers of other CO2 Ventilation
             instances sharing the same thermostat(s). When set, thermostats
-            already at hvac_fan_on_mode because a peer owns them join this
-            instance's h without sending a command, and stop / pending-reset
-            skip resetting to hvac_fan_off_mode while any peer's h still lists
-            the thermostat. Leave empty for standalone thermostats (1.3.0
-            behaviour).
+            already at hvac_fan_on_mode because a peer owns or is resetting them join this
+            instance's h without sending a command (joined from a peer's ho, the
+            start waits for the peer stop to finish, bounded and event-driven),
+            and stop / pending-reset skip resetting to hvac_fan_off_mode while
+            any peer's h still lists the thermostat. Leave empty for standalone
+            thermostats (1.3.0 behaviour).
           default: []
           selector:
             entity:
@@ -474,7 +495,8 @@ blueprint:
           name: CO2 turn-on threshold (ppm)
           description: >
             Start ventilation when CO2 rises above this level during the sleep
-            window.
+            window. With the day profile on, this applies only to the night
+            profile (inside the sleep window).
           default: 1000
           selector:
             number:
@@ -488,6 +510,8 @@ blueprint:
           name: CO2 high hold duration
           description: >
             How long CO2 must stay above the turn-on threshold before starting.
+            With the day profile on, this applies only to the night profile
+            (inside the sleep window).
           default:
             hours: 0
             minutes: 10
@@ -499,7 +523,9 @@ blueprint:
           name: CO2 turn-off threshold (ppm)
           description: >
             Stop a CO2-started run early when CO2 drops below this level
-            after minimum runtime. Must be below the turn-on threshold.
+            after minimum runtime. Must be below the turn-on threshold. With
+            the day profile on, this applies only to the night profile
+            (inside the sleep window).
           default: 800
           selector:
             number:
@@ -513,7 +539,8 @@ blueprint:
           name: CO2 low hold duration
           description: >
             How long CO2 must stay below the turn-off threshold before stopping
-            a CO2-started run early.
+            a CO2-started run early. With the day profile on, this applies only
+            to the night profile (inside the sleep window).
           default:
             hours: 0
             minutes: 5
@@ -525,7 +552,9 @@ blueprint:
           name: Minimum CO2 run duration
           description: >
             Minimum time a CO2-started run must run before co2_low can stop it
-            early. Does not delay max_run or window_end stops.
+            early. Does not delay max_run or window_end stops. With the day
+            profile on, this applies only to the night profile (inside the
+            sleep window).
           default:
             hours: 0
             minutes: 10
@@ -536,7 +565,9 @@ blueprint:
         max_run:
           name: Maximum CO2 run duration
           description: >
-            Failsafe maximum duration for a CO2-started run.
+            Failsafe maximum duration for a CO2-started run. With the day
+            profile on, this applies only to the night profile (inside the
+            sleep window).
           default:
             hours: 0
             minutes: 30
@@ -642,7 +673,9 @@ blueprint:
           name: Day cooldown after run ends
           description: >
             Minimum wait after a run stops before day CO2 triggers may start a
-            new run. Scheduled runs ignore cooldown.
+            new run. Scheduled runs ignore cooldown. 0 disables the
+            cooldown_end re-check (cooldown_end never starts a run while the
+            active cooldown is 0).
           default:
             hours: 0
             minutes: 30
@@ -824,7 +857,10 @@ blueprint:
           name: Cooldown after run ends
           description: >
             Minimum wait after a run stops before CO2 triggers may start a new
-            run. Scheduled runs ignore cooldown.
+            run. Scheduled runs ignore cooldown. With the day profile on, this
+            applies only to the night profile (inside the sleep window). 0
+            disables the cooldown_end re-check (cooldown_end never starts a run
+            while the active cooldown is 0).
           default:
             hours: 0
             minutes: 30
@@ -1108,6 +1144,11 @@ variables:
 
   # Verify settle wait (constant, not input, so runtime tests can shorten it).
   verify_settle_s: 5
+  # Bound for the peer-join confirm wait: a peer stop is pre-write +
+  # set_fan_mode + verify + one re-send + verify + final write, and each
+  # cloud thermostat call can take seconds. Tests shorten it via
+  # verify_settle_s.
+  peer_join_wait_s: "{{ verify_settle_s * 12 }}"
 
   co2_sensor_e: >-
     {%- set x = co2_sensor_raw | default([], true) -%}
@@ -2479,6 +2520,7 @@ actions:
       wants_co2_start: >-
         {{ trig_id in ['co2_high', 'window_start', 'window_end', 'cooldown_end', 'override_off', 'blocker_released', 'ha_start', 'manual']
            and (trig_id != 'window_end' or day_profile_on)
+           and (trig_id != 'cooldown_end' or cooldown_s > 0)
            and stop_reason == ''
            and not rec_active
            and co2_configured
@@ -3772,7 +3814,7 @@ actions:
                   {%- endif -%}
                 {%- endfor -%}
                 {{ ns.out }}
-              # Only available thermostats at hvac_off_mode are eligible to command; already at on_mode join `h` only when a peer's `h` lists them (CV-S7).
+              # Only available thermostats at hvac_off_mode are eligible to command; already at on_mode join `h` only when a peer's `h` or `ho` lists them (CV-S7).
               start_peer_h: >-
                 {%- if not has_hvac_peers -%}
                   []
@@ -3784,6 +3826,32 @@ actions:
                       {%- set parsed_p = raw_p | from_json({}) -%}
                       {%- if parsed_p is mapping -%}
                         {%- set ph = parsed_p.get('h') -%}
+                        {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                          {%- for x in ph -%}
+                            {%- if x is string -%}
+                              {%- set xs = x | trim -%}
+                              {%- if xs != '' and xs not in ns.out -%}
+                                {%- set ns.out = ns.out + [xs] -%}
+                              {%- endif -%}
+                            {%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                  {{ ns.out }}
+                {%- endif -%}
+              start_peer_ho: >-
+                {%- if not has_hvac_peers -%}
+                  []
+                {%- else -%}
+                  {%- set ns = namespace(out=[]) -%}
+                  {%- for p in hvac_peer_states_list -%}
+                    {%- set raw_p = states(p) -%}
+                    {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+                      {%- set parsed_p = raw_p | from_json({}) -%}
+                      {%- if parsed_p is mapping -%}
+                        {%- set ph = parsed_p.get('ho') -%}
                         {%- if ph is iterable and ph is not string and ph is not mapping -%}
                           {%- for x in ph -%}
                             {%- if x is string -%}
@@ -3813,7 +3881,7 @@ actions:
                 {%- else -%}
                   {%- set ns = namespace(out=[]) -%}
                   {%- for e in hvac_fans_list -%}
-                    {%- if e not in rec_h and e not in raw_hvac_start_targets and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode and (e in start_peer_h) -%}
+                    {%- if e not in rec_h and e not in raw_hvac_start_targets and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode and ((e in start_peer_h) or (e in start_peer_ho)) -%}
                       {%- set ns.out = ns.out + [e] -%}
                     {%- endif -%}
                   {%- endfor -%}
@@ -4093,6 +4161,142 @@ actions:
                         CO2 Ventilation ({{ who }}) failed to persist {{ run_state_e }} after retry (state={{ states(run_state_e) }});
                         {{ 'no new fans were turned on' if rec_active else 'no fans were turned on' }}.
                   - stop: Failed to persist run_state before actuation; nothing started.
+
+              # hb#131 claim-then-confirm: our claim on joined thermostats is persisted; re-read peers now.
+              - if:
+                  - condition: template
+                    alias: Joined thermostat is pending reset by a peer; wait for the peer stop to finish
+                    value_template: >-
+                      {%- set pns = namespace(ho=[]) -%}
+                      {%- for p in hvac_peer_states_list -%}
+                        {%- set raw_p = states(p) -%}
+                        {%- set pr = (raw_p | from_json({})) if raw_p not in ['unavailable', 'unknown', ''] else {} -%}
+                        {%- if pr is mapping and pr.get('ho') is iterable and pr.get('ho') is not string and pr.get('ho') is not mapping -%}
+                          {%- for x in pr.get('ho') -%}
+                            {%- if x is string -%}{%- set pns.ho = pns.ho + [x | trim] -%}{%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set wns = namespace(n=0) -%}
+                      {%- for e in hvac_join_targets -%}
+                        {%- if e in pns.ho and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
+                          {%- set wns.n = wns.n + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ has_hvac_peers and (hvac_join_targets | count > 0) and wns.n > 0 }}
+                then:
+                  - wait_template: >-
+                      {%- set pns = namespace(ho=[]) -%}
+                      {%- for p in hvac_peer_states_list -%}
+                        {%- set raw_p = states(p) -%}
+                        {%- set pr = (raw_p | from_json({})) if raw_p not in ['unavailable', 'unknown', ''] else {} -%}
+                        {%- if pr is mapping and pr.get('ho') is iterable and pr.get('ho') is not string and pr.get('ho') is not mapping -%}
+                          {%- for x in pr.get('ho') -%}
+                            {%- if x is string -%}{%- set pns.ho = pns.ho + [x | trim] -%}{%- endif -%}
+                          {%- endfor -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {%- set wns = namespace(n=0) -%}
+                      {%- for e in hvac_join_targets -%}
+                        {%- if e in pns.ho and has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_on_mode -%}
+                          {%- set wns.n = wns.n + 1 -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                      {{ wns.n == 0 }}
+                    timeout:
+                      seconds: "{{ peer_join_wait_s }}"
+                    continue_on_timeout: true
+              - variables:
+                  join_gates_ok: >-
+                    {%- set ov_ok = override_e == '' or is_state(override_e, 'off') -%}
+                    {%- set blk_ok = (blocking_entities | default([], true) | expand) | selectattr('state', 'eq', 'on') | list | count == 0 -%}
+                    {{ ov_ok and blk_ok }}
+                  join_now_off: >-
+                    {%- set ns = namespace(out=[]) -%}
+                    {%- for e in hvac_join_targets -%}
+                      {%- if has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) == hvac_off_mode -%}
+                        {%- set ns.out = ns.out + [e] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.out }}
+                  join_third: >-
+                    {%- set ns = namespace(out=[]) -%}
+                    {%- for e in hvac_join_targets -%}
+                      {%- if has_value(e) and state_attr(e, 'fan_mode') is not none and (state_attr(e, 'fan_mode') | string) not in [hvac_on_mode, hvac_off_mode] -%}
+                        {%- set ns.out = ns.out + [e] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.out }}
+                  join_cmd: "{{ join_now_off if join_gates_ok else [] }}"
+                  join_drop: "{{ (join_third + ([] if join_gates_ok else join_now_off)) | unique | list }}"
+                  hvac_start_targets: "{{ (hvac_start_targets + join_cmd) | unique | list }}"
+                  hvac_join_targets: "{{ hvac_join_targets | reject('in', join_cmd + join_drop) | list }}"
+                  new_h: "{{ new_h | reject('in', join_drop) | list }}"
+                  join_ho: >-
+                    {%- set ns = namespace(out=[]) -%}
+                    {%- for e in current_ho -%}
+                      {%- set e_avail = has_value(e) and state_attr(e, 'fan_mode') is not none -%}
+                      {%- set e_mode = (state_attr(e, 'fan_mode') | string) if e_avail else '' -%}
+                      {%- if e not in new_h and (not e_avail or e_mode == hvac_on_mode) -%}
+                        {%- set ns.out = ns.out + [e] -%}
+                      {%- endif -%}
+                    {%- endfor -%}
+                    {{ ns.out }}
+                  join_rec: >-
+                    {{ (start_rec | combine({'h': new_h, 'ho': join_ho})) if ((new_f | count > 0) or (new_h | count > 0))
+                       else (start_rec | combine({'h': [], 'ho': join_ho, 'r': rec_r, 's': rec_s | int, 'a': rec_a | int, 'u': rec_u | int})) }}
+              - if:
+                  - condition: template
+                    alias: Joined thermostat changed while confirming; drop it from the claim
+                    value_template: "{{ join_drop | count > 0 }}"
+                then:
+                  - action: input_text.set_value
+                    target:
+                      entity_id: "{{ run_state_e }}"
+                    data:
+                      value: "{{ join_rec | to_json }}"
+                    continue_on_error: true
+                  - if:
+                      - condition: template
+                        alias: Join-drop write mismatch; retry once
+                        value_template: "{{ states(run_state_e) != (join_rec | to_json) }}"
+                    then:
+                      - action: input_text.set_value
+                        target:
+                          entity_id: "{{ run_state_e }}"
+                        data:
+                          value: "{{ join_rec | to_json }}"
+                        continue_on_error: true
+                  - if:
+                      - condition: template
+                        alias: Join-drop write still failed after retry
+                        value_template: "{{ states(run_state_e) != (join_rec | to_json) }}"
+                    then:
+                      - action: system_log.write
+                        continue_on_error: true
+                        data:
+                          level: warning
+                          logger: blueprints.co2_ventilation
+                          message: >-
+                            {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                            CO2 Ventilation ({{ who }}) failed to persist joined-thermostat drop for
+                            {{ join_drop | join(', ') }} on {{ run_state_e }} after retry
+                            (state={{ states(run_state_e) }}).
+                  - if:
+                      - condition: template
+                        alias: Nothing left owned after confirming joined thermostats; abandon the start
+                        value_template: "{{ (new_f | count == 0) and (new_h | count == 0) }}"
+                    then:
+                      - action: system_log.write
+                        continue_on_error: true
+                        data:
+                          level: info
+                          logger: blueprints.co2_ventilation
+                          message: >-
+                            {%- set who = this_entity_id if this_entity_id != '' else 'automation' -%}
+                            CO2 Ventilation ({{ who }}) start abandoned: joined thermostat changed or gates
+                            closed while confirming ({{ join_drop | join(', ') }}); record restored and nothing commanded.
+                      - stop: Joined thermostat changed or gates closed while confirming; start abandoned.
 
               - variables:
                   final_f: "{{ new_f }}"
