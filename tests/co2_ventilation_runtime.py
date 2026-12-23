@@ -5588,6 +5588,206 @@ async def main():
     assert r_fan_ext_only.stop == "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }}).", r_fan_ext_only.stop
     ok("CV-S6/S12: empty hvac_peer_states preserves 1.3.0 behavior & record keys, and 2x50-char shared record <= 255")
 
+    # Day profile (1.5.0): night 900/700 inside the window, day 1000/800 outside it.
+    def day_cfg(in_window=False, **extra):
+        cfg = dict(
+            co2_on_threshold=900,
+            co2_off_threshold=700,
+            day_profile_enabled=True,
+            day_co2_on_threshold=1000,
+            day_co2_on_for={"hours": 0, "minutes": 10, "seconds": 0},
+            day_co2_off_threshold=800,
+            day_co2_off_for={"hours": 0, "minutes": 5, "seconds": 0},
+            day_min_run={"hours": 0, "minutes": 10, "seconds": 0},
+            day_max_run={"hours": 0, "minutes": 30, "seconds": 0},
+            day_cooldown={"hours": 0, "minutes": 30, "seconds": 0},
+        )
+        cfg.update(extra)
+        return full_inputs(in_window, **cfg)
+
+    dnow = int(_real_now().timestamp())
+
+    # D1. Day profile off behaves like 1.4.0: window_end stops a co2 run.
+    rec_d1 = {"f": [FAN_A], "r": "co2", "s": dnow - 700, "u": dnow + 1100, "n": 0}
+    r_d1 = await run(
+        text,
+        full_inputs(in_window=False, day_profile_enabled=False),
+        trig("window_end"),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_d1, fan_ts=rec_d1["s"]),
+    )
+    assert r_d1.finals[FAN_A] == "off" and r_d1.record["f"] == [], (r_d1.finals, r_d1.record)
+    ok("day D1: day profile off keeps 1.4.0 behaviour (window_end stops co2 run)")
+
+    # D2. Day start at the day threshold (1000), not the night one (900).
+    r_d2_low = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("co2_high", CO2),
+        states=base_states(co2="950"),
+    )
+    assert r_d2_low.calls == [] and r_d2_low.finals[FAN_A] == "off", r_d2_low.calls
+    r_d2 = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("co2_high_day", CO2),
+        states=base_states(co2="1050"),
+    )
+    assert r_d2.finals[FAN_A] == "on" and r_d2.record["r"] == "co2", r_d2.record
+    assert r_d2.record["u"] == r_d2.record["s"] + 1800, r_d2.record
+    ok("day D2: outside window starts at day on threshold, ignores night crossing")
+
+    # D3. Night start at the night threshold (900) while the day profile is on.
+    r_d3 = await run(
+        text,
+        day_cfg(in_window=True),
+        trig("co2_high", CO2),
+        states=base_states(co2="950"),
+    )
+    assert r_d3.finals[FAN_A] == "on" and r_d3.record["r"] == "co2", r_d3.record
+    assert r_d3.record["u"] == r_d3.record["s"] + 1800, r_d3.record
+    ok("day D3: inside window starts at night on threshold with day profile on")
+
+    # D4. Night run crossing window_end continues, then stops on the day off threshold.
+    rec_d4 = {"f": [FAN_A], "r": "co2", "s": dnow - 700, "u": dnow + 5000, "n": 0}
+    r_d4_cont = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("window_end"),
+        states=base_states(co2="850", fan_a="on", run_state=rec_d4, fan_ts=rec_d4["s"]),
+    )
+    assert r_d4_cont.calls == [] and r_d4_cont.finals[FAN_A] == "on", (r_d4_cont.calls, r_d4_cont.finals)
+    assert r_d4_cont.record["f"] == [FAN_A], r_d4_cont.record
+    r_d4_stop = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("co2_low_day", CO2),
+        states=base_states(co2="750", fan_a="on", run_state=rec_d4, fan_ts=rec_d4["s"]),
+    )
+    assert r_d4_stop.finals[FAN_A] == "off" and r_d4_stop.record["f"] == [], (r_d4_stop.finals, r_d4_stop.record)
+    assert r_d4_stop.record["n"] >= dnow + 1790, r_d4_stop.record
+    assert "co2_low" in r_d4_stop.logbook[0]["message"], r_d4_stop.logbook
+    ok("day D4: night run survives window_end, stops on day off threshold")
+
+    # D5. Boundary stop: at window_end, CO2 already below day off and past day min_run.
+    rec_d5 = {"f": [FAN_A], "r": "co2", "s": dnow - 700, "u": dnow + 5000, "n": 0}
+    r_d5 = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("window_end"),
+        states=base_states(co2="750", fan_a="on", run_state=rec_d5, fan_ts=rec_d5["s"]),
+    )
+    assert r_d5.finals[FAN_A] == "off" and r_d5.record["f"] == [], (r_d5.finals, r_d5.record)
+    assert "co2_low" in r_d5.logbook[0]["message"], r_d5.logbook
+    ok("day D5: window_end stops co2 run already below day off past day min_run")
+
+    # D6. Boundary start at window_end when idle and CO2 is above the day on threshold.
+    r_d6 = await run(
+        text,
+        day_cfg(in_window=False),
+        trig("window_end"),
+        states=base_states(co2="1050"),
+    )
+    assert r_d6.finals[FAN_A] == "on" and r_d6.record["r"] == "co2", r_d6.record
+    assert r_d6.record["u"] == r_d6.record["s"] + 1800, r_d6.record
+    ok("day D6: window_end starts idle run above day on threshold")
+
+    # D7. Day max_run (1 h) bounds the run and day cooldown (60 min) is written at stop.
+    r_d7 = await run(
+        text,
+        day_cfg(in_window=False, day_max_run={"hours": 1, "minutes": 0, "seconds": 0}, day_cooldown={"hours": 1, "minutes": 0, "seconds": 0}),
+        trig("co2_high_day", CO2),
+        states=base_states(co2="1050"),
+    )
+    assert r_d7.finals[FAN_A] == "on", r_d7.finals
+    assert r_d7.record["u"] == r_d7.record["s"] + 3600, r_d7.record
+    rec_d7 = {"f": [FAN_A], "r": "co2", "s": dnow - 700, "u": dnow + 2900, "n": 0}
+    r_d7_stop = await run(
+        text,
+        day_cfg(in_window=False, day_max_run={"hours": 1, "minutes": 0, "seconds": 0}, day_cooldown={"hours": 1, "minutes": 0, "seconds": 0}),
+        trig("co2_low_day", CO2),
+        states=base_states(co2="750", fan_a="on", run_state=rec_d7, fan_ts=rec_d7["s"]),
+    )
+    assert r_d7_stop.finals[FAN_A] == "off" and r_d7_stop.record["f"] == [], (r_d7_stop.finals, r_d7_stop.record)
+    assert r_d7_stop.record["n"] >= dnow + 3590, r_d7_stop.record
+    ok("day D7: day max_run bounds the run, day cooldown written at stop")
+
+    # D8. All-day window (start == end) ignores the day profile.
+    allday_cfg = day_cfg()
+    allday_cfg.update(window_start="00:00:00", window_end="00:00:00")
+    r_d8 = await run(
+        text,
+        allday_cfg,
+        trig("co2_high", CO2),
+        states=base_states(co2="950"),
+    )
+    assert r_d8.finals[FAN_A] == "on" and r_d8.record["r"] == "co2", r_d8.record
+    rec_d8 = {"f": [FAN_A], "r": "co2", "s": dnow - 700, "u": dnow + 1100, "n": 0}
+    r_d8_we = await run(
+        text,
+        allday_cfg,
+        trig("window_end"),
+        states=base_states(co2="1100", fan_a="on", run_state=rec_d8, fan_ts=rec_d8["s"]),
+    )
+    assert r_d8_we.calls == [] and r_d8_we.finals[FAN_A] == "on", (r_d8_we.calls, r_d8_we.finals)
+    ok("day D8: all-day window uses night thresholds, window_end never stops")
+
+    # D9. HVAC peer sharing still works with the day profile on (peer runs night settings).
+    def peer_entry_d9(rec):
+        val = rec if isinstance(rec, str) else json.dumps(rec, separators=(",", ":"))
+        return (val, {"max": 255}, None)
+
+    peer_cfg_d9 = day_cfg(in_window=False, fans=[], hvac_fans=[CLIMATE_A], hvac_peer_states=[PEER_A])
+    peer_night_rec = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": dnow - 300, "a": dnow - 300, "u": dnow + 1500, "n": 0}
+    # Below the day on threshold: no start even though the night threshold is passed.
+    r_d9_low = await run(
+        text,
+        peer_cfg_d9,
+        trig("co2_high", CO2),
+        states=base_states(
+            co2="950",
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                PEER_A: peer_entry_d9(peer_night_rec),
+            },
+        ),
+    )
+    assert r_d9_low.calls == [] and r_d9_low.record is None, (r_d9_low.calls, r_d9_low.record)
+    # Above the day on threshold: starts and joins the peer-owned thermostat without commanding it.
+    r_d9 = await run(
+        text,
+        peer_cfg_d9,
+        trig("co2_high_day", CO2),
+        states=base_states(
+            co2="1050",
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                PEER_A: peer_entry_d9(peer_night_rec),
+            },
+        ),
+    )
+    assert sends(r_d9, CLIMATE_A) == 0, r_d9.calls
+    assert r_d9.record["h"] == [CLIMATE_A] and r_d9.record["r"] == "co2", r_d9.record
+    # Stop while the peer still owns the thermostat: reset skipped, ownership cleared.
+    rec_d9 = {"f": [], "o": [], "h": [CLIMATE_A], "ho": [], "r": "co2", "s": dnow - 700, "a": dnow - 700, "u": dnow - 5, "n": 0}
+    r_d9_stop = await run(
+        text,
+        peer_cfg_d9,
+        trig("run_end"),
+        states=base_states(
+            co2="1050",
+            run_state=rec_d9,
+            **{
+                CLIMATE_A: climate_state("heat", "on"),
+                PEER_A: peer_entry_d9(peer_night_rec),
+            },
+        ),
+    )
+    assert sends(r_d9_stop, CLIMATE_A, "climate.set_fan_mode") == 0, r_d9_stop.calls
+    assert r_d9_stop.record["h"] == [] and r_d9_stop.final_attrs[CLIMATE_A]["fan_mode"] == "on", (
+        r_d9_stop.record, r_d9_stop.final_attrs,
+    )
+    ok("day D9: peer-owned HVAC joins without command, reset skipped while peer owns")
+
     print(f"{count} scenario groups passed")
 
 
