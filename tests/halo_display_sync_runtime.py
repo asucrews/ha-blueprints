@@ -899,6 +899,59 @@ async def main():
         )
     ok("regression 9: tolerance 0 agrees across reconcile, condition, and verify for 10/15/50/100%")
 
+    # 23. Half-take: a write turns the light on but at the wrong brightness. Verify
+    # sees power/brightness moved since the send, drops the entry (no retry, no
+    # warning), and the manual_change trigger plus off-target condition correct it
+    # after the grace period.
+    def half_take(entity, nth, kind, hass):
+        if entity == RING and kind == "light_on" and nth == 1:
+            st = hass.states.get(entity)
+            hass.states.async_set(entity, "on", {**st.attributes, "brightness": 200})
+
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("ha_start"),
+        states=base_states(ring=("off", None), screen=("on", 255)),
+        after=half_take,
+    )
+    assert sends(r, RING, "light.turn_on") == 1 and sends(r, SCREEN) == 0, r.calls
+    assert r.logs == [] and r.delays == [], (r.logs, r.delays)
+    assert r.finals[RING][:2] == ("on", 200), r.finals
+    ok("half-take: write landing at the wrong brightness is dropped without retry or warning")
+
+    # The half-take replays as real HA state triggers: off -> on at the wrong
+    # level fires manual_change after the grace; an rgb_color-only update in
+    # between fires nothing.
+    trig_half = full_inputs(off_active=False, manual_grace=0.15)
+    fired_half = await run_triggers(
+        text,
+        trig_half,
+        states=base_states(ring=("off", None), screen=("on", 255), sun="above_horizon"),
+        steps=[
+            ("set", RING, "on", {"supported_color_modes": ["rgb"], "brightness": 200,
+                                 "rgb_color": (0, 255, 0), "effect": "solid"}),
+            ("sleep", 0.05),
+            ("set", RING, "on", {"supported_color_modes": ["rgb"], "brightness": 200,
+                                 "rgb_color": (0, 0, 255), "effect": "solid"}),
+            ("sleep", 0.25),
+        ],
+    )
+    assert fired_half == [("manual_change", RING, None)], fired_half
+
+    # The fired manual_change run sees the wrong brightness as off target and corrects it.
+    r = await run(
+        text,
+        full_inputs(off_active=False),
+        trig("manual_change", RING, "on", "on"),
+        states=base_states(ring=("on", 200), screen=("on", 255)),
+    )
+    assert r.cond_passed is True, r.cond_passed
+    assert sends(r, RING, "light.turn_on") == 1 and r.finals[RING][:2] == ("on", 127), (
+        r.calls, r.finals,
+    )
+    ok("half-take corrected: manual_change fires after grace and reconciles the wrong brightness")
+
     print(f"{count} scenario groups passed")
 
 
