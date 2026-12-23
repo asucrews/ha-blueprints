@@ -377,6 +377,18 @@ blueprint:
           selector:
             text: {}
 
+        hvac_peer_states:
+          name: Peer HVAC run state helpers (optional)
+          description: >
+            Optional input_text run_state helpers of other CO2 Ventilation
+            instances sharing the same thermostat(s). Leave empty for
+            standalone thermostats (1.3.0 behaviour).
+          default: []
+          selector:
+            entity:
+              domain: input_text
+              multiple: true
+
     co2_trigger:
       name: CO2 Trigger
       icon: mdi:molecule-co2
@@ -862,6 +874,7 @@ variables:
   hvac_fans_raw: !input hvac_fans
   hvac_fan_on_mode_in: !input hvac_fan_on_mode
   hvac_fan_off_mode_in: !input hvac_fan_off_mode
+  hvac_peer_states_raw: !input hvac_peer_states
   run_state_e: !input run_state
 
   co2_enabled_in: !input co2_enabled
@@ -911,6 +924,18 @@ variables:
       {{ [x | trim] if (x | trim | length > 0) else [] }}
     {%- elif x is iterable -%}
       {{ x | select('string') | map('trim') | reject('eq', '') | unique | list }}
+    {%- else -%}
+      []
+    {%- endif -%}
+
+  hvac_peer_states_list: >-
+    {%- set own_rs = run_state_e | default('', true) | string | trim -%}
+    {%- set x = hvac_peer_states_raw | default([], true) -%}
+    {%- if x is string -%}
+      {%- set s = x | trim -%}
+      {{ [s] if (s != '' and s != own_rs) else [] }}
+    {%- elif x is iterable and x is not mapping -%}
+      {{ x | select('string') | map('trim') | reject('eq', '') | reject('eq', own_rs) | unique | list }}
     {%- else -%}
       []
     {%- endif -%}
@@ -1298,6 +1323,30 @@ actions:
         {%- endif -%}
       rec_active: "{{ (rec_f | count > 0) or (rec_h | count > 0) }}"
       has_hvac_keys: "{{ (hvac_fans_list | count > 0) or (rec_h | count > 0) or (rec_ho | count > 0) }}"
+      has_hvac_peers: "{{ hvac_peer_states_list | count > 0 }}"
+      # Read only peer `h` lists (never `ho`); unavailable/unparsable/non-mapping peers count as not owning.
+      hvac_peer_owned: >-
+        {%- set ns = namespace(out=[]) -%}
+        {%- for p in hvac_peer_states_list -%}
+          {%- set raw_p = states(p) -%}
+          {%- if raw_p not in ['unavailable', 'unknown', ''] -%}
+            {%- set parsed_p = raw_p | from_json({}) -%}
+            {%- if parsed_p is mapping -%}
+              {%- set ph = parsed_p.get('h') -%}
+              {%- if ph is iterable and ph is not string and ph is not mapping -%}
+                {%- for x in ph -%}
+                  {%- if x is string -%}
+                    {%- set xs = x | trim -%}
+                    {%- if xs != '' and xs not in ns.out -%}
+                      {%- set ns.out = ns.out + [xs] -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.out }}
       has_open_keys: "{{ has_open_sensors }}"
       in_cooldown: "{{ rec_n > 0 and now_ts < rec_n }}"
 
