@@ -1,10 +1,10 @@
 # Door Open Light v1
 
-Turns lights on when a door opens, but only when it is dark and every selected light is off. Create one automation per door or room.
+Turns lights on when a door opens, but only when it is dark and every selected light is off. Create one automation per door or room. Optionally turns the lights back off a fixed time after the doors close.
 
 ## Files
 
-- `door_open_light.yaml` — automation blueprint (`v1.0.0`).
+- `door_open_light.yaml` — automation blueprint (`v1.1.0`).
 - `CHANGELOG_door_open_light.md` — version history.
 
 ## What the Blueprint Does
@@ -17,9 +17,10 @@ Turns lights on when a door opens, but only when it is dark and every selected l
   - the optional extra conditions pass.
 - **Action:** only if **every** selected light is `off`, call `light.turn_on` on the selected lights. A light that is `on`, `unavailable` or `unknown` skips the run.
 - **Brightness:** none is sent unless `brightness_pct` is above 0, so each light comes on at its own turn-on level (for example a bulb on-level you set elsewhere). Lights that only support on/off ignore a brightness anyway.
-- **Mode:** `single`, `max_exceeded: silent`.
-- **Manual Run:** skips the conditions (night, override, blockers, extra conditions) and turns the lights on if they are all off. Use it to test the lights and read the trace.
-- **No auto-off:** nothing turns the lights off again. Turn them off by hand or with another automation.
+- **Auto-off** (optional, `auto_off_minutes` above 0): after the turn-on the run waits 10 s for ramps, then snapshots each selected light that is `on` (entity, `last_changed`, brightness). Only those lights are "ours". The run then waits until every door sensor is `off` and the set minutes have passed since the latest of the turn-on and each door's `last_changed`, and calls `light.turn_off` on the lights that are still ours. A door that is open, `unavailable` or `unknown` holds the lights on. A light that was switched off, switched off and on again, became `unavailable` or was dimmed by hand is left alone; the rest still go off. At the off, the override and blocking entities are checked again (night entity and extra conditions are not rechecked). With 0 (the default) the run ends right after the turn-on, exactly as in 1.0.0.
+- **Mode:** `single`, `max_exceeded: silent`. A second door open during the wait starts no new run, but the wait watches the doors, so the countdown restarts.
+- **Manual Run:** skips the conditions (night, override, blockers, extra conditions) and turns the lights on if they are all off. Use it to test the lights and read the trace. With auto-off on and the doors already closed it still waits the full set minutes.
+- **No auto-off at 0:** nothing turns the lights off again. Turn them off by hand or with another automation.
 
 ## Inputs
 
@@ -32,9 +33,13 @@ Turns lights on when a door opens, but only when it is dark and every selected l
 | `extra_conditions` | `condition` | `[]` | Extra conditions (for example a time range) |
 | `automation_override` | `entity` (`input_boolean`) | empty | `on` = do nothing |
 | `blocking_entities` | `entity` (`input_boolean` / `binary_sensor`, multiple) | `[]` | Any `on` = do nothing |
+| `auto_off_minutes` | `number` (0-240) | `0` | Minutes after the doors close before the run's lights go off; 0 = never |
 
 ## Notes & Limits
 
-- **A door opened in the dark early morning** turns the lights on, and they stay on: there is no auto-off. Limit it with the night entity or an `extra_conditions` time range.
+- **A door opened in the dark early morning** turns the lights on, and with auto-off at 0 they stay on: limit it with the night entity or an `extra_conditions` time range.
+- **An HA restart, an automation reload or disabling the automation** ends the auto-off wait, and the lights stay on (1.0.0 behaviour).
+- **Colour-only changes** during the wait aren't seen, so the light still goes off; another automation changing brightness counts as a change and leaves that light on.
+- **A light that is already on** at the turn-on is never taken over.
 - **Missed opens:** a door opened while Home Assistant restarts, automations reload or the sensor is `unavailable` is missed.
 - **Group lights** count as one light: a group is `off` only when every member is off.
