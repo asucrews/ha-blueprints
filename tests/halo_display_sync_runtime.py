@@ -13,6 +13,7 @@ Fixtures use generic entities only.
 import asyncio
 from datetime import timedelta
 from pathlib import Path
+import re
 import tempfile
 
 from homeassistant import core, loader
@@ -408,6 +409,68 @@ def set_state(entity, state, **attrs):
 
 def sends(res, entity, service=None):
     return len(res.sends(entity, service))
+
+
+# Intended name differences between the three desired-state/dim-source template
+# copies: top-level variables, post-settle `_now` variables, and per-retry `hds_`
+# variables (live ring/screen targets). Anything else must match exactly.
+DRIFT_RENAMES = [
+    ("hds_now_hms", "NOW"),
+    ("now_hms_post", "NOW"),
+    ("now_hms", "NOW"),
+    ("hds_in_off_window", "IN_OFF"),
+    ("in_off_window_now", "IN_OFF"),
+    ("in_off_window", "IN_OFF"),
+    ("hds_dim_source_ok", "DIM_OK"),
+    ("dim_source_ok_now", "DIM_OK"),
+    ("dim_source_ok", "DIM_OK"),
+    ("hds_is_dim", "IS_DIM"),
+    ("is_dim_now", "IS_DIM"),
+    ("is_dim", "IS_DIM"),
+    ("hds_desired_state", "DES"),
+    ("desired_state_now", "DES"),
+    ("desired_state", "DES"),
+    ("hds_live_ring_pct", "RING_PCT"),
+    ("desired_ring_pct_now", "RING_PCT"),
+    ("desired_ring_pct", "RING_PCT"),
+    ("hds_live_screen_pct", "SCREEN_PCT"),
+    ("desired_screen_pct_now", "SCREEN_PCT"),
+    ("desired_screen_pct", "SCREEN_PCT"),
+]
+
+# The six desired-state/dim-source templates, one name per copy site.
+DRIFT_GROUPS = [
+    ("in_off_window", "in_off_window_now", "hds_in_off_window"),
+    ("dim_source_ok", "dim_source_ok_now", "hds_dim_source_ok"),
+    ("is_dim", "is_dim_now", "hds_is_dim"),
+    ("desired_state", "desired_state_now", "hds_desired_state"),
+    ("desired_ring_pct", "desired_ring_pct_now", "hds_live_ring_pct"),
+    ("desired_screen_pct", "desired_screen_pct_now", "hds_live_screen_pct"),
+]
+
+
+def drift_template_of(raw, name):
+    """Return the raw template body of variable `name` (folded block or quoted scalar)."""
+    m = re.search(
+        r"(?m)^([ ]*)" + re.escape(name) + r": (?:>-\n((?:\1 [^\n]*\n)+)|\"([^\n]*)\"\n)",
+        raw,
+    )
+    assert m is not None, f"template block {name} not found in blueprint"
+    return m.group(2) if m.group(2) is not None else m.group(3) + "\n"
+
+
+def drift_canonical(raw, name):
+    """Return the whitespace-collapsed template with intended renames applied."""
+    body = drift_template_of(raw, name)
+    for old, new in DRIFT_RENAMES:
+        body = re.sub(r"\b" + re.escape(old) + r"\b", new, body)
+    return " ".join(body.split())
+
+
+def drift_check(raw):
+    """Return [(group, top, post, live)] canonical triples for every template group."""
+    return [(g, drift_canonical(raw, g[0]), drift_canonical(raw, g[1]), drift_canonical(raw, g[2]))
+            for g in DRIFT_GROUPS]
 
 
 async def main():
@@ -951,6 +1014,12 @@ async def main():
         r.calls, r.finals,
     )
     ok("half-take corrected: manual_change fires after grace and reconciles the wrong brightness")
+
+    # 24. Drift guard: the top-level, post-settle, and per-retry desired-state and
+    # dim-source templates stay identical apart from the intended renames above.
+    for group, top, post, live in drift_check(text):
+        assert top == post == live, (group, top, post, live)
+    ok("drift guard: top-level, post-settle, and per-retry desired-state templates match")
 
     print(f"{count} scenario groups passed")
 
