@@ -1,5 +1,25 @@
 # CHANGELOG — Light Flash Alert
 
+## v1.2.1 — Post-restore verify and alert-colour snapshot guard (#134)
+
+- After the pulse loop, already-on lights are now verified against a pre-alert fingerprint
+  (colour mode, brightness, colour temperature, rgb colour recorded before the first pulse,
+  with small tolerances) at the `1 s` check and in every confirm round; a dropped restore is
+  re-sent via `scene.turn_on` (`transition: 0`, `continue_on_error: true`) on the existing
+  confirm schedule (`confirm_off_retries` / `confirm_off_delay`, display names now "Confirm
+  retries" / "Confirm delay", keys and defaults unchanged), so with defaults a light gets up
+  to 1 plus 2 restore retries and no extra waiting is added. Off lights are still never
+  restored back on. A light still differing from its pre-alert state after the last round
+  logs one `system_log` warning naming the automation and the light; no notification is sent.
+- A light already showing the alert colour at alert start is never snapshotted: when this
+  automation's own prior snapshot scene for the light still exists and was activated within
+  the last 10 minutes, that scene is kept and reused (no delete, no create); otherwise the
+  light is dropped and left untouched. Lights whose on/off state or attributes change during
+  snapshot preparation are likewise dropped, so the fingerprint always matches the scene.
+- Known limits: a manual change to an already-on light is still overwritten by the restore,
+  including the retry window; a light switched to the alert colour within about 10 minutes
+  after an alert is restored to its older pre-alert snapshot when a recent one exists.
+
 ## v1.2.0 — 2026-12-15 — Optional flashing of already-on lights (#80)
 
 - Added optional `flash_lights_already_on` boolean input (default `false` — preserves `1.1.1` behaviour exactly).
