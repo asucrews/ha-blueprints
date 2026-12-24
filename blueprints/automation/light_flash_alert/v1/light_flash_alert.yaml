@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   author: asucrews
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
-  name: Light Flash Alert (1.2.0)
+  name: Light Flash Alert (1.2.1)
   description: |
-    Version: 1.2.0 — see CHANGELOG_light_flash_alert.md for full version history.
+    Version: 1.2.1 — see CHANGELOG_light_flash_alert.md for full version history.
 
     Flashes colour-capable lights that are off (and optionally lights that are
     already on) when any selected binary sensor transitions from 'off' to 'on',
@@ -25,17 +25,22 @@ blueprint:
         and its state starts with 'armed_' or is 'triggered', 'arming', or
         'pending'; otherwise (when disarmed, 'unavailable', 'unknown', or no
         panel is configured) uses the disarmed colour.
-      • When on_set is non-empty, deletes any stale dynamic snapshot scene for
-        each (this.entity_id, light) pair (scene.delete, continue_on_error),
-        skips any light whose scene slot could not be cleared, snapshots each
-        remaining light once before the first pulse via scene.create
-        (snapshot_entities) using a SHA-256 scene ID derived from the full
-        (this.entity_id, light entity_id) pair, and keeps in on_set only lights
-        whose snapshot scene is confirmed to exist for that light and that
-        remain 'on' with an unchanged last_changed timestamp throughout
-        preparation (dropping any failed snapshot or light that changed on/off
-        state during preparation so it stays steady and untouched). Stops if
-        no eligible lights remain.
+      • When on_set is non-empty, records a pre-alert fingerprint (colour mode,
+        brightness, colour temperature, rgb colour) per light, deletes any
+        stale dynamic snapshot scene for each (this.entity_id, light) pair
+        (scene.delete, continue_on_error), skips any light whose scene slot
+        could not be cleared, snapshots each remaining light once before the
+        first pulse via scene.create (snapshot_entities) using a SHA-256 scene
+        ID derived from the full (this.entity_id, light entity_id) pair, and
+        keeps in on_set only lights whose snapshot scene is confirmed to exist
+        for that light and that remain 'on' with unchanged last_changed and
+        last_updated timestamps throughout preparation (dropping any failed
+        snapshot or light that changed on/off state or attributes during
+        preparation so it stays steady and untouched). Stops if no eligible
+        lights remain. A light already showing the alert colour is never
+        snapshotted: it reuses this run's own prior snapshot scene when one
+        exists and was activated within the last 10 minutes, and is otherwise
+        dropped and left untouched.
       • Repeats flash_count times: turns on flash_set (off-candidates currently
         'off' plus remaining on_set lights currently 'on') with rgb_color,
         flash_brightness_pct, and transition 0; waits flash_on_time; turns off
@@ -51,15 +56,21 @@ blueprint:
         off-candidates and clear_set skips 'color_temp' lights, a motion cycle
         that starts during a gap drops out automatically once Home Assistant
         shows the light on in 'color_temp'. on_set lights are excluded from
-        this cleanup.
-      • After the final check, repeats confirm_off_retries times (default 2;
-        0 disables): waits confirm_off_delay (default 2 s) and sends
+        this cleanup. At the same time, any on_set light that differs from its
+        pre-alert fingerprint (or still shows the alert colour when restored
+        from a reused scene) gets its scene re-sent via scene.turn_on
+        (transition 0, continue_on_error).
+      • After the final check, repeats the confirm step (confirm retries,
+        default 2; 0 disables): waits the confirm delay (default 2 s), sends
         light.turn_off (transition 0, continue_on_error) to off-candidates
         currently 'off', or 'on' in a non-'color_temp' mode, to recover any
-        dropped off command without touching lights now on in 'color_temp' or
-        any on_set light.
+        dropped off command without touching lights now on in 'color_temp',
+        and re-sends scene.turn_on to any on_set light still differing from
+        its pre-alert state. After the last round, one system_log warning is
+        logged per on_set light still differing from its pre-alert state. No
+        notification is sent.
 
-    FLASHING ALREADY-ON LIGHTS (v1.2.0)
+    FLASHING ALREADY-ON LIGHTS (v1.2.1)
       • Off by default (flash_lights_already_on: false behaves identically to
         1.1.1, leaving already-on lights untouched).
       • When enabled, available configured lights that are 'on' at alert start
@@ -67,12 +78,27 @@ blueprint:
         snapshotted once before the first pulse, are flashed in the alert colour
         alongside off-candidates, and are restored via scene.turn_on
         (transition 0) at each gap and at the end instead of being turned off.
-        Any light whose snapshot scene cannot be cleared or freshly created, or
-        whose on/off state changes during snapshot preparation, is dropped from
-        on_set before pulsing and left steady and untouched.
+        A pre-alert fingerprint (colour mode, brightness, colour temperature,
+        rgb colour) is recorded beside each snapshot so the tail can verify the
+        restore. Any light whose snapshot scene cannot be cleared or freshly
+        created, or whose on/off state or attributes change during snapshot
+        preparation, is dropped from on_set before pulsing and left steady and
+        untouched.
+      • A light already showing the alert colour at alert start is never
+        snapshotted (snapshotting it would save the alert colour as the
+        restore target). When this automation's own prior snapshot scene for
+        the light still exists and was activated within the last 10 minutes,
+        that scene is kept and reused for flashing and restoring; otherwise the
+        light is dropped from on_set and left untouched.
       • Before each pulse and each restore, any light in on_set whose state is
         now 'off' (turned off externally) is dropped from on_set so it is not
         pulsed or turned back on.
+      • The 1 s check and each confirm round re-send scene.turn_on for on_set
+        scenes whose light still differs from its pre-alert fingerprint (or
+        still shows the alert colour for reused scenes), up to 1 plus the
+        confirm retry count per light with defaults. A light still mismatched
+        after the last round logs one system_log warning naming the automation
+        and the light; it is left as is.
       • An alert still runs when no off-candidates exist as long as on_set is
         non-empty.
 
@@ -104,8 +130,9 @@ blueprint:
         deleted and recreated each run) and persists until the next run or
         Home Assistant restarts.
       • Any manual brightness or colour change made to an already-on light
-        during the flash sequence is overwritten by the snapshot restore (unless
-        the light was turned off, in which case it is dropped and stays off).
+        during the flash sequence, including the retry window, is overwritten
+        by the snapshot restore (unless the light was turned off, in which
+        case it is dropped and stays off).
       • A candidate light that someone switches into a colour mode (xy, hs, or
         rgb) during the alert (including the confirm-off window) is turned off
         by the clear or confirm-off step.
@@ -122,9 +149,12 @@ blueprint:
       • Motion detected by smart_night_light while a flashed light is lit is
         ignored, because that blueprint only starts when the light is off. A
         motion sensor that stays on will not retrigger it.
-      • Confirm-off adds about confirm_off_retries × confirm_off_delay
+      • The confirm step adds about confirm retries × confirm delay
         (default ~4 s) to the run time; because the automation runs in single
         mode, another sensor opening during that time is ignored.
+      • A light switched to the alert colour within about 10 minutes after an
+        alert is treated as already alert-lit by the next alert and is
+        restored to its older pre-alert snapshot when a recent one exists.
       • If a light's off command is lost on every confirm-off retry (or its
         state report arrives after the confirm-off window), the light can later
         appear on in the alert colour and is not flashed by subsequent alerts
@@ -227,7 +257,7 @@ blueprint:
     timing:
       name: Flash Timing & Count
       icon: mdi:timer-outline
-      description: Number of flashes, pulse duration, gap between flashes, and post-alert off confirmation.
+      description: Number of flashes, pulse duration, gap between flashes, and post-alert confirmation.
       collapsed: false
       input:
         flash_count:
@@ -266,9 +296,10 @@ blueprint:
               enable_millisecond: true
 
         confirm_off_retries:
-          name: Confirm-off retries
+          name: Confirm retries
           description: >
-            How many extra off commands to send after the final cleanup to
+            How many extra off commands (for off-candidate lights) and restore
+            checks (for already-on lights) to run after the final cleanup to
             recover any dropped command (0 disables).
           default: 2
           selector:
@@ -279,9 +310,9 @@ blueprint:
               mode: box
 
         confirm_off_delay:
-          name: Confirm-off delay
+          name: Confirm delay
           description: >
-            Delay before each confirm-off retry after the final cleanup.
+            Delay before each confirm retry after the final cleanup.
           default:
             hours: 0
             minutes: 0
