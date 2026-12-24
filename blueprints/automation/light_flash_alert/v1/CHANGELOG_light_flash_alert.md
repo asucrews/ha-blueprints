@@ -1,5 +1,19 @@
 # CHANGELOG — Light Flash Alert
 
+## v1.2.2 — Post-alert check follow-ups (#136)
+
+- The `1 s` check, the confirm rounds and the final warning are now one loop with a
+  single restore-mismatch test, so all three stay in step. The healthy path makes the
+  same service calls in the same order as before.
+- The final check waits the confirm delay first only when the previous round re-sent a
+  restore, so a late restore still lands before the warning without slowing down
+  healthy runs.
+- A re-created snapshot scene is no longer reused: reuse also requires the scene's
+  last activation to be newer than its last change (a real activation sets both
+  together), so a scene re-created but never activated leaves the light untouched.
+- The warning now reads "still differs ... after up to N restore sends" with N equal to
+  the confirm retry count plus 2 (4 with defaults), clamped the same way as the loop.
+
 ## v1.2.1 — Post-restore verify and alert-colour snapshot guard (#134)
 
 - After the pulse loop, already-on lights are now verified against a pre-alert fingerprint

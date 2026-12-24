@@ -73,7 +73,7 @@ blueprint:
         per on_set light still differing from its pre-alert state. No
         notification is sent.
 
-    FLASHING ALREADY-ON LIGHTS (v1.2.1)
+    FLASHING ALREADY-ON LIGHTS (v1.2.2)
       • Off by default (flash_lights_already_on: false behaves identically to
         1.1.1, leaving already-on lights untouched).
       • When enabled, available configured lights that are 'on' at alert start
