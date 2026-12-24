@@ -5,16 +5,19 @@ A bare Home Assistant core runs the expanded blueprint Script directly with real
 delays, while fake `light`, `scene` and `system_log` services capture every call.
 Usage:
   python tests/light_flash_alert_runtime.py [--blueprint <file>]
-Fixtures use generic entities. The parity baseline is read from Git (`c6bbe5c`),
-never downloaded. `--blueprint` replaces the candidate text (e.g. with the
-`c6bbe5c` copy); R1, R2 and R7 must fail on that baseline.
+Fixtures use generic entities. Parity baselines are read from Git, never
+downloaded: `c6bbe5c` for the R4/R5 healthy-path parity checks, `4cc3a29`
+(1.2.1) for R14/R15. `--blueprint` replaces the candidate text (e.g. with the
+`4cc3a29` copy); R1, R2 and R7 fail on `c6bbe5c`, R14 and R15 fail on `4cc3a29`.
 
 The real `scene` integration does not set up offline here (its dynamic
 `scene.create`/`scene.delete` services live in the `homeassistant`-domain scene
 platform, which needs full bootstrap), so `scene.create`/`scene.delete`/
 `scene.turn_on` are faked with the real state behaviour: a created scene reads
 `unknown` until activated, and every activation stamps the scene state with the
-current ISO time (including activations whose light call inside fails).
+current ISO time (including activations whose light call inside fails). Re-created
+scenes keep their old state: `scene.delete` remembers the removed scene's state
+and a later `scene.create` with the same ID restores it (as restore-state does).
 """
 
 import argparse
@@ -23,6 +26,7 @@ import hashlib
 import logging
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -39,6 +43,7 @@ from homeassistant.util.yaml import parse_yaml
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = "blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml"
 BASELINE_REF = "c6bbe5c"
+BASELINE_121_REF = "4cc3a29"
 
 ON_LIGHT = "light.example_night_light"
 ON_LIGHT_2 = "light.example_second_light"
@@ -103,17 +108,22 @@ class Rig:
         self.created = []  # scene entity ids passed to scene.create
         self.syslogs = []  # (level, message)
         self.snaps = {}  # scene entity id -> {light entity id: (state, attrs)}
+        self.removed = {}  # scene entity id -> (state, attrs) remembered by scene.delete
+        self.delayed = []  # pending delayed-apply timer handles
         self.drops = []  # (service, entity substr, first, last, mode)
         self.counters = {}
 
     def should_drop(self, service, entities):
+        seen = set()
         for svc, substr, first, last, _mode in self.drops:
             if svc != service:
                 continue
             if substr and not any(substr in e for e in entities):
                 continue
             key = (svc, substr)
-            self.counters[key] = self.counters.get(key, 0) + 1
+            if key not in seen:
+                seen.add(key)
+                self.counters[key] = self.counters.get(key, 0) + 1
             if first <= self.counters[key] <= last:
                 return True
         return False
@@ -124,7 +134,12 @@ class Rig:
                 continue
             if substr and not any(substr in e for e in entities):
                 continue
-            return mode
+            # Pick the entry whose call-number range contains this call
+            # (drop counting happens in should_drop just after this).
+            key = (svc, substr)
+            nxt = self.counters.get(key, 0) + 1
+            if first <= nxt <= last:
+                return mode
         return "full"
 
 
@@ -187,14 +202,21 @@ async def make_rig(text, inputs, initial):
             if st is not None:
                 snap[entity] = (st.state, dict(st.attributes))
         rig.snaps[scene_entity] = snap
-        hass.states.async_set(scene_entity, "unknown", {"entity_id": targets})
+        if scene_entity in rig.removed:
+            # A re-created scene keeps its old state until activated (restore-state).
+            old_state, old_attrs = rig.removed.pop(scene_entity)
+            hass.states.async_set(scene_entity, old_state, dict(old_attrs))
+        else:
+            hass.states.async_set(scene_entity, "unknown", {"entity_id": targets})
 
     @core.callback
     def scene_delete(call):
         entities = sorted(entities_from_call(call))
         rig.calls.append(("scene.delete", entities, dict(call.data)))
         for entity in entities:
-            if hass.states.get(entity) is not None:
+            st = hass.states.get(entity)
+            if st is not None:
+                rig.removed[entity] = (st.state, dict(st.attributes))
                 hass.states.async_remove(entity)
                 rig.snaps.pop(entity, None)
 
@@ -206,8 +228,15 @@ async def make_rig(text, inputs, initial):
         dropped = rig.should_drop("scene.turn_on", entities)
         for scene_entity in entities:
             snap = rig.snaps.get(scene_entity, {})
+            if dropped and mode == "delay_1s":
+                # A restore applied late, about 1 s after the send.
+                for entity, (state, attrs) in snap.items():
+                    rig.delayed.append(hass.loop.call_later(
+                        1.0, hass.states.async_set, entity, state, dict(attrs)))
             for entity, (state, attrs) in snap.items():
                 if dropped and mode == "full":
+                    continue
+                if dropped and mode == "delay_1s":
                     continue
                 if dropped and mode == "half_brightness_only":
                     old = hass.states.get(entity)
@@ -570,7 +599,7 @@ async def case_r12(candidate, notes):
         while len(scene_calls_for(rig, sid, start)) < 3:
             await asyncio.sleep(0.05)
         rig.hass.states.async_set(ON_LIGHT, "off", {})
-        # Past the 1 s check, back on with a new state before the first confirm round.
+        # Past the 1 s check (round 1), back on with a new state before round 2.
         await asyncio.sleep(1.5)
         rig.hass.states.async_set(ON_LIGHT, "on", dict(new_attrs))
 
@@ -583,6 +612,94 @@ async def case_r12(candidate, notes):
     assert rig.syslogs == [], ("R12 no warning", rig.syslogs)
 
 
+async def case_r13(candidate, notes):
+    inputs = base_inputs()
+    rig, valid, variables = await make_rig(candidate, inputs, base_initial())
+    ALL_RIGS.append(rig)
+    sid = scene_entity_for(ON_LIGHT)
+    created_start = len(rig.created)
+    start = len(rig.calls)
+    new_attrs = {"color_mode": "color_temp", "brightness": 200, "color_temp_kelvin": 4000}
+
+    async def off_then_on(rig):
+        while len(scene_calls_for(rig, sid, start)) < 3:
+            await asyncio.sleep(0.05)
+        # Past the round 1 check (which matched, so nothing was resent): off after
+        # round 1, back on with a new look after the round 2 check.
+        await asyncio.sleep(1.4)
+        rig.hass.states.async_set(ON_LIGHT, "off", {})
+        await asyncio.sleep(2.4)
+        rig.hass.states.async_set(ON_LIGHT, "on", dict(new_attrs))
+
+    await run_once(rig, valid, variables, mutate=off_then_on)
+    notes.append(("R13", rig, start, created_start, {ON_LIGHT: ("on", PRE_ATTRS)},
+                  expected_flash(inputs, ""), snap_map_for(inputs)))
+    state, attrs = final_on_state(rig, ON_LIGHT)
+    assert (state, attrs) == ("on", new_attrs), ("R13 new on state kept", state, attrs)
+    assert len(scene_calls_for(rig, sid, start)) == 3, ("R13 no tail restore", rig.calls[start:])
+    assert rig.syslogs == [], ("R13 no warning", rig.syslogs)
+
+
+async def case_r14(candidate, notes):
+    inputs = base_inputs()
+    rig, valid, variables = await make_rig(candidate, inputs,
+                                           base_initial(on_attrs=dict(GREEN_ATTRS)))
+    ALL_RIGS.append(rig)
+    sid = scene_entity_for(ON_LIGHT)
+    # A re-created scene keeps its old activation time but gets a fresh last_changed.
+    old = (datetime.now(timezone.utc) - timedelta(seconds=100)).isoformat()
+    rig.hass.states.async_set(sid, old, {"entity_id": [ON_LIGHT]})
+    created_start = len(rig.created)
+    start = len(rig.calls)
+    await run_once(rig, valid, variables)
+    notes.append(("R14", rig, start, created_start, {ON_LIGHT: ("on", dict(GREEN_ATTRS))},
+                  expected_flash(inputs, ""), snap_map_for(inputs)))
+    state, attrs = final_on_state(rig, ON_LIGHT)
+    assert (state, attrs) == ("on", dict(GREEN_ATTRS)), ("R14 untouched", state, attrs)
+    assert sid not in rig.created[created_start:], ("R14 no scene.create", rig.created[created_start:])
+    assert not [c for c in rig.calls[start:] if sid in c[1]], ("R14 no scene calls", rig.calls[start:])
+    assert rig.syslogs == [], ("R14 no warning", rig.syslogs)
+    assert final_on_state(rig, OFF_LIGHT)[0] == "off", ("R14 candidate off", rig.calls[start:])
+
+
+async def case_r15(candidate, baseline, notes):
+    inputs = base_inputs()
+    # Healthy-path timing: no drops, so no round resends and the final check waits
+    # for nothing. The candidate must not grow the run by a confirm delay.
+    for tag, text in (("candidate", candidate), ("baseline", baseline)):
+        rig, valid, variables = await make_rig(text, inputs, base_initial())
+        ALL_RIGS.append(rig)
+        begin = time.monotonic()
+        await run_once(rig, valid, variables)
+        elapsed = time.monotonic() - begin
+        notes.append((f"R15-{tag}", rig, 0, 0, {ON_LIGHT: ("on", PRE_ATTRS)},
+                      expected_flash(inputs, ""), snap_map_for(inputs)))
+        assert_final_pre(rig, ON_LIGHT, f"R15-{tag}")
+        assert rig.syslogs == [], (f"R15-{tag} no warning", rig.syslogs)
+        if tag == "candidate":
+            cand_elapsed = elapsed
+        else:
+            assert abs(elapsed - cand_elapsed) < 0.5, \
+                (f"R15 run time within 0.5 s of 1.2.1: {cand_elapsed:.2f} vs {elapsed:.2f}")
+    # The last confirm-round restore applies late, about 1 s after the send.
+    rig, valid, variables = await make_rig(candidate, inputs, base_initial())
+    ALL_RIGS.append(rig)
+    sid = scene_entity_for(ON_LIGHT)
+    created_start = len(rig.created)
+    start = len(rig.calls)
+    try:
+        await run_once(rig, valid, variables, drops=[("scene.turn_on", sid, 3, 5, "full"),
+                                                     ("scene.turn_on", sid, 6, 6, "delay_1s")])
+    finally:
+        for handle in rig.delayed:
+            handle.cancel()
+    notes.append(("R15-late", rig, start, created_start, {ON_LIGHT: ("on", PRE_ATTRS)},
+                  expected_flash(inputs, ""), snap_map_for(inputs)))
+    assert_final_pre(rig, ON_LIGHT, "R15-late")
+    assert len(scene_calls_for(rig, sid, start)) == 6, ("R15 3 loop + 3 tail", rig.calls[start:])
+    assert rig.syslogs == [], ("R15-late no warning", rig.syslogs)
+
+
 def check_r3():
     """No scene.create ever targets a light that started the run in the alert colour."""
     for name, created, snap_map, alert_start, _flash in R3_NOTES:
@@ -591,7 +708,7 @@ def check_r3():
             assert not any(light in alert_start for light in owners), (name, scene_entity)
 
 
-async def main_async(candidate_label, candidate, baseline):
+async def main_async(candidate_label, candidate, baseline, baseline_121):
     count = 0
     failures = []
 
@@ -625,6 +742,9 @@ async def main_async(candidate_label, candidate, baseline):
     await check("R10", case_r10(candidate, notes))
     await check("R11", case_r11(candidate, notes))
     await check("R12", case_r12(candidate, notes))
+    await check("R13", case_r13(candidate, notes))
+    await check("R14", case_r14(candidate, notes))
+    await check("R15", case_r15(candidate, baseline_121, notes))
     for name, rig, start, created_start, initial_on, flash, snap_map in notes:
         note_run(name, rig, start, created_start, initial_on, flash, snap_map)
     try:
@@ -654,8 +774,10 @@ def main():
         candidate_label = str(SOURCE)
     baseline = subprocess.check_output(
         ["git", "-C", str(ROOT), "show", f"{BASELINE_REF}:{SOURCE}"], text=True)
+    baseline_121 = subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", f"{BASELINE_121_REF}:{SOURCE}"], text=True)
     logging.basicConfig(level=logging.ERROR)
-    failures = asyncio.run(main_async(candidate_label, candidate, baseline))
+    failures = asyncio.run(main_async(candidate_label, candidate, baseline, baseline_121))
     if failures:
         print(f"FAILED: {', '.join(failures)}", flush=True)
         raise SystemExit(1)

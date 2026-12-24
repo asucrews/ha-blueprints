@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   author: asucrews
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/light_flash_alert/v1/light_flash_alert.yaml
-  name: Light Flash Alert (1.2.1)
+  name: Light Flash Alert (1.2.2)
   description: |
-    Version: 1.2.1 — see CHANGELOG_light_flash_alert.md for full version history.
+    Version: 1.2.2 — see CHANGELOG_light_flash_alert.md for full version history.
 
     Flashes colour-capable lights that are off (and optionally lights that are
     already on) when any selected binary sensor transitions from 'off' to 'on',
@@ -39,8 +39,9 @@ blueprint:
         preparation so it stays steady and untouched). Stops if no eligible
         lights remain. A light already showing the alert colour is never
         snapshotted: it reuses this run's own prior snapshot scene when one
-        exists and was activated within the last 10 minutes, and is otherwise
-        dropped and left untouched.
+        exists, was activated within the last 10 minutes, and was activated
+        after the scene was last changed (a re-created but never activated
+        scene does not count), and is otherwise dropped and left untouched.
       • Repeats flash_count times: turns on flash_set (off-candidates currently
         'off' plus remaining on_set lights currently 'on') with rgb_color,
         flash_brightness_pct, and transition 0; waits flash_on_time; turns off
@@ -56,21 +57,23 @@ blueprint:
         off-candidates and clear_set skips 'color_temp' lights, a motion cycle
         that starts during a gap drops out automatically once Home Assistant
         shows the light on in 'color_temp'. on_set lights are excluded from
-        this cleanup. At the same time, any on_set light that differs from its
-        pre-alert fingerprint (or still shows the alert colour when restored
-        from a reused scene) gets its scene re-sent via scene.turn_on
-        (transition 0, continue_on_error).
-      • After the final check, repeats the confirm step (confirm retries,
-        default 2; 0 disables): waits the confirm delay (default 2 s), sends
-        light.turn_off (transition 0, continue_on_error) to off-candidates
-        currently 'off', or 'on' in a non-'color_temp' mode, to recover any
-        dropped off command without touching lights now on in 'color_temp',
-        and re-sends scene.turn_on to any on_set light still differing from
-        its pre-alert state. After the last round, one system_log warning is
-        logged per on_set light still differing from its pre-alert state. No
-        notification is sent.
+        this cleanup.
+      • Then runs one post-alert loop over the 1 s check, the confirm rounds,
+        and a final check (confirm retries plus 2 passes, so 4 with defaults;
+        0 retries leaves the 1 s check plus the final check). Every pass drops
+        on_set lights now 'off'. Passes before the final check re-send
+        scene.turn_on (transition 0, continue_on_error) to any on_set light
+        that differs from its pre-alert fingerprint (or still shows the alert
+        colour when restored from a reused scene). Confirm passes wait the
+        confirm delay (default 2 s) first and re-send light.turn_off
+        (transition 0, continue_on_error) to off-candidates currently 'off',
+        or 'on' in a non-'color_temp' mode, to recover any dropped off command
+        without touching lights now on in 'color_temp'. The final check waits
+        the confirm delay first only when the previous pass re-sent a restore,
+        then logs one system_log warning per on_set light still differing from
+        its pre-alert state. No notification is sent.
 
-    FLASHING ALREADY-ON LIGHTS (v1.2.1)
+    FLASHING ALREADY-ON LIGHTS (v1.2.2)
       • Off by default (flash_lights_already_on: false behaves identically to
         1.1.1, leaving already-on lights untouched).
       • When enabled, available configured lights that are 'on' at alert start
@@ -87,18 +90,20 @@ blueprint:
       • A light already showing the alert colour at alert start is never
         snapshotted (snapshotting it would save the alert colour as the
         restore target). When this automation's own prior snapshot scene for
-        the light still exists and was activated within the last 10 minutes,
-        that scene is kept and reused for flashing and restoring; otherwise the
-        light is dropped from on_set and left untouched.
+        the light still exists, was activated within the last 10 minutes, and
+        was activated after the scene was last changed (a re-created but never
+        activated scene does not count), that scene is kept and reused for
+        flashing and restoring; otherwise the light is dropped from on_set and
+        left untouched.
       • Before each pulse and each restore, any light in on_set whose state is
         now 'off' (turned off externally) is dropped from on_set so it is not
         pulsed or turned back on.
-      • The 1 s check and each confirm round re-send scene.turn_on for on_set
-        scenes whose light still differs from its pre-alert fingerprint (or
-        still shows the alert colour for reused scenes), up to 1 plus the
-        confirm retry count per light with defaults. A light still mismatched
-        after the last round logs one system_log warning naming the automation
-        and the light; it is left as is.
+      • The post-alert loop re-sends scene.turn_on for on_set scenes whose
+        light still differs from its pre-alert fingerprint (or still shows the
+        alert colour for reused scenes), up to confirm retries plus 2 sends
+        per light with defaults (4). A light still mismatched at the final
+        check logs one system_log warning naming the automation and the light;
+        it is left as is.
       • An alert still runs when no off-candidates exist as long as on_set is
         non-empty.
 
@@ -460,7 +465,10 @@ actions:
         {{ ns.items }}
   - variables:
       # Prior snapshot scenes this run may reuse: this (automation, light) pair's scene,
-      # holding exactly this light, last activated within the last 600 s.
+      # holding exactly this light, last activated within the last 600 s. A re-created
+      # scene keeps its old activation time but gets a fresh last_changed, so the
+      # activation must also be newer than the scene's last change (a real activation
+      # sets state and last_changed together, within 2 s of slack).
       reuse_scenes: >-
         {%- set ns = namespace(map={}) -%}
         {%- for entity in on_set_alert -%}
@@ -470,6 +478,7 @@ actions:
           {%- if states[sc] is not none
                  and tact > 0
                  and (as_timestamp(now()) - tact) <= 600
+                 and tact >= as_timestamp(states[sc].last_changed) - 2
                  and sc_entities is iterable
                  and sc_entities is not string
                  and (sc_entities | list) == [entity] -%}
@@ -658,122 +667,61 @@ actions:
         data:
           transition: 0
 
-  # Re-send restores for already-on lights whose dropped restore left them away from their
-  # pre-alert state. A light turned off during the tail stays dropped: remove it from on_set
-  # at each tail check so a later on state (motion, person) is never overwritten by a stale
-  # restore. The drop persists because on_set is reassigned.
+  # One post-alert loop over the 1 s check, the confirm rounds and the final check, so
+  # the restore-mismatch test below exists exactly once. Round 1 is the 1 s check (no
+  # extra delay); middle rounds wait the confirm delay and re-send off to candidates;
+  # the last round only warns. A light turned off during the tail stays dropped: remove
+  # it from on_set at each pass so a later on state (motion, person) is never
+  # overwritten by a stale restore. The drop persists because on_set is reassigned.
   - variables:
-      on_set: "{{ on_set | reject('is_state', 'off') | list }}"
-  - variables:
-      restore_retry_set: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for entity in on_set -%}
-          {%- set st = states[entity] -%}
-          {%- if st is not none and st.state == 'on' -%}
-            {%- if entity in reuse_scenes -%}
-              {%- set fc = flash_color | list | map('int') | list -%}
-              {%- set fmax = (fc | max) | int(0) -%}
-              {%- set cm = state_attr(entity, 'color_mode') -%}
-              {%- set rgb = state_attr(entity, 'rgb_color') -%}
-              {%- set ns2 = namespace(look=false) -%}
-              {%- if fmax > 0 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
-                     and rgb is not none and (rgb | list | length) == 3 -%}
-                {%- set ns2.look = true -%}
-                {%- for i in [0, 1, 2] -%}
-                  {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
-                  {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
-                    {%- set ns2.look = false -%}
-                  {%- endif -%}
-                {%- endfor -%}
-              {%- endif -%}
-              {%- if ns2.look -%}
-                {%- set ns.items = ns.items + [entity] -%}
-              {%- endif -%}
-            {%- else -%}
-              {%- set fp = on_set_fp.get(entity, {}) -%}
-              {%- set cm = state_attr(entity, 'color_mode') -%}
-              {%- set ns2 = namespace(bad=false) -%}
-              {%- if fp.get('color_mode') is not none and cm != fp.get('color_mode') -%}
-                {%- set ns2.bad = true -%}
-              {%- endif -%}
-              {%- if fp.get('brightness') is not none -%}
-                {%- set lb = state_attr(entity, 'brightness') -%}
-                {%- if lb is none or ((lb | float(0) - fp.get('brightness') | float(0)) | abs) > 3 -%}
-                  {%- set ns2.bad = true -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if cm == 'color_temp' and fp.get('color_temp_kelvin') is not none -%}
-                {%- set lk = state_attr(entity, 'color_temp_kelvin') -%}
-                {%- if lk is none or ((lk | float(0) - fp.get('color_temp_kelvin') | float(0)) | abs) > 60 -%}
-                  {%- set ns2.bad = true -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww'] and fp.get('rgb_color') is not none -%}
-                {%- set lr = state_attr(entity, 'rgb_color') -%}
-                {%- if lr is none or (lr | list | length) != 3 -%}
-                  {%- set ns2.bad = true -%}
-                {%- else -%}
-                  {%- for i in [0, 1, 2] -%}
-                    {%- if ((((lr | list)[i] | float(0)) - ((fp.get('rgb_color') | list)[i] | float(0))) | abs) > 32 -%}
-                      {%- set ns2.bad = true -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if ns2.bad -%}
-                {%- set ns.items = ns.items + [entity] -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - variables:
-      restore_retry_scenes: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for entity in restore_retry_set -%}
-          {%- set ns.items = ns.items + ['scene.' ~ snapshot_scenes[entity]] -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - if:
-      - condition: template
-        value_template: "{{ (restore_retry_set | length) > 0 }}"
-    then:
-      - action: scene.turn_on
-        # A retry failure must not stop off-candidate confirmation or the final warning.
-        continue_on_error: true
-        target:
-          entity_id: "{{ restore_retry_scenes }}"
-        data:
-          transition: 0
-
-  # Re-send off to catch dropped commands without touching lights now on in color_temp.
+      tail_rounds: "{{ [confirm_off_retries | int(2), 0] | max + 2 }}"
+      tail_round: 0
+      tail_resent: false
   - repeat:
-      count: "{{ [confirm_off_retries | int(2), 0] | max }}"
+      count: "{{ tail_rounds }}"
       sequence:
-        - delay: !input confirm_off_delay
+        # A nested for_each below rebinds repeat, so keep the outer round in a variable.
         - variables:
-            confirm_off_set: >-
-              {{ (candidates | select('is_state', 'off') | list)
-                 + (candidates
-                    | select('is_state', 'on')
-                    | reject('is_state_attr', 'color_mode', 'color_temp')
-                    | list) }}
+            tail_round: "{{ repeat.index }}"
+        # Confirm passes wait before re-checking. The final pass waits only when the
+        # previous pass re-sent a restore, so healthy runs are not slowed down.
         - if:
             - condition: template
-              value_template: "{{ (confirm_off_set | length) > 0 }}"
+              value_template: "{{ tail_round | int(0) > 1 and tail_round | int(0) < (tail_rounds | int(0)) }}"
           then:
-            - action: light.turn_off
-              continue_on_error: true
-              target:
-                entity_id: "{{ confirm_off_set }}"
-              data:
-                transition: 0
+            - delay: !input confirm_off_delay
+        - if:
+            - condition: template
+              value_template: "{{ tail_round | int(0) == (tail_rounds | int(0)) and tail_resent | bool(false) }}"
+          then:
+            - delay: !input confirm_off_delay
         # Beside the off confirmation, re-check already-on restores on the same schedule.
-        # Drop lights turned off since the last check; the drop persists for later rounds.
+        - if:
+            - condition: template
+              value_template: "{{ tail_round | int(0) > 1 and tail_round | int(0) < (tail_rounds | int(0)) }}"
+          then:
+            - variables:
+                confirm_off_set: >-
+                  {{ (candidates | select('is_state', 'off') | list)
+                     + (candidates
+                        | select('is_state', 'on')
+                        | reject('is_state_attr', 'color_mode', 'color_temp')
+                        | list) }}
+            - if:
+                - condition: template
+                  value_template: "{{ (confirm_off_set | length) > 0 }}"
+              then:
+                - action: light.turn_off
+                  continue_on_error: true
+                  target:
+                    entity_id: "{{ confirm_off_set }}"
+                  data:
+                    transition: 0
+        # Drop lights turned off since the last pass; the drop persists for later passes.
         - variables:
             on_set: "{{ on_set | reject('is_state', 'off') | list }}"
         - variables:
-            restore_retry_set: >-
+            restore_mismatch_set: >-
               {%- set ns = namespace(items=[]) -%}
               {%- for entity in on_set -%}
                 {%- set st = states[entity] -%}
@@ -836,96 +784,41 @@ actions:
               {%- endfor -%}
               {{ ns.items }}
         - variables:
-            restore_retry_scenes: >-
+            restore_mismatch_scenes: >-
               {%- set ns = namespace(items=[]) -%}
-              {%- for entity in restore_retry_set -%}
+              {%- for entity in restore_mismatch_set -%}
                 {%- set ns.items = ns.items + ['scene.' ~ snapshot_scenes[entity]] -%}
               {%- endfor -%}
               {{ ns.items }}
         - if:
             - condition: template
-              value_template: "{{ (restore_retry_set | length) > 0 }}"
+              value_template: "{{ tail_round | int(0) < (tail_rounds | int(0)) and (restore_mismatch_set | length) > 0 }}"
           then:
             - action: scene.turn_on
+              # A retry failure must not stop off-candidate confirmation or the final warning.
               continue_on_error: true
               target:
-                entity_id: "{{ restore_retry_scenes }}"
+                entity_id: "{{ restore_mismatch_scenes }}"
               data:
                 transition: 0
-  # Final check: one warning per already-on light still away from its pre-alert state. No notification.
-  - variables:
-      on_set: "{{ on_set | reject('is_state', 'off') | list }}"
-  - variables:
-      restore_failed_set: >-
-        {%- set ns = namespace(items=[]) -%}
-        {%- for entity in on_set -%}
-          {%- set st = states[entity] -%}
-          {%- if st is not none and st.state == 'on' -%}
-            {%- if entity in reuse_scenes -%}
-              {%- set fc = flash_color | list | map('int') | list -%}
-              {%- set fmax = (fc | max) | int(0) -%}
-              {%- set cm = state_attr(entity, 'color_mode') -%}
-              {%- set rgb = state_attr(entity, 'rgb_color') -%}
-              {%- set ns2 = namespace(look=false) -%}
-              {%- if fmax > 0 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
-                     and rgb is not none and (rgb | list | length) == 3 -%}
-                {%- set ns2.look = true -%}
-                {%- for i in [0, 1, 2] -%}
-                  {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
-                  {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
-                    {%- set ns2.look = false -%}
-                  {%- endif -%}
-                {%- endfor -%}
-              {%- endif -%}
-              {%- if ns2.look -%}
-                {%- set ns.items = ns.items + [entity] -%}
-              {%- endif -%}
-            {%- else -%}
-              {%- set fp = on_set_fp.get(entity, {}) -%}
-              {%- set cm = state_attr(entity, 'color_mode') -%}
-              {%- set ns2 = namespace(bad=false) -%}
-              {%- if fp.get('color_mode') is not none and cm != fp.get('color_mode') -%}
-                {%- set ns2.bad = true -%}
-              {%- endif -%}
-              {%- if fp.get('brightness') is not none -%}
-                {%- set lb = state_attr(entity, 'brightness') -%}
-                {%- if lb is none or ((lb | float(0) - fp.get('brightness') | float(0)) | abs) > 3 -%}
-                  {%- set ns2.bad = true -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if cm == 'color_temp' and fp.get('color_temp_kelvin') is not none -%}
-                {%- set lk = state_attr(entity, 'color_temp_kelvin') -%}
-                {%- if lk is none or ((lk | float(0) - fp.get('color_temp_kelvin') | float(0)) | abs) > 60 -%}
-                  {%- set ns2.bad = true -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww'] and fp.get('rgb_color') is not none -%}
-                {%- set lr = state_attr(entity, 'rgb_color') -%}
-                {%- if lr is none or (lr | list | length) != 3 -%}
-                  {%- set ns2.bad = true -%}
-                {%- else -%}
-                  {%- for i in [0, 1, 2] -%}
-                    {%- if ((((lr | list)[i] | float(0)) - ((fp.get('rgb_color') | list)[i] | float(0))) | abs) > 32 -%}
-                      {%- set ns2.bad = true -%}
-                    {%- endif -%}
-                  {%- endfor -%}
-                {%- endif -%}
-              {%- endif -%}
-              {%- if ns2.bad -%}
-                {%- set ns.items = ns.items + [entity] -%}
-              {%- endif -%}
-            {%- endif -%}
-          {%- endif -%}
-        {%- endfor -%}
-        {{ ns.items }}
-  - repeat:
-      for_each: "{{ restore_failed_set }}"
-      sequence:
-        - action: system_log.write
-          continue_on_error: true
-          data:
-            level: warning
-            message: >-
-              Light Flash Alert '{{ auto_entity_id }}': {{ repeat.item }} still differs
-              from its pre-alert state after {{ 1 + (confirm_off_retries | int(2)) }}
-              post-alert restore attempts; left as is.
+        - variables:
+            # Whether this pass sent a restore; only the pass before the final check matters.
+            tail_resent: "{{ tail_round | int(0) < (tail_rounds | int(0)) and (restore_mismatch_set | length) > 0 }}"
+
+        # Final pass: one warning per already-on light still away from its pre-alert
+        # state. No notification.
+        - if:
+            - condition: template
+              value_template: "{{ tail_round | int(0) == (tail_rounds | int(0)) }}"
+          then:
+            - repeat:
+                for_each: "{{ restore_mismatch_set }}"
+                sequence:
+                  - action: system_log.write
+                    continue_on_error: true
+                    data:
+                      level: warning
+                      message: >-
+                        Light Flash Alert '{{ auto_entity_id }}': {{ repeat.item }} still differs
+                        from its pre-alert state after up to {{ ([confirm_off_retries | int(2), 0] | max) + 2 }}
+                        restore sends; left as is.
