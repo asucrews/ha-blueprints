@@ -708,7 +708,7 @@ def check_r3():
             assert not any(light in alert_start for light in owners), (name, scene_entity)
 
 
-async def main_async(candidate_label, candidate, baseline):
+async def main_async(candidate_label, candidate, baseline, baseline_121):
     count = 0
     failures = []
 
@@ -744,7 +744,7 @@ async def main_async(candidate_label, candidate, baseline):
     await check("R12", case_r12(candidate, notes))
     await check("R13", case_r13(candidate, notes))
     await check("R14", case_r14(candidate, notes))
-    await check("R15", case_r15(candidate, baseline, notes))
+    await check("R15", case_r15(candidate, baseline_121, notes))
     for name, rig, start, created_start, initial_on, flash, snap_map in notes:
         note_run(name, rig, start, created_start, initial_on, flash, snap_map)
     try:
@@ -774,8 +774,10 @@ def main():
         candidate_label = str(SOURCE)
     baseline = subprocess.check_output(
         ["git", "-C", str(ROOT), "show", f"{BASELINE_REF}:{SOURCE}"], text=True)
+    baseline_121 = subprocess.check_output(
+        ["git", "-C", str(ROOT), "show", f"{BASELINE_121_REF}:{SOURCE}"], text=True)
     logging.basicConfig(level=logging.ERROR)
-    failures = asyncio.run(main_async(candidate_label, candidate, baseline))
+    failures = asyncio.run(main_async(candidate_label, candidate, baseline, baseline_121))
     if failures:
         print(f"FAILED: {', '.join(failures)}", flush=True)
         raise SystemExit(1)

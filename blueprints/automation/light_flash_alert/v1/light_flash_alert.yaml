@@ -61,17 +61,17 @@ blueprint:
       • Then runs one post-alert loop over the 1 s check, the confirm rounds,
         and a final check (confirm retries plus 2 passes, so 4 with defaults;
         0 retries leaves the 1 s check plus the final check). Every pass drops
-        on_set lights now 'off' and re-sends scene.turn_on (transition 0,
-        continue_on_error) to any on_set light that differs from its pre-alert
-        fingerprint (or still shows the alert colour when restored from a
-        reused scene). Confirm passes wait the confirm delay (default 2 s)
-        first and re-send light.turn_off (transition 0, continue_on_error) to
-        off-candidates currently 'off', or 'on' in a non-'color_temp' mode, to
-        recover any dropped off command without touching lights now on in
-        'color_temp'. The final check waits the confirm delay first only when
-        the previous pass re-sent a restore, then logs one system_log warning
-        per on_set light still differing from its pre-alert state. No
-        notification is sent.
+        on_set lights now 'off'. Passes before the final check re-send
+        scene.turn_on (transition 0, continue_on_error) to any on_set light
+        that differs from its pre-alert fingerprint (or still shows the alert
+        colour when restored from a reused scene). Confirm passes wait the
+        confirm delay (default 2 s) first and re-send light.turn_off
+        (transition 0, continue_on_error) to off-candidates currently 'off',
+        or 'on' in a non-'color_temp' mode, to recover any dropped off command
+        without touching lights now on in 'color_temp'. The final check waits
+        the confirm delay first only when the previous pass re-sent a restore,
+        then logs one system_log warning per on_set light still differing from
+        its pre-alert state. No notification is sent.
 
     FLASHING ALREADY-ON LIGHTS (v1.2.2)
       • Off by default (flash_lights_already_on: false behaves identically to
