@@ -5341,7 +5341,8 @@ async def main():
         r_ext_join.logbook,
     )
 
-    # 57c. Manual on with NO peer owner (empty, other thermostat, ho-only, unparsable, unavailable, non-mapping, own run_state) -> untouched
+    # 57c. Manual on with NO peer owner (empty, other thermostat, unparsable, unavailable, non-mapping, own run_state) -> untouched
+    # (the ho-only variant moved to peer-join case N2: hb#131 joins it after a bounded confirm)
     for no_owner_peers, peer_val in (
         ([], ""),
         ([RUN_STATE], {"h": [CLIMATE_A]}),
@@ -5354,7 +5355,6 @@ async def main():
         ([PEER_A], "true"),
         ([PEER_A], {"h": CLIMATE_A}),
         ([PEER_A], {"h": 42}),
-        ([PEER_A], {"h": [CLIMATE_B], "ho": [CLIMATE_A]}),
     ):
         r_manual_on = await run(
             text,
@@ -5396,7 +5396,7 @@ async def main():
     assert r_join_ext_over.record["h"] == [CLIMATE_A] and len(r_join_ext_over.logs) == 1 and CLIMATE_B in r_join_ext_over.logs[0]["message"], (
         r_join_ext_over.record, r_join_ext_over.logs,
     )
-    ok("CV-S6/S7/S9: peer-owned on joins h without command, manual on untouched, unparsable/ho/own-run_state ignored, 255-char checked")
+    ok("CV-S6/S7/S9: peer-owned on joins h without command, manual on untouched, unparsable/own-run_state ignored, 255-char checked")
 
     # 58. CV-S8 / CV-S9: stop with peer active skips reset; last stop resets; write-first-read-second; peer parse fail-safe toward reset
     now_ts = int(_real_now().timestamp())
@@ -5997,6 +5997,8 @@ async def main():
     assert r_fan_ext_only.stop == "{{ 'Extended' if rec_active else 'Started' }} ventilation ({{ start_reason }}).", r_fan_ext_only.stop
     ok("CV-S6/S12: empty hvac_peer_states preserves 1.3.0 behavior & record keys, and 2x50-char shared record <= 255")
 
+    await peer_join_cases(text, ok)
+
     await day_profile_cases(text, now_ts, ok)
 
     print(f"{count} scenario groups passed")
@@ -6016,10 +6018,979 @@ async def _day_only():
     print(f"{count} scenario groups passed")
 
 
+# 61. hb#131 / hb#132: shared-HVAC peer-join race + cooldown-0 guard.
+#
+# N-instance rig: every instance shares one thermostat (PJ_T); ordering comes
+# from asyncio.Event hooks in the service handlers, never sleeps. Each case is
+# its own async function so --peer-join-only can run them one by one against
+# any blueprint file. Fresh now per case. All entities are placeholders.
+PJ_RS_A = RUN_STATE
+PJ_RS_B = PEER_A
+PJ_RS_C = PEER_B
+PJ_THIS_A = THIS
+PJ_THIS_B = "automation.example_peer_a"
+PJ_THIS_C = "automation.example_peer_b"
+PJ_CO2_A = CO2
+PJ_CO2_B = "sensor.example_co2_b"
+PJ_CO2_C = "sensor.example_co2_c"
+PJ_T = CLIMATE_A
+
+
+def pj_cfg(rs, peer_rss, co2, *, in_window=True, day=False, fans=(), hvac_fans=None, **extra):
+    kw = dict(fans=list(fans), run_state=rs, hvac_peer_states=list(peer_rss), co2_sensor=co2)
+    if day:
+        kw.update(
+            co2_on_threshold=900,
+            co2_off_threshold=700,
+            day_profile_enabled=True,
+            day_co2_on_threshold=1000,
+            day_co2_on_for={"hours": 0, "minutes": 10, "seconds": 0},
+            day_co2_off_threshold=800,
+            day_co2_off_for={"hours": 0, "minutes": 5, "seconds": 0},
+            day_min_run={"hours": 0, "minutes": 10, "seconds": 0},
+            day_max_run={"hours": 0, "minutes": 30, "seconds": 0},
+            day_cooldown={"hours": 0, "minutes": 30, "seconds": 0},
+        )
+    kw.update(extra)
+    return full_inputs(in_window, hvac_fans=[PJ_T] if hvac_fans is None else hvac_fans, **kw)
+
+
+def pj_rec(*, h=(), ho=(), f=(), o=(), r="co2", s=0, a=0, u=0, n=0):
+    return {"f": list(f), "o": list(o), "h": list(h), "ho": list(ho), "r": r, "s": s, "a": a, "u": u, "n": n}
+
+
+def pj_is_prewrite(rs_stop, e, val):
+    try:
+        d = json.loads(val)
+    except ValueError:
+        return False
+    return e == rs_stop and d.get("h") == [] and PJ_T in (d.get("ho") or [])
+
+
+def pj_is_claim(starter_rss, e, val):
+    try:
+        d = json.loads(val)
+    except ValueError:
+        return False
+    return e in starter_rss and PJ_T in (d.get("h") or [])
+
+
+def pj_ev(env, name):
+    return env["events"].setdefault(name, asyncio.Event())
+
+
+async def pj_first_of(*aws):
+    tasks = [asyncio.ensure_future(a) for a in aws]
+    done, pend = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+    for p in pend:
+        p.cancel()
+
+
+def pj_hook_order(rs_stop, starters, hold_reset=False, extra=None):
+    """Starters render after the stopper's pre-write; claims land after its peer read.
+
+    starters: list of (key, rs, trig_id). Claims are held until the stopper
+    attempts its first reset (seen in the before-hook, so a skipped apply
+    still releases them). With hold_reset, the reset itself is held until every
+    starter reached its claim, so it lands while the joiner is waiting;
+    extra(env) runs just before the reset is applied.
+    """
+    starter_rss = [rs for _, rs, _ in starters]
+
+    def hook(kind, e, n, val, env):
+        if kind == "set_value_after" and pj_is_prewrite(rs_stop, e, val):
+            for key, rs, tid in starters:
+                env["spawn"](key, tid)
+            new_tasks = env["tasks"][-len(starters):]
+            env["pj_order_tasks"] = new_tasks
+
+            async def release():
+                async def one(rs, task):
+                    await pj_first_of(pj_ev(env, "pj_claim_" + rs).wait(), asyncio.shield(task))
+
+                await asyncio.gather(*[one(rs, t) for (_, rs, _), t in zip(starters, new_tasks)])
+
+            return release()
+        if kind == "set_value_before" and pj_is_claim(starter_rss, e, val):
+            pj_ev(env, "pj_claim_" + e).set()
+            return pj_ev(env, "a_reset_seen").wait()
+        if kind == "set_fan_mode_before" and val == "auto":
+            seen_ev = pj_ev(env, "a_reset_seen")
+            first = not seen_ev.is_set()
+            seen_ev.set()
+            if hold_reset and first:
+
+                async def wait_then():
+                    tasks = env.get("pj_order_tasks", [])
+                    names = ["pj_claim_" + rs for _, rs, _ in starters]
+                    await pj_first_of(*([pj_ev(env, nm).wait() for nm in names] + [asyncio.shield(t) for t in tasks]))
+                    for _ in range(20):
+                        await asyncio.sleep(0)
+                    if extra:
+                        extra(env)
+
+                return wait_then()
+        if kind == "set_value_after" and pj_is_claim(starter_rss, e, val):
+            pj_ev(env, "pj_claimed_" + e).set()
+        return None
+
+    return hook
+
+
+def pj_hook_order_y(rs_stop, starters):
+    """Starters render after the stopper's pre-write; the stopper is released
+    only after every starter's claim has landed, so it sees the claims and
+    skips its reset."""
+    starter_rss = [rs for _, rs, _ in starters]
+
+    def hook(kind, e, n, val, env):
+        if kind == "set_value_after" and pj_is_prewrite(rs_stop, e, val):
+            for key, rs, tid in starters:
+                env["spawn"](key, tid)
+            new_tasks = env["tasks"][-len(starters):]
+
+            async def release():
+                async def one(rs, task):
+                    await pj_first_of(pj_ev(env, "pj_claimed_" + rs).wait(), asyncio.shield(task))
+
+                await asyncio.gather(*[one(rs, t) for (_, rs, _), t in zip(starters, new_tasks)])
+
+            return release()
+        if kind == "set_value_after" and pj_is_claim(starter_rss, e, val):
+            pj_ev(env, "pj_claimed_" + e).set()
+        return None
+
+    return hook
+
+
+def pj_hook_stale(rs_b, trig_a):
+    """Starter renders before the stopper's pre-write; its claim lands only
+    after the stopper fully finished."""
+
+    def hook(kind, e, n, val, env):
+        if kind == "set_value_before" and e == rs_b and n == 1:
+            return env["dispatch"]("A", {"trigger": trig(trig_a)})
+        return None
+
+    return hook
+
+
+def pj_hook_p6b():
+    """P6b: two concurrent stoppers (A, C) + one starter (B), ordered by events.
+
+    Forced order (recorded in env["order"]):
+      pre_A -> spawn_C -> pre_C -> spawn_B -> attempt_1/attempt_2
+      -> claim_B -> release_1/release_2 -> resets apply.
+    - C is spawned from A's pre-write after-hook; B from the second
+      pre-write after-hook. Neither stopper reads a peer that is still
+      active (A and C list only B as peer, and B is idle until its claim),
+      so both reads deterministically decide "reset".
+    - Each stopper's first reset is applied only after B's claim write
+      lands (fixed blueprint) or B's run finishes claimless (1.5.0).
+    - B's claim write is held until both stoppers attempted their first
+      reset. The attempt follows the peer read in the same action run with
+      no awaits in between, so the claim lands after both reads. The
+      snapshot at claim time (fan still on, both ho listing the
+      thermostat) therefore matches what B's join check rendered: no
+      reset was applied before B rendered, because resets stay blocked
+      until the claim lands or B finishes.
+    No sleeps order anything; every wait is an asyncio.Event or a task.
+    The wait_for guards (30 s) only turn a real hang into a failure.
+    """
+
+    def hook(kind, e, n, val, env):
+        order = env.setdefault("order", [])
+        if kind == "set_value_after" and (
+            pj_is_prewrite(PJ_RS_A, e, val) or pj_is_prewrite(PJ_RS_C, e, val)
+        ):
+            if pj_is_prewrite(PJ_RS_A, e, val) and "pre_A" not in order:
+                order.append("pre_A")
+            if pj_is_prewrite(PJ_RS_C, e, val) and "pre_C" not in order:
+                order.append("pre_C")
+            # Record each spawn BEFORE calling env["spawn"]: the mock starts a
+            # spawned task eagerly inside that call, so a nested hook execution
+            # runs before this one resumes and must see the spawn as done.
+            if "pre_A" in order and "spawn_C" not in order:
+                order.append("spawn_C")
+                env["spawn"]("C", "run_end")
+            if "pre_A" in order and "pre_C" in order and "spawn_B" not in order:
+                order.append("spawn_B")
+                before = len(env["tasks"])
+                env["spawn"]("B", "cooldown_end")
+                env["pj_b_task"] = env["tasks"][before]
+                pj_ev(env, "b_spawned").set()
+            return None
+        if kind == "set_value_before" and pj_is_claim([PJ_RS_B], e, val):
+            if env.get("claim_gated"):
+                return None
+            env["claim_gated"] = True
+
+            async def wait_attempts():
+                await asyncio.wait_for(pj_ev(env, "attempt_1").wait(), 30)
+                await asyncio.wait_for(pj_ev(env, "attempt_2").wait(), 30)
+                env["claim_fan"] = env["hass"].states.get(PJ_T).attributes.get("fan_mode")
+                env["claim_ho"] = {
+                    rs: env["hass"].states.get(rs).state for rs in (PJ_RS_A, PJ_RS_C)
+                }
+                order.append("claim_before_B")
+
+            return wait_attempts()
+        if kind == "set_value_after" and pj_is_claim([PJ_RS_B], e, val):
+            pj_ev(env, "claim_seen").set()
+            if "claim_after_B" not in order:
+                order.append("claim_after_B")
+            return None
+        if kind == "set_fan_mode_before" and val == "auto":
+            tag = len([o for o in order if o.startswith("attempt_")]) + 1
+            order.append(f"attempt_{tag}")
+            pj_ev(env, f"attempt_{tag}").set()
+
+            async def wait_release(tag=tag):
+                await asyncio.wait_for(pj_ev(env, "b_spawned").wait(), 30)
+                await pj_first_of(
+                    pj_ev(env, "claim_seen").wait(),
+                    asyncio.shield(env["pj_b_task"]),
+                )
+                order.append(f"release_{tag}")
+
+            return wait_release()
+        return None
+
+    return hook
+
+
+def pj_extra_override(env):
+    env["hass"].states.async_set(OVERRIDE, "on", {})
+
+
+def pj_extra_blocker(env):
+    env["hass"].states.async_set(BLOCKER_A, "on", {})
+
+
+def pj_extra_circulate(env):
+    hass = env["hass"]
+    attrs = dict(hass.states.get(PJ_T).attributes)
+    attrs["fan_mode"] = "circulate"
+    hass.states.async_set(PJ_T, "heat", attrs)
+    env["skip_apply"] = True
+
+
+async def pj_world(text, *, instances, fan_mode="on", extra_states=None, first, second=None, rest=(), hook=None, settle=0.05):
+    """Run N blueprint instances sharing PJ_T with event-ordered hooks.
+
+    instances: list of dicts with key/cfg/rs/co2/co2val/this/rec.
+    Returns fan_mode, per-key records, service calls, logs, logbook and a
+    context-id -> instance-key owner map.
+    """
+    text = text.replace("verify_settle_s: 5", f"verify_settle_s: {settle}")
+    _clock[0] = (_real_now(dt_util.UTC), 0.0, time.monotonic())
+    with tempfile.TemporaryDirectory(prefix="co2-pj-") as config:
+        hass = core.HomeAssistant(config)
+        core._hass.hass = hass
+        hass.config.time_zone = "UTC"
+        loader.async_setup(hass)
+        await trigger_helper.async_setup(hass)
+        now = fake_now().timestamp()
+        st = base_states(co2="0")
+        st.pop(RUN_STATE)
+        st[PJ_T] = climate_state("heat", fan_mode)
+        for inst in instances:
+            st[inst["rs"]] = (json.dumps(inst["rec"], separators=(",", ":")), {"max": 255}, None)
+            st[inst["co2"]] = (str(inst["co2val"]), {"device_class": "carbon_dioxide", "unit_of_measurement": "ppm"}, None)
+            st[inst["this"]] = ("on", {"id": inst["key"]}, None)
+        for e, entry in (extra_states or {}).items():
+            st[e] = entry
+        for e, entry in st.items():
+            s, attrs, ctx = entry[:3]
+            ts = entry[3] if len(entry) > 3 and entry[3] is not None else now
+            hass.states.async_set(e, s, attrs, context=ctx, timestamp=ts)
+        await hass.async_block_till_done()
+
+        insts = {}
+        for inst in instances:
+            valid = expand(text, inst["cfg"])
+            actions = await async_validate_actions_config(hass, valid["actions"])
+            conds = await condition_helper.async_validate_conditions_config(hass, valid.get("conditions", []))
+            insts[inst["key"]] = dict(
+                valid=valid,
+                tv=valid["trigger_variables"].async_render(hass, {}, limited=True),
+                cond=await condition_helper.async_conditions_from_config(hass, conds, None, "co2-pj-" + inst["key"]),
+                script=Script(hass, actions, "co2-pj-" + inst["key"], "automation", script_mode=valid["mode"], max_runs=valid["max"]),
+                this=inst["this"],
+                triggers=await async_validate_trigger_config(hass, valid["triggers"]),
+            )
+        tasks = []
+        env = {"events": {}, "tasks": tasks, "hass": hass, "skip_apply": False}
+        owners = {}
+        calls = []
+        logs = []
+        logbook = []
+
+        async def dispatch(key, run_variables):
+            i = insts[key]
+            ctx = Context()
+            owners[ctx.id] = key
+            v = i["valid"]["variables"].async_render(hass, {**i["tv"], "this": hass.states.get(i["this"]), **run_variables})
+            if not i["cond"](v):
+                return "cond-fail"
+            script_mod.script_stack_cv.set([])
+            await i["script"].async_run(v, ctx)
+            return "ok"
+
+        counts = {}
+
+        async def set_value(call):
+            val = str(call.data["value"])
+            e = call.data["entity_id"]
+            e = e if isinstance(e, str) else e[0]
+            counts[e] = counts.get(e, 0) + 1
+            act = hook("set_value_before", e, counts[e], val, env) if hook else None
+            if act:
+                await act
+            calls.append(("input_text.set_value", e, val, call.context.id))
+            s0 = hass.states.get(e)
+            hass.states.async_set(e, val, s0.attributes if s0 else {}, context=call.context)
+            act = hook("set_value_after", e, counts[e], val, env) if hook else None
+            if act:
+                await act
+
+        async def set_fan_mode(call):
+            fm = str(call.data["fan_mode"])
+            e = call.data["entity_id"]
+            e = e if isinstance(e, str) else e[0]
+            calls.append(("climate.set_fan_mode", e, fm, call.context.id))
+            act = hook("set_fan_mode_before", e, 0, fm, env) if hook else None
+            if act:
+                await act
+            if env["skip_apply"]:
+                return
+            s0 = hass.states.get(e)
+            attrs = dict(s0.attributes)
+            attrs["fan_mode"] = fm
+            hass.states.async_set(e, s0.state if s0 else "heat", attrs, context=call.context)
+            pj_ev(env, "fan_" + fm).set()
+
+        async def noop(call):
+            pass
+
+        async def sys_log(call):
+            logs.append(dict(call.data))
+
+        async def lb_log(call):
+            logbook.append(dict(call.data))
+
+        hass.services.async_register("input_text", "set_value", set_value)
+        hass.services.async_register("climate", "set_fan_mode", set_fan_mode)
+        hass.services.async_register("system_log", "write", sys_log)
+        hass.services.async_register("logbook", "log", lb_log)
+        hass.services.async_register("homeassistant", "turn_on", noop)
+        hass.services.async_register("homeassistant", "turn_off", noop)
+
+        unsubs = []
+        for inst in instances:
+            key = inst["key"]
+
+            async def on_trig(run_variables, context=None, key=key):
+                if run_variables.get("trigger", {}).get("id") == "hvac_fan_change":
+                    tasks.append(hass.async_create_task(dispatch(key, run_variables)))
+
+            unsubs.append(await async_initialize_triggers(
+                hass, insts[key]["triggers"], on_trig, "automation", "co2-pj-trig-" + key, lambda *a, **kw: None,
+                variables=insts[key]["tv"]))
+        try:
+            def spawn(key, tid):
+                tasks.append(hass.async_create_task(dispatch(key, {"trigger": trig(tid)})))
+
+            env["spawn"] = spawn
+            env["dispatch"] = dispatch
+            await dispatch(first[0], {"trigger": trig(first[1])})
+            if second:
+                await dispatch(second[0], {"trigger": trig(second[1])})
+            for key, tid in rest:
+                await dispatch(key, {"trigger": trig(tid)})
+            for _ in range(12):
+                if tasks:
+                    pending = list(tasks)
+                    tasks.clear()
+                    await asyncio.gather(*pending)
+                await hass.async_block_till_done()
+            recs = {}
+            for inst in instances:
+                raw = hass.states.get(inst["rs"]).state or "{}"
+                try:
+                    recs[inst["key"]] = json.loads(raw) if raw.startswith("{") else {}
+                except ValueError:
+                    recs[inst["key"]] = {}
+            return {
+                "fan_mode": hass.states.get(PJ_T).attributes["fan_mode"],
+                "recs": recs,
+                "calls": calls,
+                "logs": logs,
+                "logbook": logbook,
+                "owners": owners,
+                "order": list(env.get("order", [])),
+                "claim_fan": env.get("claim_fan"),
+                "claim_ho": dict(env.get("claim_ho", {})),
+            }
+        finally:
+            for u in unsubs:
+                if u:
+                    u()
+            _clock[0] = None
+            for i in insts.values():
+                await i["script"].async_stop()
+            await hass.async_stop()
+
+
+def pj_sends(out, key, mode):
+    return [c for c in out["calls"] if c[0] == "climate.set_fan_mode" and c[2] == mode and out["owners"].get(c[3]) == key]
+
+
+def pj_writes(out, rs):
+    return [c for c in out["calls"] if c[0] == "input_text.set_value" and c[1] == rs]
+
+
+def pj_info_logs(out):
+    return [log for log in out["logs"] if log.get("level") == "info"]
+
+
+async def pj_p1(text):
+    """P1 (C1x): run_end A + cooldown_end B, claim lands after A's peer read."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")]),
+    )
+    ra, rb = out["recs"]["A"], out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert ra["h"] == [] and ra["ho"] == [], ra
+    assert len(pj_sends(out, "A", "auto")) == 1 and len(pj_sends(out, "B", "on")) == 1, out["calls"]
+
+
+async def pj_p2(text):
+    """P2 (C1y): claim lands before A's peer read; A skips the reset."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order_y(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")]),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert [c for c in out["calls"] if c[0] == "climate.set_fan_mode"] == [], out["calls"]
+    assert len(pj_info_logs(out)) == 1, out["logs"]
+
+
+async def pj_p3(text):
+    """P3 (C3): day profile window_end boundary; A day stop + B start."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1200, a=now - 1200, u=now + 3000)
+    rec_b = pj_rec(s=now - 9000, a=now - 9000, u=now - 7000, n=now - 6000)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A, day=True, in_window=False), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B, day=True, in_window=False), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "window_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "window_end")]),
+    )
+    ra, rb = out["recs"]["A"], out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert ra["h"] == [] and ra["ho"] == [], ra
+    assert len(pj_sends(out, "A", "auto")) == 1 and len(pj_sends(out, "B", "on")) == 1, out["calls"]
+
+
+async def pj_p4(text):
+    """P4 (C2): stale read; B rendered before A's pre-write, claim lands after A's stop."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("B", "cooldown_end"),
+        hook=pj_hook_stale(PJ_RS_B, "run_end"),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert not any("Stopped (external HVAC fan change" in e.get("message", "") for e in out["logbook"]), out["logbook"]
+    assert len(pj_sends(out, "A", "auto")) == 1 and len(pj_sends(out, "B", "on")) == 1, out["calls"]
+
+
+async def pj_p5(text):
+    """P5 (C4): thermostat lag; A's reset lands while B is waiting."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")], hold_reset=True),
+    )
+    ra, rb = out["recs"]["A"], out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert ra["ho"] == [], ra
+    assert 1 <= len(pj_sends(out, "A", "auto")) <= 2 and 1 <= len(pj_sends(out, "B", "on")) <= 2, out["calls"]
+
+
+async def pj_p6(text):
+    """P6: A stops; B and C start in P1 order; both end owning."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    rec_c = pj_rec(s=now - 5000, a=now - 5000, u=now - 2300, n=now - 6)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B, PJ_RS_C], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+            dict(key="C", cfg=pj_cfg(PJ_RS_C, [PJ_RS_A], PJ_CO2_C), rs=PJ_RS_C, co2=PJ_CO2_C, co2val=1150, this=PJ_THIS_C, rec=rec_c),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end"), ("C", PJ_RS_C, "cooldown_end")]),
+    )
+    ra, rb, rc = out["recs"]["A"], out["recs"]["B"], out["recs"]["C"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert rc["h"] == [PJ_T] and rc["n"] == rec_c["n"], rc
+    assert ra["h"] == [] and ra["ho"] == [], ra
+    assert len(pj_sends(out, "A", "auto")) == 1, out["calls"]
+    assert len(pj_sends(out, "B", "on")) == 1 and len(pj_sends(out, "C", "on")) <= 1, out["calls"]
+
+
+async def pj_p6b(text):
+    """P6b: A and C stop concurrently while B starts; B ends owning with on.
+
+    Truly concurrent: A is dispatched, C is spawned from A's pre-write and
+    B from the second pre-write (pj_hook_p6b). B's claim write lands only
+    after both stoppers read peers' h (gated on both reset attempts); the
+    resets are applied only after the claim lands. On 1.5.0 B never claims
+    (no peer h, ho ignored), so the fan ends at off_mode and this fails.
+    """
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_c = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="C", cfg=pj_cfg(PJ_RS_C, [PJ_RS_B], PJ_CO2_C), rs=PJ_RS_C, co2=PJ_CO2_C, co2val=700, this=PJ_THIS_C, rec=rec_c),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A, PJ_RS_C], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_p6b(),
+    )
+    ra, rb, rc = out["recs"]["A"], out["recs"]["B"], out["recs"]["C"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert ra["h"] == [] and ra["ho"] == [], ra
+    assert rc["h"] == [] and rc["ho"] == [], rc
+    assert len(pj_sends(out, "A", "auto")) == 1 and len(pj_sends(out, "C", "auto")) == 1, out["calls"]
+    assert 1 <= len(pj_sends(out, "B", "on")) <= 2, out["calls"]
+    order = out["order"]
+    assert order.index("pre_A") < order.index("spawn_C") < order.index("pre_C") < order.index("spawn_B"), order
+    assert order.index("attempt_1") < order.index("claim_after_B"), order
+    assert order.index("attempt_2") < order.index("claim_after_B"), order
+    assert order.index("claim_after_B") < order.index("release_1"), order
+    assert order.index("claim_after_B") < order.index("release_2"), order
+    assert out["claim_fan"] == "on", out
+    for rs in (PJ_RS_A, PJ_RS_C):
+        assert PJ_T in json.loads(out["claim_ho"][rs]).get("ho", []), out["claim_ho"]
+
+
+async def pj_p6b_seq(text):
+    """P6b-seq (guard): B claims first, then each stopper sees it and skips."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_c = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="C", cfg=pj_cfg(PJ_RS_C, [PJ_RS_B], PJ_CO2_C), rs=PJ_RS_C, co2=PJ_CO2_C, co2val=700, this=PJ_THIS_C, rec=rec_c),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A, PJ_RS_C], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("B", "cooldown_end"),
+        rest=[("A", "run_end"), ("C", "run_end")],
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], rb
+    assert [c for c in out["calls"] if c[0] == "climate.set_fan_mode"] == [], out["calls"]
+
+
+async def pj_p7(text):
+    """P7: B start trigger co2_high_day (day) and co2_high (night) inside A's stop."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    for day, b_trig in ((True, "co2_high_day"), (False, "co2_high")):
+        out = await pj_world(
+            text,
+            instances=[
+                dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A, day=day, in_window=not day), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+                dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B, day=day, in_window=not day), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+            ],
+            first=("A", "run_end"),
+            hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, b_trig)]),
+        )
+        ra, rb = out["recs"]["A"], out["recs"]["B"]
+        assert out["fan_mode"] == "on", (day, out["fan_mode"])
+        assert rb["h"] == [PJ_T] and rb["n"] == rec_b["n"], (day, rb)
+        assert ra["h"] == [] and ra["ho"] == [], (day, ra)
+        assert len(pj_sends(out, "A", "auto")) == 1 and len(pj_sends(out, "B", "on")) == 1, (day, out["calls"])
+
+
+async def pj_n1(text):
+    """N1 (guard): manual on with no peer h/ho is untouched, no record write."""
+    r = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T], hvac_peer_states=[PJ_RS_B]),
+        trig("co2_high", PJ_CO2_A),
+        states=base_states(
+            co2="1150",
+            run_state="",
+            **{PJ_T: climate_state("heat", "on"), PJ_RS_B: ("", {"max": 255}, None)},
+        ),
+    )
+    assert r.calls == [] and r.final_attrs[PJ_T]["fan_mode"] == "on", (r.calls, r.final_attrs)
+    assert r.finals[PJ_RS_B] == "" and r.finals[RUN_STATE] == "", (r.finals.get(PJ_RS_B), r.finals.get(RUN_STATE))
+
+
+async def pj_n2(text):
+    """N2: peer ho-only, fan on, peer idle -> B joins after the bounded wait, no command; B's run_end resets it."""
+    now = int(_real_now().timestamp())
+    peer_ho = pj_rec(ho=[PJ_T], s=now - 2000, a=now - 2000, u=now - 200, n=now + 1600)
+    r = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T], hvac_peer_states=[PJ_RS_B]),
+        trig("co2_high", CO2),
+        states=base_states(
+            co2="1150",
+            **{PJ_T: climate_state("heat", "on"), PJ_RS_B: (json.dumps(peer_ho, separators=(",", ":")), {"max": 255}, None)},
+        ),
+    )
+    assert r.record is not None and r.record["h"] == [PJ_T], (r.record, r.calls)
+    assert sends(r, PJ_T, "climate.set_fan_mode") == 0, r.calls
+    assert len(r.logbook) == 1 and "Started" in r.logbook[0]["message"] and PJ_T in r.logbook[0]["message"], r.logbook
+    r_end = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T], hvac_peer_states=[PJ_RS_B]),
+        trig("run_end"),
+        states=base_states(
+            co2="900",
+            run_state={**r.record, "u": now - 5},
+            **{PJ_T: climate_state("heat", "on"), PJ_RS_B: (json.dumps(peer_ho, separators=(",", ":")), {"max": 255}, None)},
+        ),
+    )
+    assert r_end.final_attrs[PJ_T]["fan_mode"] == "auto", r_end.final_attrs
+    assert r_end.record["h"] == [] and r_end.record["ho"] == [], r_end.record
+    assert sends(r_end, PJ_T, "climate.set_fan_mode") == 1, r_end.calls
+
+
+async def pj_n3(text):
+    """N3 (guard): override turns on during the wait -> no on send, record restored, fan stays off."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")], hold_reset=True, extra=pj_extra_override),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "auto", out["fan_mode"]
+    assert rb["h"] == [] and rb["s"] == rec_b["s"] and rb["a"] == rec_b["a"] and rb["u"] == rec_b["u"] and rb["n"] == rec_b["n"], rb
+    assert rb["o"] == rec_b["o"] and rb["ho"] == rec_b["ho"], rb
+    assert [c for c in out["calls"] if c[0] == "climate.set_fan_mode" and c[2] == "on"] == [], out["calls"]
+    assert len(pj_info_logs(out)) == 1, out["logs"]
+    assert not any("Started" in e.get("message", "") for e in out["logbook"]), out["logbook"]
+
+
+async def pj_n4(text):
+    """N4 (guard): person sets a third mode during the wait -> B drops it, record restored, mode untouched."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")], hold_reset=True, extra=pj_extra_circulate),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "circulate", out["fan_mode"]
+    assert rb["h"] == [] and rb["s"] == rec_b["s"] and rb["a"] == rec_b["a"] and rb["u"] == rec_b["u"] and rb["n"] == rec_b["n"], rb
+    assert [c for c in out["calls"] if c[0] == "climate.set_fan_mode" and c[2] == "on"] == [], out["calls"]
+    assert len(pj_sends(out, "A", "auto")) == 1, out["calls"]
+
+
+async def pj_n5(text):
+    """N5 (guard): blocker turns on during the wait -> as N3."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 5)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=1100, this=PJ_THIS_B, rec=rec_b),
+        ],
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "cooldown_end")], hold_reset=True, extra=pj_extra_blocker),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "auto", out["fan_mode"]
+    assert rb["h"] == [] and rb["s"] == rec_b["s"] and rb["a"] == rec_b["a"] and rb["u"] == rec_b["u"] and rb["n"] == rec_b["n"], rb
+    assert rb["o"] == rec_b["o"] and rb["ho"] == rec_b["ho"], rb
+    assert [c for c in out["calls"] if c[0] == "climate.set_fan_mode" and c[2] == "on"] == [], out["calls"]
+    assert len(pj_info_logs(out)) == 1, out["logs"]
+
+
+async def pj_n6(text):
+    """N6 (guard): hvac_peer_states [] -> no confirm step; write count and calls identical to 1.5.0."""
+    now = int(_real_now().timestamp())
+    # Plain HVAC start with no peers: one claim write, one on command.
+    r_start = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T], hvac_peer_states=[]),
+        trig("co2_high", CO2),
+        states=base_states(co2="1150", **{PJ_T: climate_state("heat", "auto")}),
+    )
+    assert r_start.record is not None and r_start.record["h"] == [PJ_T], (r_start.record, r_start.calls)
+    assert len([c for c in r_start.calls if c[0] == "input_text.set_value"]) == 1, r_start.calls
+    assert sends(r_start, PJ_T, "climate.set_fan_mode") == 1, r_start.calls
+    # Peer-h join with no ho candidate: claim write only, no command, no confirm rewrite.
+    r_join = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T], hvac_peer_states=[PJ_RS_B]),
+        trig("co2_high", CO2),
+        states=base_states(
+            co2="1150",
+            **{PJ_T: climate_state("heat", "on"), PJ_RS_B: (json.dumps(pj_rec(h=[PJ_T], s=now - 300, a=now - 300, u=now + 1500), separators=(",", ":")), {"max": 255}, None)},
+        ),
+    )
+    assert r_join.record is not None and r_join.record["h"] == [PJ_T], (r_join.record, r_join.calls)
+    assert len([c for c in r_join.calls if c[0] == "input_text.set_value"]) == 1, r_join.calls
+    assert sends(r_join, PJ_T, "climate.set_fan_mode") == 0, r_join.calls
+
+
+async def pj_n7(text):
+    """N7: extend path; an active sched run with exhaust fans joins a peer-ho thermostat."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(f=[FAN_A], r="sched", s=now - 600, a=now - 600, u=now + 1200)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B, fans=[FAN_A]), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=900, this=PJ_THIS_B, rec=rec_b),
+        ],
+        fan_mode="on",
+        extra_states={FAN_A: ("on", {}, None)},
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "schedule")]),
+    )
+    ra, rb = out["recs"]["A"], out["recs"]["B"]
+    assert out["fan_mode"] == "on", out["fan_mode"]
+    assert rb["f"] == [FAN_A] and rb["h"] == [PJ_T], rb
+    assert ra["h"] == [] and ra["ho"] == [], ra
+    assert len(pj_sends(out, "B", "on")) == 1, out["calls"]
+
+
+async def pj_n7_drop(text):
+    """N7 drop case: the join drops but the run stays active (no idle rewrite)."""
+    now = int(_real_now().timestamp())
+    rec_a = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    rec_b = pj_rec(f=[FAN_A], r="sched", s=now - 600, a=now - 600, u=now + 1200)
+    out = await pj_world(
+        text,
+        instances=[
+            dict(key="A", cfg=pj_cfg(PJ_RS_A, [PJ_RS_B], PJ_CO2_A), rs=PJ_RS_A, co2=PJ_CO2_A, co2val=750, this=PJ_THIS_A, rec=rec_a),
+            dict(key="B", cfg=pj_cfg(PJ_RS_B, [PJ_RS_A], PJ_CO2_B, fans=[FAN_A]), rs=PJ_RS_B, co2=PJ_CO2_B, co2val=900, this=PJ_THIS_B, rec=rec_b),
+        ],
+        fan_mode="on",
+        extra_states={FAN_A: ("on", {}, None)},
+        first=("A", "run_end"),
+        hook=pj_hook_order(PJ_RS_A, [("B", PJ_RS_B, "schedule")], hold_reset=True, extra=pj_extra_circulate),
+    )
+    rb = out["recs"]["B"]
+    assert out["fan_mode"] == "circulate", out["fan_mode"]
+    assert rb["f"] == [FAN_A] and rb["h"] == [] and rb["r"] == "sched", rb
+    assert not any("abandoned" in log.get("message", "") for log in out["logs"]), out["logs"]
+
+
+async def pj_z1(text):
+    """Z1: cooldown 0; run_end with CO2 high, then cooldown_end -> no start."""
+    now = int(_real_now().timestamp())
+    cfg0 = full_inputs(in_window=True, hvac_fans=[CLIMATE_A], cooldown={"hours": 0, "minutes": 0, "seconds": 0})
+    rec_run = pj_rec(h=[PJ_T], s=now - 1900, a=now - 1900, u=now - 5)
+    r_end = await run(
+        text,
+        cfg0,
+        trig("run_end"),
+        states=base_states(co2="1100", run_state=rec_run, **{PJ_T: climate_state("heat", "on")}),
+    )
+    assert r_end.final_attrs[PJ_T]["fan_mode"] == "auto", r_end.final_attrs
+    assert r_end.record["h"] == [] and now <= r_end.record["n"] <= now + 600, r_end.record
+    r_cd = await run(
+        text,
+        cfg0,
+        trig("cooldown_end"),
+        states=base_states(co2="1100", run_state=r_end.record, **{PJ_T: climate_state("heat", "auto")}),
+    )
+    assert r_cd.calls == [] and r_cd.record["h"] == [], (r_cd.calls, r_cd.record)
+    assert r_cd.logbook == [], r_cd.logbook
+
+
+async def pj_z2(text):
+    """Z2 (guard): 30 min cooldown with expired n; cooldown_end starts."""
+    now = int(_real_now().timestamp())
+    rec_idle = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 3600)
+    r = await run(
+        text,
+        hvac_inputs(in_window=True, hvac_fans=[PJ_T]),
+        trig("cooldown_end"),
+        states=base_states(co2="1100", run_state=rec_idle, **{PJ_T: climate_state("heat", "auto")}),
+    )
+    assert r.record is not None and r.record["h"] == [PJ_T], (r.record, r.calls)
+    assert sends(r, PJ_T, "climate.set_fan_mode") == 1, r.calls
+
+
+async def pj_z3(text):
+    """Z3: day profile; day_cooldown 0 blocks cooldown_end by day, night cooldown allows it at night."""
+    now = int(_real_now().timestamp())
+    rec_idle = pj_rec(s=now - 4000, a=now - 4000, u=now - 2200, n=now - 3600)
+    day_cfg = full_inputs(
+        in_window=False,
+        hvac_fans=[PJ_T],
+        co2_on_threshold=900,
+        co2_off_threshold=700,
+        day_profile_enabled=True,
+        day_co2_on_threshold=1000,
+        day_co2_on_for={"hours": 0, "minutes": 10, "seconds": 0},
+        day_co2_off_threshold=800,
+        day_co2_off_for={"hours": 0, "minutes": 5, "seconds": 0},
+        day_min_run={"hours": 0, "minutes": 10, "seconds": 0},
+        day_max_run={"hours": 0, "minutes": 30, "seconds": 0},
+        day_cooldown={"hours": 0, "minutes": 0, "seconds": 0},
+    )
+    r_day = await run(
+        text,
+        day_cfg,
+        trig("cooldown_end"),
+        states=base_states(co2="1100", run_state=rec_idle, **{PJ_T: climate_state("heat", "auto")}),
+    )
+    assert r_day.calls == [] and r_day.record["h"] == [], (r_day.calls, r_day.record)
+    night_cfg = full_inputs(
+        in_window=True,
+        hvac_fans=[PJ_T],
+        co2_on_threshold=900,
+        co2_off_threshold=700,
+        day_profile_enabled=True,
+        day_co2_on_threshold=1000,
+        day_co2_on_for={"hours": 0, "minutes": 10, "seconds": 0},
+        day_co2_off_threshold=800,
+        day_co2_off_for={"hours": 0, "minutes": 5, "seconds": 0},
+        day_min_run={"hours": 0, "minutes": 10, "seconds": 0},
+        day_max_run={"hours": 0, "minutes": 30, "seconds": 0},
+        day_cooldown={"hours": 0, "minutes": 0, "seconds": 0},
+    )
+    r_night = await run(
+        text,
+        night_cfg,
+        trig("cooldown_end"),
+        states=base_states(co2="1100", run_state=rec_idle, **{PJ_T: climate_state("heat", "auto")}),
+    )
+    assert r_night.record is not None and r_night.record["h"] == [PJ_T], (r_night.record, r_night.calls)
+
+
+PJ_CASES = [
+    ("P1 run_end+cooldown_end claim-after-read joins and commands on", pj_p1),
+    ("P2 claim-before-read skips reset, no commands, joined", pj_p2),
+    ("P3 day window_end boundary joins and commands on", pj_p3),
+    ("P4 stale read ends owning with on, no external-Stopped, no cooldown", pj_p4),
+    ("P5 thermostat lag ends owning with on, bounded commands", pj_p5),
+    ("P6 three rooms: two starters both end owning", pj_p6),
+    ("P6b two stoppers: starter ends owning with on", pj_p6b),
+    ("P6b-seq guard: claim-then-stoppers, starter ends owning", pj_p6b_seq),
+    ("P7 co2_high_day and co2_high inside stop join and command on", pj_p7),
+    ("N1 manual on untouched, no record write", pj_n1),
+    ("N2 peer ho-only joins after bounded wait, run_end resets", pj_n2),
+    ("N3 override during wait abandons start, record restored", pj_n3),
+    ("N4 third mode during wait drops claim, record restored", pj_n4),
+    ("N5 blocker during wait abandons start, record restored", pj_n5),
+    ("N6 empty peers: write count and calls as 1.5.0", pj_n6),
+    ("N7 extend with exhaust fans joins peer-ho thermostat", pj_n7),
+    ("N7 drop case keeps the run active", pj_n7_drop),
+    ("Z1 cooldown 0: cooldown_end never starts", pj_z1),
+    ("Z2 30min cooldown expired: cooldown_end starts", pj_z2),
+    ("Z3 day cooldown 0 blocks by day, night cooldown starts at night", pj_z3),
+]
+
+
+async def peer_join_cases(text, ok):
+    for name, fn in PJ_CASES:
+        await fn(text)
+        ok("peer-join " + name)
+
+
+async def peer_join_only_main(text):
+    failed = 0
+    for name, fn in PJ_CASES:
+        try:
+            await fn(text)
+        except (AssertionError, Exception) as e:
+            failed += 1
+            print(f"FAIL {name}: {type(e).__name__}: {str(e)[:400]}", flush=True)
+        else:
+            print(f"PASS {name}", flush=True)
+    print(f"{len(PJ_CASES) - failed}/{len(PJ_CASES)} peer-join cases passed")
+    return failed
+
+
 if __name__ == "__main__":
     import sys
 
     if len(sys.argv) > 1 and sys.argv[1] == "day":
         asyncio.run(_day_only())
+    elif len(sys.argv) > 1 and sys.argv[1] == "--peer-join-only":
+        bp = Path(sys.argv[sys.argv.index("--blueprint") + 1]) if "--blueprint" in sys.argv else ROOT / SOURCE
+        raise SystemExit(asyncio.run(peer_join_only_main(bp.read_text())))
     else:
         asyncio.run(main())
