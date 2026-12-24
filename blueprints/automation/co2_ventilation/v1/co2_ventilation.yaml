@@ -4,9 +4,9 @@ blueprint:
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/co2_ventilation/v1/co2_ventilation.yaml
   author: asucrews
-  name: CO2 Ventilation (1.5.0)
+  name: CO2 Ventilation (1.5.1)
   description: |
-    Version: 1.5.0 — see CHANGELOG_co2_ventilation.md for full version history.
+    Version: 1.5.1 — see CHANGELOG_co2_ventilation.md for full version history.
 
     Runs one or more exhaust fans and/or thermostat / HVAC fans when room CO2
     rises above a threshold during a sleep window, on an optional daily
@@ -228,7 +228,7 @@ blueprint:
          runs still finish normally. Reconciles when the last blocker clears.
       3. Extra Conditions → optional user conditions checked before starting.
 
-    KNOWN LIMITS (v1.5.0)
+    KNOWN LIMITS (v1.5.1)
       • Home Assistant `input_text` helpers are limited to 255 characters (or
         the helper's `max` attribute, whichever is smaller), which holds roughly
         4 entity IDs depending on entity ID length (less when pending-off `o` /
