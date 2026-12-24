@@ -343,7 +343,7 @@ async def case_r1(candidate, notes):
     notes.append(("R1", rig, start, created_start, {ON_LIGHT: ("on", PRE_ATTRS)},
                   expected_flash(inputs, ""), snap_map_for(inputs)))
     assert_final_pre(rig, ON_LIGHT, "R1")
-    assert len(scene_calls_for(rig, sid, start)) <= 4, ("R1 retry bound", rig.calls[start:])
+    assert len(scene_calls_for(rig, sid, start)) == 4, ("R1 one retry at the 1 s check", rig.calls[start:])
     assert rig.syslogs == [], ("R1 no warning", rig.syslogs)
     assert final_on_state(rig, OFF_LIGHT)[0] == "off", "R1 candidate off"
 
@@ -506,6 +506,7 @@ async def case_r9(candidate, notes):
             assert (state, attrs) == ("on", expect), (tag, state, attrs)
         else:
             assert (state, attrs) == ("on", expect), (tag, state, attrs)
+            assert len(scene_calls_for(rig, sid, start)) == 3, (tag, "no retry restore", rig.calls[start:])
         assert rig.syslogs == [], (tag, rig.syslogs)
         assert final_on_state(rig, OFF_LIGHT)[0] == "off", (tag, "candidate off")
 
@@ -556,6 +557,32 @@ async def case_r11(candidate, notes):
     assert rig.syslogs == [], ("R11 no warning", rig.syslogs)
 
 
+async def case_r12(candidate, notes):
+    inputs = base_inputs()
+    rig, valid, variables = await make_rig(candidate, inputs, base_initial())
+    ALL_RIGS.append(rig)
+    sid = scene_entity_for(ON_LIGHT)
+    created_start = len(rig.created)
+    start = len(rig.calls)
+    new_attrs = {"color_mode": "color_temp", "brightness": 200, "color_temp_kelvin": 4000}
+
+    async def off_then_on(rig):
+        while len(scene_calls_for(rig, sid, start)) < 3:
+            await asyncio.sleep(0.05)
+        rig.hass.states.async_set(ON_LIGHT, "off", {})
+        # Past the 1 s check, back on with a new state before the first confirm round.
+        await asyncio.sleep(1.5)
+        rig.hass.states.async_set(ON_LIGHT, "on", dict(new_attrs))
+
+    await run_once(rig, valid, variables, mutate=off_then_on)
+    notes.append(("R12", rig, start, created_start, {ON_LIGHT: ("on", PRE_ATTRS)},
+                  expected_flash(inputs, ""), snap_map_for(inputs)))
+    state, attrs = final_on_state(rig, ON_LIGHT)
+    assert (state, attrs) == ("on", new_attrs), ("R12 new on state kept", state, attrs)
+    assert len(scene_calls_for(rig, sid, start)) == 3, ("R12 no tail restore", rig.calls[start:])
+    assert rig.syslogs == [], ("R12 no warning", rig.syslogs)
+
+
 def check_r3():
     """No scene.create ever targets a light that started the run in the alert colour."""
     for name, created, snap_map, alert_start, _flash in R3_NOTES:
@@ -597,6 +624,7 @@ async def main_async(candidate_label, candidate, baseline):
     await check("R9", case_r9(candidate, notes))
     await check("R10", case_r10(candidate, notes))
     await check("R11", case_r11(candidate, notes))
+    await check("R12", case_r12(candidate, notes))
     for name, rig, start, created_start, initial_on, flash, snap_map in notes:
         note_run(name, rig, start, created_start, initial_on, flash, snap_map)
     try:

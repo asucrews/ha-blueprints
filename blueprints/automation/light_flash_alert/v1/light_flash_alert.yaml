@@ -659,7 +659,11 @@ actions:
           transition: 0
 
   # Re-send restores for already-on lights whose dropped restore left them away from their
-  # pre-alert state. Lights turned off stay off and are never restored.
+  # pre-alert state. A light turned off during the tail stays dropped: remove it from on_set
+  # at each tail check so a later on state (motion, person) is never overwritten by a stale
+  # restore. The drop persists because on_set is reassigned.
+  - variables:
+      on_set: "{{ on_set | reject('is_state', 'off') | list }}"
   - variables:
       restore_retry_set: >-
         {%- set ns = namespace(items=[]) -%}
@@ -765,6 +769,9 @@ actions:
               data:
                 transition: 0
         # Beside the off confirmation, re-check already-on restores on the same schedule.
+        # Drop lights turned off since the last check; the drop persists for later rounds.
+        - variables:
+            on_set: "{{ on_set | reject('is_state', 'off') | list }}"
         - variables:
             restore_retry_set: >-
               {%- set ns = namespace(items=[]) -%}
@@ -846,6 +853,8 @@ actions:
               data:
                 transition: 0
   # Final check: one warning per already-on light still away from its pre-alert state. No notification.
+  - variables:
+      on_set: "{{ on_set | reject('is_state', 'off') | list }}"
   - variables:
       restore_failed_set: >-
         {%- set ns = namespace(items=[]) -%}
