@@ -330,6 +330,39 @@ actions:
         {%- else -%}
           {}
         {%- endif -%}
+      # last_updated moves on attribute reports too, so the fingerprint below equals what the scene captures.
+      on_set_last_updated: >-
+        {%- if flash_already_on -%}
+          {%- set ns = namespace(map={}) -%}
+          {%- for entity in (available_lights | reject('in', candidates) | list) -%}
+            {%- set st = states[entity] -%}
+            {%- if st is not none and st.state == 'on' and st.last_updated is defined and st.last_updated is not none -%}
+              {%- set ns.map = ns.map | combine({entity: st.last_updated.isoformat()}) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.map }}
+        {%- else -%}
+          {}
+        {%- endif -%}
+      # Pre-alert fingerprint per on_set light for the post-restore verify. Missing
+      # attributes stay None and skip that test in the mismatch check.
+      on_set_fp: >-
+        {%- if flash_already_on -%}
+          {%- set ns = namespace(map={}) -%}
+          {%- for entity in (available_lights | reject('in', candidates) | list) -%}
+            {%- set st = states[entity] -%}
+            {%- if st is not none and st.state == 'on' -%}
+              {%- set ns.map = ns.map | combine({entity: {
+                    'color_mode': state_attr(entity, 'color_mode'),
+                    'brightness': state_attr(entity, 'brightness'),
+                    'color_temp_kelvin': state_attr(entity, 'color_temp_kelvin'),
+                    'rgb_color': state_attr(entity, 'rgb_color')} }) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ ns.map }}
+        {%- else -%}
+          {}
+        {%- endif -%}
       on_set: "{{ on_set_last_changed | list }}"
 
   - if:
@@ -364,17 +397,83 @@ actions:
         {%- endfor -%}
         {{ ns.map }}
 
+  # Lights already showing the alert colour are never snapshotted: reuse this run's own
+  # recent prior snapshot scene when there is one, otherwise leave the light alone.
+  - variables:
+      # on_set lights whose live state already looks like the alert colour (brightness
+      # ignored so a half-applied restore still counts; guard off when flash_color is all zero).
+      on_set_alert: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity in on_set -%}
+          {%- set st = states[entity] -%}
+          {%- set fc = flash_color | list | map('int') | list -%}
+          {%- set fmax = (fc | max) | int(0) -%}
+          {%- set cm = state_attr(entity, 'color_mode') -%}
+          {%- set rgb = state_attr(entity, 'rgb_color') -%}
+          {%- set ns2 = namespace(look=false) -%}
+          {%- if fmax > 0 and st is not none and st.state == 'on'
+                 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
+                 and rgb is not none and (rgb | list | length) == 3 -%}
+            {%- set ns2.look = true -%}
+            {%- for i in [0, 1, 2] -%}
+              {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
+              {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
+                {%- set ns2.look = false -%}
+              {%- endif -%}
+            {%- endfor -%}
+          {%- endif -%}
+          {%- if ns2.look -%}
+            {%- set ns.items = ns.items + [entity] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - variables:
+      # Prior snapshot scenes this run may reuse: this (automation, light) pair's scene,
+      # holding exactly this light, last activated within the last 600 s.
+      reuse_scenes: >-
+        {%- set ns = namespace(map={}) -%}
+        {%- for entity in on_set_alert -%}
+          {%- set sc = 'scene.' ~ snapshot_scenes[entity] -%}
+          {%- set sc_entities = state_attr(sc, 'entity_id') -%}
+          {%- set tact = as_timestamp(states(sc), 0) -%}
+          {%- if states[sc] is not none
+                 and tact > 0
+                 and (as_timestamp(now()) - tact) <= 600
+                 and sc_entities is iterable
+                 and sc_entities is not string
+                 and (sc_entities | list) == [entity] -%}
+            {%- set ns.map = ns.map | combine({entity: sc}) -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.map }}
+  - variables:
+      # Drop alert-colour lights with no reusable scene; they stay steady and untouched.
+      on_set: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity in on_set -%}
+          {%- if entity not in on_set_alert or entity in reuse_scenes -%}
+            {%- set ns.items = ns.items + [entity] -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ (candidates | length) == 0 and (on_set | length) == 0 }}"
+    then:
+      - stop: No available lights to flash.
+
   # Snapshot already-on lights once before the first pulse so restore uses pre-alert attributes, not the alert colour.
   - if:
       - condition: template
         value_template: "{{ (on_set | length) > 0 }}"
     then:
       # Delete any existing prior scene first so a failed scene.create cannot leave a stale scene behind.
+      # Reused scenes are kept, not deleted.
       - repeat:
           for_each: >-
             {%- set ns = namespace(items=[]) -%}
             {%- for entity in on_set -%}
-              {%- if states['scene.' ~ snapshot_scenes[entity]] is not none -%}
+              {%- if entity not in reuse_scenes and states['scene.' ~ snapshot_scenes[entity]] is not none -%}
                 {%- set ns.items = ns.items + [entity] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -386,10 +485,11 @@ actions:
                 entity_id: "{{ 'scene.' ~ snapshot_scenes[repeat.item] }}"
       - variables:
           # Drop lights whose scene slot still exists after delete (e.g. non-dynamic scene or delete failure).
+          # Reused scenes were deliberately kept, so they stay.
           on_set: >-
             {%- set ns = namespace(items=[]) -%}
             {%- for entity in on_set -%}
-              {%- if states['scene.' ~ snapshot_scenes[entity]] is none -%}
+              {%- if entity in reuse_scenes or states['scene.' ~ snapshot_scenes[entity]] is none -%}
                 {%- set ns.items = ns.items + [entity] -%}
               {%- endif -%}
             {%- endfor -%}
@@ -399,7 +499,8 @@ actions:
             value_template: "{{ (on_set | length) > 0 }}"
         then:
           - repeat:
-              for_each: "{{ on_set }}"
+              # Reused scenes already hold the pre-alert snapshot; only fresh lights are created.
+              for_each: "{{ on_set | reject('in', reuse_scenes | list) | list }}"
               sequence:
                 - action: scene.create
                   # A snapshot failure on one light must not block remaining snapshots or flashing.
@@ -410,7 +511,8 @@ actions:
                       - "{{ repeat.item }}"
           - variables:
               # Only flash and restore lights whose snapshot scene is confirmed present for this entity
-              # and that stayed continuously 'on' (unchanged last_changed) throughout preparation.
+              # and that stayed continuously 'on' (unchanged last_changed and last_updated) throughout
+              # preparation. Reused scenes keep their existing snapshot.
               on_set: >-
                 {%- set ns = namespace(items=[]) -%}
                 {%- for entity in on_set -%}
@@ -423,6 +525,10 @@ actions:
                          and st.last_changed is defined
                          and st.last_changed is not none
                          and st.last_changed.isoformat() == on_set_last_changed[entity]
+                         and entity in on_set_last_updated
+                         and st.last_updated is defined
+                         and st.last_updated is not none
+                         and st.last_updated.isoformat() == on_set_last_updated[entity]
                          and states[sc] is not none
                          and states(sc) != 'unavailable'
                          and sc_entities is iterable
@@ -521,6 +627,90 @@ actions:
         data:
           transition: 0
 
+  # Re-send restores for already-on lights whose dropped restore left them away from their
+  # pre-alert state. Lights turned off stay off and are never restored.
+  - variables:
+      restore_retry_set: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity in on_set -%}
+          {%- set st = states[entity] -%}
+          {%- if st is not none and st.state == 'on' -%}
+            {%- if entity in reuse_scenes -%}
+              {%- set fc = flash_color | list | map('int') | list -%}
+              {%- set fmax = (fc | max) | int(0) -%}
+              {%- set cm = state_attr(entity, 'color_mode') -%}
+              {%- set rgb = state_attr(entity, 'rgb_color') -%}
+              {%- set ns2 = namespace(look=false) -%}
+              {%- if fmax > 0 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
+                     and rgb is not none and (rgb | list | length) == 3 -%}
+                {%- set ns2.look = true -%}
+                {%- for i in [0, 1, 2] -%}
+                  {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
+                  {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
+                    {%- set ns2.look = false -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {%- if ns2.look -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- else -%}
+              {%- set fp = on_set_fp.get(entity, {}) -%}
+              {%- set cm = state_attr(entity, 'color_mode') -%}
+              {%- set ns2 = namespace(bad=false) -%}
+              {%- if fp.get('color_mode') is not none and cm != fp.get('color_mode') -%}
+                {%- set ns2.bad = true -%}
+              {%- endif -%}
+              {%- if fp.get('brightness') is not none -%}
+                {%- set lb = state_attr(entity, 'brightness') -%}
+                {%- if lb is none or ((lb | float(0) - fp.get('brightness') | float(0)) | abs) > 3 -%}
+                  {%- set ns2.bad = true -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if cm == 'color_temp' and fp.get('color_temp_kelvin') is not none -%}
+                {%- set lk = state_attr(entity, 'color_temp_kelvin') -%}
+                {%- if lk is none or ((lk | float(0) - fp.get('color_temp_kelvin') | float(0)) | abs) > 60 -%}
+                  {%- set ns2.bad = true -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww'] and fp.get('rgb_color') is not none -%}
+                {%- set lr = state_attr(entity, 'rgb_color') -%}
+                {%- if lr is none or (lr | list | length) != 3 -%}
+                  {%- set ns2.bad = true -%}
+                {%- else -%}
+                  {%- for i in [0, 1, 2] -%}
+                    {%- if ((((lr | list)[i] | float(0)) - ((fp.get('rgb_color') | list)[i] | float(0))) | abs) > 32 -%}
+                      {%- set ns2.bad = true -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if ns2.bad -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - variables:
+      restore_retry_scenes: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity in restore_retry_set -%}
+          {%- set ns.items = ns.items + ['scene.' ~ snapshot_scenes[entity]] -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - if:
+      - condition: template
+        value_template: "{{ (restore_retry_set | length) > 0 }}"
+    then:
+      - action: scene.turn_on
+        # A retry failure must not stop off-candidate confirmation or the final warning.
+        continue_on_error: true
+        target:
+          entity_id: "{{ restore_retry_scenes }}"
+        data:
+          transition: 0
+
   # Re-send off to catch dropped commands without touching lights now on in color_temp.
   - repeat:
       count: "{{ [confirm_off_retries | int(2), 0] | max }}"
@@ -543,3 +733,159 @@ actions:
                 entity_id: "{{ confirm_off_set }}"
               data:
                 transition: 0
+        # Beside the off confirmation, re-check already-on restores on the same schedule.
+        - variables:
+            restore_retry_set: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for entity in on_set -%}
+                {%- set st = states[entity] -%}
+                {%- if st is not none and st.state == 'on' -%}
+                  {%- if entity in reuse_scenes -%}
+                    {%- set fc = flash_color | list | map('int') | list -%}
+                    {%- set fmax = (fc | max) | int(0) -%}
+                    {%- set cm = state_attr(entity, 'color_mode') -%}
+                    {%- set rgb = state_attr(entity, 'rgb_color') -%}
+                    {%- set ns2 = namespace(look=false) -%}
+                    {%- if fmax > 0 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
+                           and rgb is not none and (rgb | list | length) == 3 -%}
+                      {%- set ns2.look = true -%}
+                      {%- for i in [0, 1, 2] -%}
+                        {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
+                        {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
+                          {%- set ns2.look = false -%}
+                        {%- endif -%}
+                      {%- endfor -%}
+                    {%- endif -%}
+                    {%- if ns2.look -%}
+                      {%- set ns.items = ns.items + [entity] -%}
+                    {%- endif -%}
+                  {%- else -%}
+                    {%- set fp = on_set_fp.get(entity, {}) -%}
+                    {%- set cm = state_attr(entity, 'color_mode') -%}
+                    {%- set ns2 = namespace(bad=false) -%}
+                    {%- if fp.get('color_mode') is not none and cm != fp.get('color_mode') -%}
+                      {%- set ns2.bad = true -%}
+                    {%- endif -%}
+                    {%- if fp.get('brightness') is not none -%}
+                      {%- set lb = state_attr(entity, 'brightness') -%}
+                      {%- if lb is none or ((lb | float(0) - fp.get('brightness') | float(0)) | abs) > 3 -%}
+                        {%- set ns2.bad = true -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- if cm == 'color_temp' and fp.get('color_temp_kelvin') is not none -%}
+                      {%- set lk = state_attr(entity, 'color_temp_kelvin') -%}
+                      {%- if lk is none or ((lk | float(0) - fp.get('color_temp_kelvin') | float(0)) | abs) > 60 -%}
+                        {%- set ns2.bad = true -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- if cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww'] and fp.get('rgb_color') is not none -%}
+                      {%- set lr = state_attr(entity, 'rgb_color') -%}
+                      {%- if lr is none or (lr | list | length) != 3 -%}
+                        {%- set ns2.bad = true -%}
+                      {%- else -%}
+                        {%- for i in [0, 1, 2] -%}
+                          {%- if ((((lr | list)[i] | float(0)) - ((fp.get('rgb_color') | list)[i] | float(0))) | abs) > 32 -%}
+                            {%- set ns2.bad = true -%}
+                          {%- endif -%}
+                        {%- endfor -%}
+                      {%- endif -%}
+                    {%- endif -%}
+                    {%- if ns2.bad -%}
+                      {%- set ns.items = ns.items + [entity] -%}
+                    {%- endif -%}
+                  {%- endif -%}
+                {%- endif -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - variables:
+            restore_retry_scenes: >-
+              {%- set ns = namespace(items=[]) -%}
+              {%- for entity in restore_retry_set -%}
+                {%- set ns.items = ns.items + ['scene.' ~ snapshot_scenes[entity]] -%}
+              {%- endfor -%}
+              {{ ns.items }}
+        - if:
+            - condition: template
+              value_template: "{{ (restore_retry_set | length) > 0 }}"
+          then:
+            - action: scene.turn_on
+              continue_on_error: true
+              target:
+                entity_id: "{{ restore_retry_scenes }}"
+              data:
+                transition: 0
+  # Final check: one warning per already-on light still away from its pre-alert state. No notification.
+  - variables:
+      restore_failed_set: >-
+        {%- set ns = namespace(items=[]) -%}
+        {%- for entity in on_set -%}
+          {%- set st = states[entity] -%}
+          {%- if st is not none and st.state == 'on' -%}
+            {%- if entity in reuse_scenes -%}
+              {%- set fc = flash_color | list | map('int') | list -%}
+              {%- set fmax = (fc | max) | int(0) -%}
+              {%- set cm = state_attr(entity, 'color_mode') -%}
+              {%- set rgb = state_attr(entity, 'rgb_color') -%}
+              {%- set ns2 = namespace(look=false) -%}
+              {%- if fmax > 0 and cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww']
+                     and rgb is not none and (rgb | list | length) == 3 -%}
+                {%- set ns2.look = true -%}
+                {%- for i in [0, 1, 2] -%}
+                  {%- set norm = (fc[i] | float(0)) * 255.0 / (fmax | float(1)) -%}
+                  {%- if ((((rgb | list)[i] | float(0)) - norm) | abs) > 32 -%}
+                    {%- set ns2.look = false -%}
+                  {%- endif -%}
+                {%- endfor -%}
+              {%- endif -%}
+              {%- if ns2.look -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- else -%}
+              {%- set fp = on_set_fp.get(entity, {}) -%}
+              {%- set cm = state_attr(entity, 'color_mode') -%}
+              {%- set ns2 = namespace(bad=false) -%}
+              {%- if fp.get('color_mode') is not none and cm != fp.get('color_mode') -%}
+                {%- set ns2.bad = true -%}
+              {%- endif -%}
+              {%- if fp.get('brightness') is not none -%}
+                {%- set lb = state_attr(entity, 'brightness') -%}
+                {%- if lb is none or ((lb | float(0) - fp.get('brightness') | float(0)) | abs) > 3 -%}
+                  {%- set ns2.bad = true -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if cm == 'color_temp' and fp.get('color_temp_kelvin') is not none -%}
+                {%- set lk = state_attr(entity, 'color_temp_kelvin') -%}
+                {%- if lk is none or ((lk | float(0) - fp.get('color_temp_kelvin') | float(0)) | abs) > 60 -%}
+                  {%- set ns2.bad = true -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if cm in ['xy', 'hs', 'rgb', 'rgbw', 'rgbww'] and fp.get('rgb_color') is not none -%}
+                {%- set lr = state_attr(entity, 'rgb_color') -%}
+                {%- if lr is none or (lr | list | length) != 3 -%}
+                  {%- set ns2.bad = true -%}
+                {%- else -%}
+                  {%- for i in [0, 1, 2] -%}
+                    {%- if ((((lr | list)[i] | float(0)) - ((fp.get('rgb_color') | list)[i] | float(0))) | abs) > 32 -%}
+                      {%- set ns2.bad = true -%}
+                    {%- endif -%}
+                  {%- endfor -%}
+                {%- endif -%}
+              {%- endif -%}
+              {%- if ns2.bad -%}
+                {%- set ns.items = ns.items + [entity] -%}
+              {%- endif -%}
+            {%- endif -%}
+          {%- endif -%}
+        {%- endfor -%}
+        {{ ns.items }}
+  - repeat:
+      for_each: "{{ restore_failed_set }}"
+      sequence:
+        - action: system_log.write
+          continue_on_error: true
+          data:
+            level: warning
+            message: >-
+              Light Flash Alert '{{ auto_entity_id }}': {{ repeat.item }} still differs
+              from its pre-alert state after {{ 1 + (confirm_off_retries | int(2)) }}
+              post-alert restore attempts; left as is.
