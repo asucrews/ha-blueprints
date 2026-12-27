@@ -1,6 +1,6 @@
 # Restart Hook Test
 
-Implementation documentation for `restart_hook_test.yaml` (`v1.0.0`).
+Implementation documentation for `restart_hook_test.yaml` (`v1.1.0`).
 
 ## Source
 

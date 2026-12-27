@@ -216,6 +216,23 @@ async def main():
         assert response["ok"] is True, response
     ok("none action and empty lights make no light call")
 
+    # 9. Manual lights: null is treated as empty, not an error.
+    calls, response = await run(
+        text,
+        {
+            "label": "pre",
+            "delay_seconds": 0,
+            "succeed": True,
+            "lights": None,
+            "light_action": "turn_on",
+        },
+        {},
+    )
+    assert len(calls) == 1, calls
+    assert calls[0][0] == "system_log.write", calls
+    assert response["ok"] is True, response
+    ok("lights null makes no light call")
+
     print(f"DONE {count} checks", flush=True)
 
 

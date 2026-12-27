@@ -134,7 +134,7 @@ sequence:
   # No continue_on_error: a failed light call must fail the hook visibly.
   - if:
       - condition: template
-        value_template: "{{ hook_lights | count > 0 and hook_light_action != 'none' }}"
+        value_template: "{{ hook_lights | default([], true) | count > 0 and hook_light_action != 'none' }}"
     then:
       - action: "light.{{ hook_light_action }}"
         target:
