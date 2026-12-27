@@ -19,3 +19,6 @@ Active script blueprints.
 
 5. [`away_arm_check/`](away_arm_check/README.md) — Leave and arm with checks (v1)
    - Runs optional pre-arm scripts sequentially, secures locks and covers, waits for confirmation, and arms an alarm panel (or notifies on failure).
+
+6. [`restart_hook_test/`](restart_hook_test/README.md) — Restart Hook Test (v1)
+   - Test hook for the Restart Hooks integration: logs the hook variables, optionally sleeps past the hook timeout, then confirms with `{"ok": ...}`.

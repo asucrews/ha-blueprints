@@ -55,6 +55,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `group_set_state.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_set_state.md`](./group_set_state.md) |
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
+| `restart_hook_test.yaml` | script | `v1.0.0` | `2026.12.1` | [`restart_hook_test.md`](./restart_hook_test.md) |
 
 ## Automation Blueprints
 
@@ -242,6 +243,10 @@ This folder contains implementation-focused documentation for the active bluepri
 9. [Leave and arm with checks](./away_arm_check.md)
    - Source: `blueprints/script/away_arm_check/v1/away_arm_check.yaml`
    - Example: `examples/away_arm_check/leave_home_scripts.yaml`
+
+10. [Restart Hook Test](./restart_hook_test.md)
+   - Source: `blueprints/script/restart_hook_test/v1/restart_hook_test.yaml`
+   - Example: `examples/restart_hook_test/restart_hook_test_scripts.yaml`
 
 ## Relationship
 
