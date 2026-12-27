@@ -1,6 +1,6 @@
 # Restart Hook Test
 
-Implementation documentation for `restart_hook_test.yaml` (`v1.0.0`).
+Implementation documentation for `restart_hook_test.yaml` (`v1.1.0`).
 
 ## Source
 
@@ -15,8 +15,8 @@ Implementation documentation for `restart_hook_test.yaml` (`v1.0.0`).
 
 Exercises the Restart Hooks integration's hook success contract with a real script run.
 
-- **Does:** Write one `system_log.write` warning with the hook label and variables, sleep `delay_seconds`, and confirm with `{"ok": succeed}`.
-- **Does not:** Touch any device, helper, or notification; implement any real pre/post work.
+- **Does:** Write one `system_log.write` warning with the hook label and variables, optionally command lights, sleep `delay_seconds`, and confirm with `{"ok": succeed}`.
+- **Does not:** Touch any helper or notification; implement any real pre/post work.
 
 ## Min HA Version
 
@@ -37,11 +37,19 @@ Exercises the Restart Hooks integration's hook success contract with a real scri
 | `delay_seconds` | `number` (`0–60`, `s`) | `0` | Seconds to sleep before confirming (`0` confirms at once; past the hook timeout exercises the timeout path) |
 | `succeed` | `boolean` | `true` | Value of `ok` in the confirmation (`true` reads back as success; `false` records a failure for Repairs) |
 
+### Lights (optional)
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `lights` | `entity` (`light`, multiple) | `[]` | Lights to command before the delay (empty runs no light action) |
+| `light_action` | `select` (`none` / `turn_on` / `turn_off`) | `none` | Action sent to `lights` before the delay |
+
 ## Behavior
 
 1. Writes the log line (`logger: restart_hooks.test`): label plus `reason`, `clean` and `previous_version`, each `n/a` when the run has none (pre-restart hooks take no variables).
-2. Sleeps `delay_seconds`.
-3. Returns `{"ok": succeed}` via `stop` + `response_variable`.
+2. Unless `lights` is empty or `light_action` is `none`, calls `light.turn_on` / `light.turn_off` on `lights` (no `continue_on_error`: a failing light call fails the hook).
+3. Sleeps `delay_seconds`.
+4. Returns `{"ok": succeed}` via `stop` + `response_variable`.
 
 ## Setup order
 

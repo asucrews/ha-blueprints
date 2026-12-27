@@ -45,6 +45,8 @@ async def run(text, inputs, variables):
             calls.append((f"{call.domain}.{call.service}", dict(call.data)))
 
         hass.services.async_register("system_log", "write", record)
+        hass.services.async_register("light", "turn_on", record)
+        hass.services.async_register("light", "turn_off", record)
 
         valid = expand(text, inputs)
         await async_validate_actions_config(hass, valid["sequence"])
@@ -165,6 +167,71 @@ async def main():
     assert response == {"ok": True}, response
     assert response["ok"] is True, response
     ok("no inputs uses defaults and confirms ok:true")
+
+    # 6. turn_on with lights calls light.turn_on on exactly those lights.
+    test_lights = ["light.example_a", "light.example_b"]
+    calls, response = await run(
+        text,
+        {
+            "label": "pre",
+            "delay_seconds": 0,
+            "succeed": True,
+            "lights": test_lights,
+            "light_action": "turn_on",
+        },
+        {},
+    )
+    assert ("light.turn_on", {"entity_id": test_lights}) in calls, calls
+    assert response["ok"] is True, response
+    ok("turn_on calls light.turn_on on the given lights")
+
+    # 7. turn_off with lights calls light.turn_off on exactly those lights.
+    calls, response = await run(
+        text,
+        {
+            "label": "post",
+            "delay_seconds": 0,
+            "succeed": True,
+            "lights": test_lights,
+            "light_action": "turn_off",
+        },
+        dict(post_vars),
+    )
+    assert ("light.turn_off", {"entity_id": test_lights}) in calls, calls
+    assert response["ok"] is True, response
+    ok("turn_off calls light.turn_off on the given lights")
+
+    # 8. Action none with lights, or an action with empty lights: no call.
+    for extra in (
+        {"lights": test_lights, "light_action": "none"},
+        {"lights": [], "light_action": "turn_on"},
+    ):
+        calls, response = await run(
+            text,
+            {"label": "pre", "delay_seconds": 0, "succeed": True, **extra},
+            {},
+        )
+        assert len(calls) == 1, (extra, calls)
+        assert calls[0][0] == "system_log.write", (extra, calls)
+        assert response["ok"] is True, response
+    ok("none action and empty lights make no light call")
+
+    # 9. Manual lights: null is treated as empty, not an error.
+    calls, response = await run(
+        text,
+        {
+            "label": "pre",
+            "delay_seconds": 0,
+            "succeed": True,
+            "lights": None,
+            "light_action": "turn_on",
+        },
+        {},
+    )
+    assert len(calls) == 1, calls
+    assert calls[0][0] == "system_log.write", calls
+    assert response["ok"] is True, response
+    ok("lights null makes no light call")
 
     print(f"DONE {count} checks", flush=True)
 

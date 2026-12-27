@@ -4,29 +4,34 @@ blueprint:
   domain: script
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/restart_hook_test/v1/restart_hook_test.yaml
   author: asucrews
-  name: Restart Hook Test (1.0.0)
+  name: Restart Hook Test (1.1.0)
   description: |
-    Version: 1.0.0 — see CHANGELOG_restart_hook_test.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_restart_hook_test.md for full version history.
 
     Test hook for the Restart Hooks integration (hass-restart-hooks): writes
     one log line with the variables the integration passes, optionally
-    sleeps, then confirms with `{"ok": ...}` exactly as the hook success
-    contract requires.
+    commands lights, optionally sleeps, then confirms with `{"ok": ...}`
+    exactly as the hook success contract requires.
 
     HOW IT WORKS
-      • Copies `label`, `delay_seconds` and `succeed` into script variables.
+      • Copies the inputs into script variables.
       • Writes one `system_log.write` warning (`logger: restart_hooks.test`)
         with the label and the hook variables (`reason`, `clean`,
         `previous_version`; each logs as `n/a` when the run has none, as
         with pre-restart hooks, which take no variables).
+      • Unless `lights` is empty or `light_action` is `none`, calls
+        `light.turn_on` / `light.turn_off` on `lights` (a failing light
+        call fails the hook, so it shows up in Repairs).
       • Sleeps `delay_seconds` (set it past the hook's timeout to exercise
         the timeout path).
       • Returns `{"ok": succeed}` via `stop` + `response_variable`: `true`
         reads back as success, `false` as a failure for Repairs.
 
-    KNOWN LIMITS (v1.0.0)
+    KNOWN LIMITS (v1.1.0)
       • Pre-restart hooks take no variables, so the log line shows `n/a`
         for `reason`, `clean` and `previous_version` there.
+      • If the hook times out after commanding the lights, the lights stay
+        as commanded: the timeout only stops the script run.
       • Runs in `mode: parallel`: the integration serializes hook calls, so
         this only lets overlapping manual runs proceed instead of queueing
         behind a sleeping test run.
@@ -74,6 +79,35 @@ blueprint:
           selector:
             boolean:
 
+    light_control:
+      name: Lights (optional)
+      icon: mdi:lightbulb
+      description: Optional lights to command before the delay; empty runs no light action.
+      collapsed: true
+      input:
+        lights:
+          name: Lights (optional)
+          description: >
+            One or more `light` entities to command with `light_action`
+            before the delay. Empty runs no light action.
+          default: []
+          selector:
+            entity:
+              domain: light
+              multiple: true
+        light_action:
+          name: Light action (optional)
+          description: >
+            Action sent to `lights` before the delay (`none` sends nothing).
+            A failing light call fails the hook, so it shows up in Repairs.
+          default: none
+          selector:
+            select:
+              options:
+                - none
+                - turn_on
+                - turn_off
+
 # Hook calls are serialized by the integration; parallel only affects overlapping manual runs.
 mode: parallel
 max_exceeded: silent
@@ -82,6 +116,8 @@ sequence:
   - variables:
       hook_label: !input label
       hook_delay: !input delay_seconds
+      hook_lights: !input lights
+      hook_light_action: !input light_action
       hook_result:
         ok: !input succeed
   # `default('n/a', true)` would also swallow `false`, so None (e.g. clean on
@@ -95,6 +131,14 @@ sequence:
         reason={{ reason if (reason is defined and reason is not none) else 'n/a' }},
         clean={{ clean if (clean is defined and clean is not none) else 'n/a' }},
         previous_version={{ previous_version if (previous_version is defined and previous_version is not none) else 'n/a' }}
+  # No continue_on_error: a failed light call must fail the hook visibly.
+  - if:
+      - condition: template
+        value_template: "{{ hook_lights | default([], true) | count > 0 and hook_light_action != 'none' }}"
+    then:
+      - action: "light.{{ hook_light_action }}"
+        target:
+          entity_id: "{{ hook_lights }}"
   - delay:
       seconds: "{{ hook_delay | int(0) }}"
   - stop: "done"
