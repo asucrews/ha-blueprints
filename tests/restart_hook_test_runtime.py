@@ -154,6 +154,18 @@ async def main():
     assert response["ok"] is True, response
     ok("delayed run confirms after the sleep")
 
+    # 5. No inputs at all: blueprint defaults apply (empty label, no
+    # delay, succeed true) and the run confirms ok.
+    calls, response = await run(text, {}, {})
+    assert len(calls) == 1, calls
+    message = calls[0][1]["message"]
+    assert "Restart hook test '':" in message, message
+    for needle in ("reason=n/a", "clean=n/a", "previous_version=n/a"):
+        assert needle in message, (needle, message)
+    assert response == {"ok": True}, response
+    assert response["ok"] is True, response
+    ok("no inputs uses defaults and confirms ok:true")
+
     print(f"DONE {count} checks", flush=True)
 
 
