@@ -84,11 +84,17 @@ sequence:
       hook_delay: !input delay_seconds
       hook_result:
         ok: !input succeed
+  # `default('n/a', true)` would also swallow `false`, so None (e.g. clean on
+  # first start) is mapped explicitly while `false` still logs as `False`.
   - action: system_log.write
     data:
       level: warning
       logger: restart_hooks.test
-      message: "Restart hook test '{{ hook_label }}': reason={{ reason | default('n/a') }}, clean={{ clean | default('n/a') }}, previous_version={{ previous_version | default('n/a') }}"
+      message: >-
+        Restart hook test '{{ hook_label }}':
+        reason={{ reason if (reason is defined and reason is not none) else 'n/a' }},
+        clean={{ clean if (clean is defined and clean is not none) else 'n/a' }},
+        previous_version={{ previous_version if (previous_version is defined and previous_version is not none) else 'n/a' }}
   - delay:
       seconds: "{{ hook_delay | int(0) }}"
   - stop: "done"

@@ -93,6 +93,7 @@ async def main():
     for needle in ("post", "reason=restart", "clean=True", "previous_version=2026.12.2"):
         assert needle in message, (needle, message)
     assert response == {"ok": True}, response
+    assert response["ok"] is True, response
     ok("post run logs variables and confirms ok:true")
 
     # 2. succeed false: same log line, confirms ok:false.
@@ -104,6 +105,7 @@ async def main():
     assert len(calls) == 1, calls
     assert "post" in calls[0][1]["message"], calls
     assert response == {"ok": False}, response
+    assert response["ok"] is False, response
     ok("succeed false confirms ok:false")
 
     # 3. Pre-style run with no variables: every variable logs as n/a.
@@ -115,7 +117,31 @@ async def main():
     for needle in ("pre", "reason=n/a", "clean=n/a", "previous_version=n/a"):
         assert needle in message, (needle, message)
     assert response == {"ok": True}, response
+    assert response["ok"] is True, response
     ok("pre run with no variables logs n/a and confirms ok:true")
+
+    # 3b. None variables (first start) log as n/a, but False stays False.
+    calls, response = await run(
+        text,
+        {"label": "post", "delay_seconds": 0, "succeed": True},
+        {"reason": "first_start", "clean": None, "previous_version": None},
+    )
+    assert len(calls) == 1, calls
+    message = calls[0][1]["message"]
+    for needle in ("reason=first_start", "clean=n/a", "previous_version=n/a"):
+        assert needle in message, (needle, message)
+    assert response["ok"] is True, response
+    ok("None variables log as n/a")
+
+    calls, response = await run(
+        text,
+        {"label": "post", "delay_seconds": 0, "succeed": True},
+        {"reason": "restart", "clean": False, "previous_version": "2026.12.1"},
+    )
+    assert len(calls) == 1, calls
+    assert "clean=False" in calls[0][1]["message"], calls
+    assert response["ok"] is True, response
+    ok("clean=false logs as False, not n/a")
 
     # 4. A short delay still confirms afterwards.
     calls, response = await run(
@@ -125,6 +151,7 @@ async def main():
     )
     assert len(calls) == 1, calls
     assert response == {"ok": True}, response
+    assert response["ok"] is True, response
     ok("delayed run confirms after the sleep")
 
     print(f"DONE {count} checks", flush=True)
