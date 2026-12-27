@@ -1,0 +1,22 @@
+script:
+  restart_hook_test_pre:
+    alias: Restart Hook Test - Pre
+    description: Test pre-restart hook for the Restart Hooks integration (label pre, no delay, confirms ok).
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/restart_hook_test.yaml
+      input:
+        label: pre
+        delay_seconds: 0
+        succeed: true
+
+  restart_hook_test_post:
+    alias: Restart Hook Test - Post
+    description: Test post-startup hook for the Restart Hooks integration (label post, no delay, confirms ok).
+    use_blueprint:
+      path: YOUR_NAMESPACE/restart_hook_test.yaml
+      input:
+        label: post
+        delay_seconds: 0
+        succeed: true

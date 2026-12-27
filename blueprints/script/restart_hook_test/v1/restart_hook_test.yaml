@@ -1,0 +1,101 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/restart_hook_test/v1/restart_hook_test.yaml
+  author: asucrews
+  name: Restart Hook Test (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_restart_hook_test.md for full version history.
+
+    Test hook for the Restart Hooks integration (hass-restart-hooks): writes
+    one log line with the variables the integration passes, optionally
+    sleeps, then confirms with `{"ok": ...}` exactly as the hook success
+    contract requires.
+
+    HOW IT WORKS
+      • Copies `label`, `delay_seconds` and `succeed` into script variables.
+      • Writes one `system_log.write` warning (`logger: restart_hooks.test`)
+        with the label and the hook variables (`reason`, `clean`,
+        `previous_version`; each logs as `n/a` when the run has none, as
+        with pre-restart hooks, which take no variables).
+      • Sleeps `delay_seconds` (set it past the hook's timeout to exercise
+        the timeout path).
+      • Returns `{"ok": succeed}` via `stop` + `response_variable`: `true`
+        reads back as success, `false` as a failure for Repairs.
+
+    KNOWN LIMITS (v1.0.0)
+      • Pre-restart hooks take no variables, so the log line shows `n/a`
+        for `reason`, `clean` and `previous_version` there.
+      • Runs in `mode: parallel`: the integration serializes hook calls, so
+        this only lets overlapping manual runs proceed instead of queueing
+        behind a sleeping test run.
+  input:
+    general:
+      name: Hook identity
+      icon: mdi:tag-text
+      description: Label written into the log line so pre and post runs can be told apart.
+      collapsed: false
+      input:
+        label:
+          name: Label (optional)
+          description: >
+            Short label for this hook (for example `pre` or `post`). Written
+            into the log line. Empty logs as `''` and is otherwise harmless.
+          default: ""
+          selector:
+            text:
+
+    behavior:
+      name: Behavior
+      icon: mdi:cog
+      description: Sleep length and the success value returned to the integration.
+      collapsed: false
+      input:
+        delay_seconds:
+          name: Delay seconds (optional)
+          description: >
+            Seconds to sleep before confirming (0–60). Set past the hook's
+            timeout to exercise the timeout path. `0` confirms at once.
+          default: 0
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              mode: slider
+              unit_of_measurement: s
+        succeed:
+          name: Report success (optional)
+          description: >
+            Value of `ok` in the `{"ok": ...}` confirmation. `true` reads
+            back as success; `false` records a failure for Repairs.
+          default: true
+          selector:
+            boolean:
+
+# Hook calls are serialized by the integration; parallel only affects overlapping manual runs.
+mode: parallel
+max_exceeded: silent
+
+sequence:
+  - variables:
+      hook_label: !input label
+      hook_delay: !input delay_seconds
+      hook_result:
+        ok: !input succeed
+  # `default('n/a', true)` would also swallow `false`, so None (e.g. clean on
+  # first start) is mapped explicitly while `false` still logs as `False`.
+  - action: system_log.write
+    data:
+      level: warning
+      logger: restart_hooks.test
+      message: >-
+        Restart hook test '{{ hook_label }}':
+        reason={{ reason if (reason is defined and reason is not none) else 'n/a' }},
+        clean={{ clean if (clean is defined and clean is not none) else 'n/a' }},
+        previous_version={{ previous_version if (previous_version is defined and previous_version is not none) else 'n/a' }}
+  - delay:
+      seconds: "{{ hook_delay | int(0) }}"
+  - stop: "done"
+    response_variable: hook_result
