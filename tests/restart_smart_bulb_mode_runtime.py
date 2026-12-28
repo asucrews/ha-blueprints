@@ -509,7 +509,7 @@ async def main():
     async def setup10a(hass, world):
         register_vzw31(hass, "uu00vv")
         hass.states.async_set("select.uu00vv_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.uu00vv_dimmer", "on")
+        hass.states.async_set("light.uu00vv_dimmer", "off")
         hass.states.async_set("light.uu00vv_bulb_1", "unavailable")
         world.after(3, "light.uu00vv_bulb_1", "on")
         import time as _t
@@ -536,7 +536,7 @@ async def main():
     async def setup10b(hass, world):
         register_vzw31(hass, "ww00xx")
         hass.states.async_set("select.ww00xx_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.ww00xx_dimmer", "on")
+        hass.states.async_set("light.ww00xx_dimmer", "off")
         hass.states.async_set("light.ww00xx_bulb_1", "off")
         world.after(3, "light.ww00xx_bulb_1", "on")
         import time as _t
@@ -636,7 +636,7 @@ async def main():
     async def setup13(hass, world):
         register_vzw31(hass, "ef01gh", dimmer_state="Dimmer mode")
         hass.states.async_set("select.ef01gh_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.ef01gh_dimmer", "on")
+        hass.states.async_set("light.ef01gh_dimmer", "off")
         hass.states.async_set("light.ef01gh_bulb_1", "off")
         import time as _t
         hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
@@ -701,7 +701,7 @@ async def main():
     async def setup15(hass, world):
         register_vzw31(hass, "qr01st")
         hass.states.async_set("select.qr01st_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.qr01st_dimmer", "on")
+        hass.states.async_set("light.qr01st_dimmer", "off")
         hass.states.async_set("light.qr01st_bulb_1", "on")
         world.dead.add("light.qr01st_bulb_1")
         import time as _t
@@ -875,7 +875,7 @@ async def main():
     async def setup20(hass, world):
         register_vzw31(hass, "kl01mn")
         hass.states.async_set("select.kl01mn_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.kl01mn_dimmer", "on")
+        hass.states.async_set("light.kl01mn_dimmer", "off")
         hass.states.async_set("light.kl01mn_bulb_1", "on")
         import time as _t
         hass.states.async_set("input_text.test_mask", f"{int(_t.time()) - 3 * 3600};0")
@@ -905,7 +905,7 @@ async def main():
     async def setup21(hass, world):
         register_vzw31(hass, "op01qr")
         hass.states.async_set("select.op01qr_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.op01qr_dimmer", "on")
+        hass.states.async_set("light.op01qr_dimmer", "off")
         hass.states.async_set("light.op01qr_bulb_1", "on")
         register_vzw31(hass, "st01uv")
         hass.states.async_set("light.st01uv_dimmer", "on")
@@ -974,11 +974,11 @@ async def main():
         hass.states.async_set("light.aa11bb_bulb_1", "on")
         register_vzw31(hass, "cc11dd")
         hass.states.async_set("select.cc11dd_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.cc11dd_dimmer", "on")
+        hass.states.async_set("light.cc11dd_dimmer", "off")
         hass.states.async_set("light.cc11dd_bulb_1", "on")
         register_vzw31(hass, "ee11ff")
         hass.states.async_set("select.ee11ff_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.ee11ff_dimmer", "on")
+        hass.states.async_set("light.ee11ff_dimmer", "off")
         hass.states.async_set("light.ee11ff_bulb_1", "on")
         import time as _t
         hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1,0,0")
@@ -1017,7 +1017,7 @@ async def main():
     async def setup24(hass, world):
         register_vzw31(hass, "gg11hh")
         hass.states.async_set("select.gg11hh_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.gg11hh_dimmer", "on")
+        hass.states.async_set("light.gg11hh_dimmer", "off")
         hass.states.async_set("light.gg11hh_bulb_1", "on")
         hass.states.async_set("light.gg11hh_bulb_2", "on")
         hass.states.async_set("light.gg11hh_bulb_3", "on")
@@ -1057,7 +1057,7 @@ async def main():
     async def setup25(hass, world):
         register_vzw31(hass, "ii11jj")
         hass.states.async_set("select.ii11jj_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.ii11jj_dimmer", "on")
+        hass.states.async_set("light.ii11jj_dimmer", "off")
         hass.states.async_set("light.ii11jj_bulb_1", "off")
         import time as _t
         hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
@@ -1098,7 +1098,8 @@ async def main():
         world.dead.add("light.mm11nn_bulb_1")
         for tag in ("kk11ll", "oo11pp", "mm11nn", "qq11rr"):
             world.after(25, f"select.{tag}_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-            world.after(25, f"light.{tag}_dimmer", "off")
+            # kk's group has a 1 bit (pre left it on); the rest parked off.
+            world.after(25, f"light.{tag}_dimmer", "on" if tag == "kk11ll" else "off")
         import time as _t
         hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1,00,0,0")
 
@@ -1139,6 +1140,108 @@ async def main():
     assert re.fullmatch(r"\d+;1,00,0,0", kept26), kept26
     assert time.monotonic() - started26 < 115, "run overruns the hook timeout"
     ok("post deadline holds with late join, stagger and dead bulb")
+
+    # 27. U6 wall_on: all-0 group but the switch reads on — someone turned
+    # the lights on at the wall. Its bulbs are left alone, ok, mask cleared.
+    async def setup27(hass, world):
+        register_vzw31(hass, "ab11cd")
+        hass.states.async_set("select.ab11cd_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.ab11cd_dimmer", "on")
+        hass.states.async_set("light.ab11cd_bulb_1", "on")
+        hass.states.async_set("light.ab11cd_bulb_2", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs27 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.ab11cd_dimmer", "select.ab11cd_smart_bulb_mode",
+             ["light.ab11cd_bulb_1", "light.ab11cd_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+    }
+    world, response = await run(text, inputs27, setup27)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.ab11cd_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("light.ab11cd_bulb_1").state == "on"
+    assert world.hass.states.get("light.ab11cd_bulb_2").state == "on"
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post leaves wall-turned-on bulbs alone and reports ok")
+
+    # 28. U6 wall_off: bit-1 group but the switch reads off — someone turned
+    # them off at the wall. Every bulb of the switch ends up off.
+    async def setup28(hass, world):
+        register_vzw31(hass, "ef11gh")
+        hass.states.async_set("select.ef11gh_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.ef11gh_dimmer", "off")
+        hass.states.async_set("light.ef11gh_bulb_1", "on")
+        hass.states.async_set("light.ef11gh_bulb_2", "off")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};10")
+
+    inputs28 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.ef11gh_dimmer", "select.ef11gh_smart_bulb_mode",
+             ["light.ef11gh_bulb_1", "light.ef11gh_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+    }
+    world, response = await run(text, inputs28, setup28)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.ef11gh_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("light.ef11gh_bulb_1").state == "off"
+    assert world.hass.states.get("light.ef11gh_bulb_2").state == "off"
+    first_off28 = next(d for n, d in world.calls if n == "light.turn_off")
+    assert sorted(as_list(first_off28.get("entity_id"))) == [
+        "light.ef11gh_bulb_1", "light.ef11gh_bulb_2",
+    ], first_off28
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post turns off every bulb of a wall-turned-off switch")
+
+    # 29. U6 fallback: switch still unavailable after the 30 s entity wait —
+    # post falls back to the mask and restores the bit-0 bulb.
+    async def setup29(hass, world):
+        register_vzw31(hass, "ij11kl")
+        hass.states.async_set("select.ij11kl_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.ij11kl_dimmer", "unavailable")
+        hass.states.async_set("light.ij11kl_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs29 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.ij11kl_dimmer", "select.ij11kl_smart_bulb_mode", ["light.ij11kl_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+    }
+    world, response = await run(text, inputs29, setup29, timeout=90)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.ij11kl_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("light.ij11kl_bulb_1").state == "off"
+    assert any(
+        n == "light.turn_off" and "light.ij11kl_bulb_1" in as_list(d.get("entity_id"))
+        for n, d in world.calls
+    ), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post falls back to the mask for an unavailable switch")
 
     print(f"DONE {count} checks", flush=True)
 

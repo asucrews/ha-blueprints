@@ -46,7 +46,18 @@ blueprint:
         nothing, so a manual re-run after a bulb failure still works without
         ever turning off lights someone switched on since. Mask age is
         clamped at 0, so a zero re-run window disables the no-switch-work
-        bulb window entirely. It waits a boot grace when switches were
+        bulb window entirely. On the switch-restored path each out-of-SBM
+        switch's own state (read right after the entity wait, before post
+        restores power) is compared with its mask group: an all-0 group on
+        a switch that reads on means someone turned the lights on at the
+        wall, so its bulbs are left alone; a group with a 1 bit on a switch
+        that reads off, while one of its bulbs still reads on, means someone
+        turned them off, so every bulb of that switch is turned off
+        (re-powering in SBM would boot them at 100%). Without a bulb reading
+        on, the 1 bits may all come from bulbs that were unavailable at
+        snapshot: the mask decides. An unavailable/unknown switch falls back
+        to the mask. It waits a
+        boot grace when switches were
         restored (skipped otherwise) and every round sends one
         `light.turn_off` with every target bulb that is not `unavailable`
         and not confirmed off in two consecutive rounds, for at least the
@@ -661,13 +672,42 @@ sequence:
               # counts as age 0 (and a zero re-run window disables the
               # no-switch-work bulb window entirely).
               mask_age_ok: "{{ (([as_timestamp(now()) - (mask_parsed.ts | int(0)), 0] | max) < (cfg_rerun_window | int(15)) * 60) }}"
+              # Wall-paddle respect: pre parks a switch off only when every
+              # bulb was off (an all-0 group) and leaves it on otherwise, so
+              # a group that disagrees with the switch's own state means
+              # someone used the wall paddle while HA was down. The switch
+              # and bulb states read here come from right after the entity
+              # wait above (this whole variables block runs before post's
+              # own turn_on). Only on the switch-restored path (mask valid,
+              # switch out of SBM); the no-switch-work path keeps today's
+              # behaviour, and an unavailable/unknown switch falls back to
+              # the mask.
+              #  - all-0 group but the switch reads on: leave its bulbs alone;
+              #  - a group with a 1 bit but the switch reads off, while one
+              #    of its bulbs still reads on: re-powering in SBM would boot
+              #    those bulbs at 100%, so turn off every bulb of the switch,
+              #    including the 1-bit ones. Without a bulb reading on, the
+              #    1 bits may all come from bulbs that were unavailable at
+              #    snapshot (pre parked the switch off and they were never
+              #    on): fall back to the mask and leave them alone.
               target_off: >-
                 {% set ns = namespace(ids=[]) %}
                 {% for i in range(sw_info | count) %}
                   {% set group = mask_groups[i] if (mask_groups | count) == (sw_info | count) else '' %}
                   {% if (group | length) == (sw_info[i].bulbs | count) %}
+                    {% set in_scope = mask_age_ok or (sw_info[i].switch in need_restore) %}
+                    {% set wall = namespace(mode='mask') %}
+                    {% if mask_valid and (sw_info[i].switch in need_restore) and states(sw_info[i].switch) not in ['unavailable', 'unknown', ''] %}
+                      {% if states(sw_info[i].switch) == 'on' and ('1' not in group) %}
+                        {% set wall.mode = 'wall_on' %}
+                      {% elif states(sw_info[i].switch) == 'off' and ('1' in group) and sw_info[i].bulbs_on %}
+                        {% set wall.mode = 'wall_off' %}
+                      {% endif %}
+                    {% endif %}
                     {% for j in range(sw_info[i].bulbs | count) %}
-                      {% if group[j] == '0' and (mask_age_ok or (sw_info[i].switch in need_restore)) %}
+                      {% if wall.mode == 'wall_off' and in_scope %}
+                        {% set ns.ids = ns.ids + [sw_info[i].bulbs[j]] %}
+                      {% elif wall.mode == 'mask' and group[j] == '0' and in_scope %}
                         {% set ns.ids = ns.ids + [sw_info[i].bulbs[j]] %}
                       {% endif %}
                     {% endfor %}

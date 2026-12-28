@@ -5,6 +5,7 @@
 - Post restores the switches in waves instead of all at once: switches with no bulbs to turn off go first in one batch, then the rest in groups of three with `restore_stagger_seconds` (default 3) between waves, so the bulbs do not all rejoin Zigbee at once. Batching is kept for the calls themselves: HA commands every entity in a multi-entity service call, and `continue_on_error` keeps one failure from aborting the run.
 - Bulb rounds skip bulbs confirmed `off` in two consecutive rounds (round one always sends, keeping the stale-off protection), cutting Zigbee traffic while the mesh is congested.
 - New defaults from the first live test: `bulb_wait_seconds` 80 (was 60), `post_deadline_seconds` 110 (was 100).
+- Wall-paddle respect on the switch-restored path: an all-0 mask group on a switch that reads `on` means someone turned the lights on at the wall while HA was down, so its bulbs are left alone; a group with a 1 bit on a switch that reads `off`, while one of its bulbs still reads `on`, means someone turned them off, so every bulb of that switch is turned off. Without a bulb reading `on`, the 1 bits may all come from bulbs that were unavailable at snapshot, so the mask decides and an `unavailable`/`unknown` switch falls back to the mask. The no-switch-work path is unchanged.
 
 ## v1.0.0
 
