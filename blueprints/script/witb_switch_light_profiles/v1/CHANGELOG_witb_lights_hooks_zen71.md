@@ -1,8 +1,20 @@
 # Changelog — WITB Zooz ZEN71 Switch + Bulb Hook Profiles
 
 Covers both hook scripts:
-- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.3`) — turns smart bulbs **ON**
-- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.3`) — turns smart bulbs **OFF**
+- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`) — turns smart bulbs **ON**
+- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`) — turns smart bulbs **OFF**
+
+---
+
+## v1.0.4 — 2026-12-28 — Per-switch persistent notification IDs
+
+- **Both hooks (`witb_lights_on_hook_zen71.yaml`, `witb_lights_off_hook_zen71.yaml`)**: the persistent
+  notification IDs (`_power`, `_device`, `_status`) are now built from one per-switch base ID. When
+  `notify_notification_id` is left at its default (or empty), the base becomes
+  `<default>_<switch object ID>` (for example `witb_zen71_switch_bulb_on_example_light_switch`), so rooms
+  no longer overwrite or dismiss each other's notifications. A custom `notify_notification_id` is still used
+  unchanged. Existing instances need no input changes.
+- Versions: `witb_lights_off_hook_zen71.yaml` 1.0.3 → 1.0.4; `witb_lights_on_hook_zen71.yaml` 1.0.3 → 1.0.4.
 
 ---
 

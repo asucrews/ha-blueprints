@@ -9,8 +9,8 @@ Script blueprints:
 
 For Zooz ZEN71 switches in Smart Switch Mode, see the sibling ZEN71 profile docs:
 
-- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.3)
-- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.3)
+- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.4)
+- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.4)
 
 Both are `domain: script` with minimum Home Assistant `2026.12.1` (`_had_wait` has been removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`).
 

@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_zen71.yaml`
-- Blueprint name: `WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.3`
+- Blueprint name: `WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`
 - Domain: `script`
 - Home Assistant minimum: `2026.12.1`
 
@@ -60,7 +60,7 @@ All fields are optional (`required: false`). Passed values override the configur
 
 ### Notifications
 
-- `notify_enabled` (`true`), `notify_mode` (`persistent`, `notify`, `both`), `notify_service` (`""`), `notify_prefix` (`WITB`), `notify_notification_id` (`witb_zen71_switch_bulb_on`), `clear_status_notifications_on_success` (`true`)
+- `notify_enabled` (`true`), `notify_mode` (`persistent`, `notify`, `both`), `notify_service` (`""`), `notify_prefix` (`WITB`), `notify_notification_id` (`witb_zen71_switch_bulb_on`, made unique per switch automatically as `<default>_<zen71_switch object ID>`), `clear_status_notifications_on_success` (`true`)
 
 ## Setup Order
 
