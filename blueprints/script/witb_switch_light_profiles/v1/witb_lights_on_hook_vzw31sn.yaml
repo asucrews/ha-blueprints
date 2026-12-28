@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.4.2'
+  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.4.3'
   description: |
-    Version: 2.4.2 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
+    Version: 2.4.3 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -468,8 +468,9 @@ blueprint:
         notify_notification_id:
           name: Persistent notification id
           description: >
-            Used for persistent notifications so updates replace prior messages instead of creating spam. Set
-            a unique value per room/script if you don't want rooms to overwrite each other.
+            Used for persistent notifications so updates replace prior messages instead of creating spam. The
+            default is made unique per switch automatically (default text plus the switch object ID), so rooms
+            no longer overwrite each other. Set a custom value only to use a fixed ID instead.
           default: witb_vzw31_sn_switch_bulb_on
           selector:
             text: {}
@@ -644,9 +645,19 @@ sequence:
       _notify_mode: '{{ notify_mode | default(''persistent'') }}'
       _notify_service: '{{ notify_service | default('''') }}'
       _notify_prefix: '{{ notify_prefix | default(''WITB'') }}'
-      _notify_id_power: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_on'')) ~ ''_power'' }}'
-      _notify_id_device: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_on'')) ~ ''_device'' }}'
-      _notify_id_status: '{{ (notify_notification_id | default(''witb_vzw31_sn_switch_bulb_on'')) ~ ''_status'' }}'
+      _notify_id_base: >-
+        {% set _raw = notify_notification_id | default('', true) | string | trim -%}
+        {% if _raw != '' and _raw != 'witb_vzw31_sn_switch_bulb_on' -%}
+        {{ _raw }}
+        {%- else -%}
+        {% set _sw_raw = vzw31_entity[0] if vzw31_entity is sequence and vzw31_entity is not string and vzw31_entity is not mapping and (vzw31_entity | length > 0) else vzw31_entity -%}
+        {% set _sw = _sw_raw | default('', true) | string | trim -%}
+        {% set _obj = _sw.split('.', 1)[1] if '.' in _sw else '' -%}
+        {{ 'witb_vzw31_sn_switch_bulb_on' ~ ('_' ~ _obj if _obj else '') }}
+        {%- endif %}
+      _notify_id_power: '{{ _notify_id_base ~ ''_power'' }}'
+      _notify_id_device: '{{ _notify_id_base ~ ''_device'' }}'
+      _notify_id_status: '{{ _notify_id_base ~ ''_status'' }}'
       _notify_tag: '{{ ''witb-hook-'' ~ (vzw31_entity | default('''', true)) }}'
       _verify_enabled: '{{ verify_enabled | default(true) }}'
       _verify_attempts: '{{ verify_attempts | default(3) | int(3) }}'

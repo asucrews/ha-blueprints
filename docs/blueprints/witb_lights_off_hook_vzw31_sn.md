@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.2`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.3`
 - Domain: `script`
 - Home Assistant minimum: `2026.12.1` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`)
 
@@ -53,7 +53,7 @@ All fields are optional (`required: false`). Passed values override the configur
 - `notify_service`
 - `notify_prefix`
 - Mobile tag (v2.4.0+): every `notify_service` call sends `data.tag: "witb-hook-<vzw31_entity>"` so newer phone alerts replace older ones for the same switch; `notify_service` targets that reject unknown `data` keys can fail with `notify_mode` `notify` or `both`
-- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_off`): persistent notification ID; set a unique value per room so rooms do not overwrite each other
+- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_off`, made unique per switch automatically as `<default>_<vzw31_entity object ID>`): persistent notification ID; set a custom value only to use a fixed ID instead
 - `clear_status_notifications_on_success` (default: `true`): dismiss the status notification when healthy
 
 ### Smart Bulb Mode Advanced

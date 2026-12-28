@@ -47,8 +47,8 @@ This folder contains implementation-focused documentation for the active bluepri
 | `halo_display_sync.yaml` | automation | `v1.0.0` | `2026.12.1` | [`halo_display_sync.md`](./halo_display_sync.md) |
 | `co2_ventilation.yaml` | automation | `v1.5.1` | `2026.12.1` | [`co2_ventilation.md`](./co2_ventilation.md) |
 | `scheduled_device_restart.yaml` | automation | `v1.0.0` | `2026.12.1` | [`scheduled_device_restart.md`](./scheduled_device_restart.md) |
-| `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
-| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.2` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
+| `witb_lights_on_hook_vzw31sn.yaml` | script | `v2.4.3` | `2026.12.1` | `witb_lights_on_hook_vzw31_sn.md` |
+| `witb_lights_off_hook_vzw31sn.yaml` | script | `v2.4.3` | `2026.12.1` | `witb_lights_off_hook_vzw31_sn.md` |
 | `witb_lights_on_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_on_hook_zen71.md`](./witb_lights_on_hook_zen71.md) |
 | `witb_lights_off_hook_zen71.yaml` | script | `v1.0.3` | `2026.12.1` | [`witb_lights_off_hook_zen71.md`](./witb_lights_off_hook_zen71.md) |
 | `hair_ceiling_fan_send.yaml` | script | `v1.2.0` | `2026.12.1` | [`hair_ceiling_fan_send.md`](./hair_ceiling_fan_send.md) |
