@@ -51,6 +51,7 @@ Takes the configured Z-Wave wall switches out of smart bulb mode (SBM) before a 
 | `bulb_boot_grace_seconds` | `number` (`0–120`, `s`) | `8` | Post only: wait after the switches are back in SBM before the first bulb round (skipped when no switch was restored) |
 | `bulb_min_window_seconds` | `number` (`0–600`, `s`) | `25` | Post only: minimum seconds to keep commanding the target bulbs, even if they all read off early (capped by `bulb_wait_seconds`) |
 | `post_deadline_seconds` | `number` (`0–600`, `s`) | `100` | Post only: seconds after the run starts past which no new bulb round starts |
+| `rerun_window_minutes` | `number` (`0–1440`, `min`) | `15` | Post only: how long after pre a mask stays usable for the no-switch-work path; past it with nothing out of SBM, no bulb work runs |
 
 ## Behavior
 
@@ -62,9 +63,9 @@ Pre (`phase: pre`):
 
 Post (`phase: post`):
 
-1. Waits (up to 30 s) for the configured mode selects and switches to be available again, detects each switch's model from its now-available options, then validates the mask (groups and bits line up with the list, timestamp under 24 h old and not from the future).
+1. Waits (up to 30 s) for the configured mode selects and switches to be available again, detects each switch's model from its now-available options, then validates the mask (groups and bits line up with the list, timestamp under 24 h old and not more than 300 s in the future).
 2. Turns on every known-model switch out of SBM (one call), waits `settle_ms`, selects SBM (one call per SBM option), waits `settle_ms`. The pre-only `dimmer_mode` check does not gate post. Settle delays run only when the batch before them sent anything.
-3. Whenever the mask is valid and names bulbs to restore — including the no-switch-work path, so a manual re-run after a bulb failure still works — waits a boot grace when switches were restored (default 8 s), then turns off those bulbs: one `light.turn_off` per round with every target bulb that is not `unavailable`, for at least the clamped minimum window (default 25 s) and longer while targets are still `unavailable` or `on`, up to 60 s, with no round starting past `post_deadline_seconds` (default 100 s) after the run started.
+3. Whenever the mask is valid (under 24 h old, not more than 300 s in the future) and names bulbs to restore, turns off those bulbs: always when switches were restored, and on the no-switch-work path only for a mask from the last `rerun_window_minutes` (default 15 min) — a stale mask on an unrelated later start (crash, power loss) restores nothing. Waits a boot grace when switches were restored (default 8 s), then one `light.turn_off` per round with every target bulb that is not `unavailable`, for at least the clamped minimum window (default 25 s) and longer while targets are still `unavailable` or `on`, up to 60 s, with no round starting past `post_deadline_seconds` (default 100 s) after the run started.
 4. Clears the helper when the run fully succeeds, or when the mask is invalid; after any other failure the kept mask lets a manual post re-run still restore bulbs. An unclean start (nothing for the switches or the bulbs to do) clears the helper and returns `ok`.
 
 Returns `{"ok": ..., "failed": [...]}` via `stop` + `response_variable`. `mask_invalid` in `failed` means the switches were restored but the bulbs were left as they came up.

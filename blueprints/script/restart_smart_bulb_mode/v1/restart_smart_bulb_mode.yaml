@@ -33,10 +33,14 @@ blueprint:
         and switches to be available again, then turns on every known-model
         switch that is out of SBM and puts it back into SBM. The pre-only
         `dimmer_mode` check does not gate post. Then, whenever the mask is
-        fresh (under 24 h, and not from the future) and names bulbs to
-        restore — including the no-switch-work path, so a manual re-run after
-        a bulb failure still works — it waits a boot grace (skipped when no
-        switch was restored) and restores those bulbs: every round sends one
+        fresh (under 24 h old, and not more than 300 s in the future) and
+        names bulbs to restore, it restores those bulbs: always when switches
+        were restored, and on the no-switch-work path only for a mask from
+        the last `rerun_window_minutes` (default 15) — a stale mask on an
+        unrelated later start (crash, power loss) restores nothing, so a
+        manual re-run after a bulb failure still works without ever turning
+        off lights someone switched on since. It waits a boot grace when
+        switches were restored (skipped otherwise) and every round sends one
         `light.turn_off` with every target bulb that is not `unavailable`,
         for at least the minimum window and longer while targets are still
         `unavailable` or `on`, up to `bulb_wait_seconds`, with no round
@@ -70,8 +74,8 @@ blueprint:
         `parallel` action takes static branches only, so it cannot fan out
         over a list). Same-switch writes stay separated by `settle_ms`
         (settles run only when the phase before them sent anything, plus a
-        half settle after a retry). Pre runs 5 device calls in the normal
-        path plus the helper write and one conditional retry (about 4–8 s
+        half settle after a retry). Pre runs 5 device calls normally
+        (6 when the retry fires) plus the helper write (about 4–8 s
         for 9 switches), inside the 10 s hook timeout; post restores the
         switches in at most 3 calls, then the bulb window (boot grace plus
         rounds up to `bulb_wait_seconds`, with no round starting past
@@ -199,6 +203,22 @@ blueprint:
               step: 5
               mode: slider
               unit_of_measurement: s
+        rerun_window_minutes:
+          name: Re-run window (optional)
+          description: >
+            Post only: how many minutes after pre a mask stays usable for
+            the no-switch-work path (a manual re-run after a bulb failure).
+            Past this age with nothing out of SBM, post treats the start as
+            unclean: no bulb work, helper cleared, ok. The switch-restored
+            path always uses the 24 h mask validity instead.
+          default: 15
+          selector:
+            number:
+              min: 0
+              max: 1440
+              step: 1
+              mode: slider
+              unit_of_measurement: min
         bulb_min_window_seconds:
           name: Bulb minimum window (optional)
           description: >
@@ -234,6 +254,7 @@ sequence:
       cfg_boot_grace: !input bulb_boot_grace_seconds
       cfg_min_window: !input bulb_min_window_seconds
       cfg_post_deadline: !input post_deadline_seconds
+      cfg_rerun_window: !input rerun_window_minutes
       run_start: "{{ as_timestamp(now()) }}"
       wait_entities: >-
         {% set ns = namespace(items=[]) %}
@@ -571,12 +592,13 @@ sequence:
                 {% endfor %}
                 {{ (ns.items | to_json) | from_json }}
               mask_parsed: >-
-                {% set out = namespace(valid=false, groups=[]) %}
+                {% set out = namespace(valid=false, groups=[], ts=0) %}
                 {% set raw = states(cfg_helper) %}
                 {% if raw not in ['unknown', 'unavailable', ''] %}
                   {% set parts = raw.split(';') %}
                   {% if (parts | count) == 2 %}
                     {% set ts = parts[0] | int(-1) %}
+                    {% set out.ts = ts %}
                     {% set groups = parts[1].split(',') %}
                     {% if ts > 0 and ts <= (as_timestamp(now()) + 300) and (as_timestamp(now()) - ts) < 86400 and (groups | count) == (sw_info | count) %}
                       {% set bad = namespace(found=false) %}
@@ -595,7 +617,7 @@ sequence:
                     {% endif %}
                   {% endif %}
                 {% endif %}
-                {{ (dict(valid=out.valid, groups=out.groups) | to_json) | from_json }}
+                {{ (dict(valid=out.valid, groups=out.groups, ts=out.ts) | to_json) | from_json }}
               mask_valid: "{{ mask_parsed.valid }}"
               mask_groups: "{{ mask_parsed.groups }}"
               # Post restores every known-model switch that is not in SBM;
@@ -625,6 +647,12 @@ sequence:
               # True when the run below actually powers switches, which is
               # the only case needing the bulb boot grace.
               switches_restored: "{{ (need_restore | count) > 0 }}"
+              # A stale-but-valid mask must not drive the no-switch-work bulb
+              # window on a start where pre never ran (crash, power loss, or
+              # an update after a bulb-failed post): only a mask from the
+              # last minutes may restore bulbs when no switch was restored.
+              rerun_ok: "{{ mask_valid and ((as_timestamp(now()) - (mask_parsed.ts | int(0))) < (cfg_rerun_window | int(15)) * 60) }}"
+              bulb_go: "{{ mask_valid and ((target_off | count) > 0) and (switches_restored or rerun_ok) }}"
           - if:
               - condition: template
                 value_template: "{{ (need_restore | count) == 0 and ((sw_info | selectattr('model', 'eq', 'unknown') | list) | count) == 0 }}"
@@ -708,10 +736,12 @@ sequence:
                       {% endif %}
                     {% endfor %}
                     {{ (ns.ids | to_json) | from_json }}
-          # 3. With a valid mask, restore the bulbs that were off before the
-          # restart. This runs whenever the mask calls for it — including the
-          # no-switch-work path, so a manual re-run after a bulb failure
-          # still restores bulbs. After a boot grace when switches were
+          # 3. With a valid mask that names bulbs to restore, restore them:
+          # always when switches were restored (24 h rule), and on the
+          # no-switch-work path only for a mask from the last
+          # rerun_window_minutes (a manual re-run after a bulb failure).
+          # A stale mask on an unrelated later start restores nothing.
+          # After a boot grace when switches were
           # restored (just-booted bulbs first report a stale restored state,
           # then their real one), every round sends one turn_off with every
           # target bulb that is not unavailable — regardless of its reported
@@ -721,7 +751,7 @@ sequence:
           # past post_deadline_seconds.
           - if:
               - condition: template
-                value_template: "{{ mask_valid and (target_off | count) > 0 }}"
+                value_template: "{{ bulb_go }}"
             then:
               - if:
                   - condition: template

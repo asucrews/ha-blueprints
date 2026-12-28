@@ -806,6 +806,92 @@ async def main():
     assert world.hass.states.get("light.yz01ab_bulb_1").state == "on"
     ok("post future mask is rejected like an invalid one")
 
+    # 18. SB1a: fresh mask (2 min old) on the no-switch path restores.
+    async def setup18(hass, world):
+        register_vzw31(hass, "cd01ef")
+        hass.states.async_set("light.cd01ef_dimmer", "on")
+        hass.states.async_set("light.cd01ef_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) - 120};0")
+
+    inputs18 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.cd01ef_dimmer", "select.cd01ef_smart_bulb_mode", ["light.cd01ef_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 8,
+        "bulb_min_window_seconds": 5,
+        "rerun_window_minutes": 15,
+    }
+    world, response = await run(text, inputs18, setup18)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.cd01ef_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post fresh mask on the no-switch path restores and clears")
+
+    # 19. SB1b: stale mask (3 h old) on the no-switch path: 0 device calls,
+    # helper cleared, ok — the bulb someone switched on is left alone.
+    async def setup19(hass, world):
+        register_vzw31(hass, "gh01ij")
+        hass.states.async_set("light.gh01ij_dimmer", "on")
+        hass.states.async_set("light.gh01ij_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) - 3 * 3600};0")
+
+    inputs19 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.gh01ij_dimmer", "select.gh01ij_smart_bulb_mode", ["light.gh01ij_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 8,
+        "bulb_min_window_seconds": 5,
+        "rerun_window_minutes": 15,
+    }
+    world, response = await run(text, inputs19, setup19)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.gh01ij_bulb_1").state == "on"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    assert [n for n, _ in world.calls if n != "input_text.set_value"] == [], world.calls
+    ok("post stale mask on the no-switch path touches nothing")
+
+    # 20. SB1c: the switch-restored path with a 3 h mask still restores
+    # the bulbs (24 h rule, not the re-run window).
+    async def setup20(hass, world):
+        register_vzw31(hass, "kl01mn")
+        hass.states.async_set("select.kl01mn_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.kl01mn_dimmer", "on")
+        hass.states.async_set("light.kl01mn_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) - 3 * 3600};0")
+
+    inputs20 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.kl01mn_dimmer", "select.kl01mn_smart_bulb_mode", ["light.kl01mn_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+        "rerun_window_minutes": 15,
+    }
+    world, response = await run(text, inputs20, setup20)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.kl01mn_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("light.kl01mn_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post switch-restored path restores bulbs on a 3 h mask")
+
     print(f"DONE {count} checks", flush=True)
 
 
