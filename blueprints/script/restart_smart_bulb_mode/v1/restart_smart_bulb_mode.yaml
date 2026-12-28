@@ -31,12 +31,14 @@ blueprint:
         anything, plus a half settle after a retry before verification.
       • Phase `post` first waits (up to 30 s) for the configured mode selects
         and switches to be available again, then restores every known-model
-        switch that is out of SBM in waves packed by bulb count: at most
-        `max_bulbs_per_wave` (default 4) bulbs that lost power per wave
-        (an over-cap switch restores alone), with `restore_stagger_seconds`
-        (default 3) between waves, so at most one wave's worth of bulbs
-        rejoins Zigbee at a time. The pre-only `dimmer_mode` check does not
-        gate post. Then, whenever the mask is
+        switch that is out of SBM in waves packed by bulb count: every
+        restored switch counts all its bulbs, whatever the mask or switch
+        state, because restoring the mode can briefly cut power and reboot
+        bulbs that stayed on. At most `max_bulbs_per_wave` (default 4)
+        bulbs per wave (an over-cap switch restores alone), with
+        `restore_stagger_seconds` (default 3) between waves, so at most one
+        wave's worth of bulbs rejoins Zigbee at a time. The pre-only
+        `dimmer_mode` check does not gate post. Then, whenever the mask is
         fresh (under 24 h old, and not more than 300 s in the future) and
         names bulbs to restore, it restores those bulbs: when switches were
         restored it covers every 0-bit bulb of a fresh mask, but a mask older
@@ -65,7 +67,10 @@ blueprint:
         the previous round and still off), for at least the minimum window
         and longer while targets are still `unavailable` or `on`, up to
         `bulb_wait_seconds` (default 80), with no round starting past
-        `post_deadline_seconds` (default 100) after the run started.
+        `post_deadline_seconds` (default 100) after the run started. If the
+        deadline ends the window before the minimum has passed, every target
+        counts as failed so the run reports `ok: false` and keeps the mask
+        for a manual re-run.
       • The SBM setting is changed only through each switch's `select` entity
         (`select.select_option`). The model is read from that select's options
         list: an `Enable` option means VZW31-SN (SBM `Enable`, normal
@@ -99,7 +104,7 @@ blueprint:
         (6 when the retry fires) plus the helper write (about 4–8 s),
         inside the 10 s hook timeout; post restores the switches in waves
         packed by bulb count (at most `max_bulbs_per_wave`, default 4,
-        bulbs that lost power per wave — 7 waves and 6 stagger gaps for
+        bulbs per wave — 7 waves and 6 stagger gaps for
         the live 10-switch list), then the bulb window (boot grace plus
         rounds up to `bulb_wait_seconds`, with no round starting past
         `post_deadline_seconds`, default 100), inside the 120 s hook
@@ -111,6 +116,14 @@ blueprint:
       • Post with no valid mask still restores the switches, leaves the bulbs
         as they come up, and reports `ok: false`. The mask is kept whenever a
         switch restore fails, so a manual post re-run can still restore bulbs.
+      • Wall-paddle edge cases: if pre fails to park a switch on (device
+        failure or the 10 s hook cap), post reads the still-off switch as a
+        wall-off and turns those bulbs off — the pre failure itself is
+        reported by the pre run's result. After a failed switch restore, a
+        manual re-run reads the powered switch as wall-on and leaves its
+        bulbs alone while it retries the restore. Bulbs still unavailable
+        when post reads states lose the wall-off signal (nothing reads on)
+        and fall back to the mask.
   input:
     hook_phase:
       name: Hook phase
@@ -264,10 +277,9 @@ blueprint:
           name: Max bulbs per wave (optional)
           description: >
             Post only: at most how many bulbs' worth of switches restore
-            in one wave. Only bulbs that lost power count: a switch with
-            an all-0 mask group (pre parked it off) contributes all its
-            bulbs; other switches contribute none. With an invalid mask
-            every bulb counts since we don't know which lost power. A
+            in one wave. Every restored switch counts all its bulbs,
+            whatever the mask or switch state, because restoring the mode
+            can briefly cut power and reboot bulbs that stayed on. A
             switch with more bulbs than the cap gets its own wave.
           default: 4
           selector:
@@ -745,27 +757,19 @@ sequence:
               # last minutes may restore bulbs when no switch was restored.
               rerun_ok: "{{ mask_valid and mask_age_ok }}"
               bulb_go: "{{ mask_valid and ((target_off | count) > 0) and (switches_restored or rerun_ok) }}"
-              # Restore waves, packed by bulb count: a switch contributes
-              # the bulbs pre turned off (an all-0 mask group — those bulbs
-              # lost power and rejoin when post powers the switch); with an
-              # invalid mask every bulb counts since we don't know which
-              # lost power. Waves fill greedily in switch order up to
-              # max_bulbs_per_wave, and a switch over the cap gets its own
-              # wave. The stagger gap between waves keeps the rejoin storm
-              # to one wave at a time.
+              # Restore waves, packed by bulb count: every restored switch
+              # contributes all its bulbs, whatever the mask or switch
+              # state, because restoring the mode can briefly cut power and
+              # reboot bulbs that stayed on. Waves fill greedily in switch
+              # order up to max_bulbs_per_wave, and a switch over the cap
+              # gets its own wave. The stagger gap between waves keeps the
+              # rejoin storm to one wave at a time.
               restore_chunks: >-
                 {% set ns = namespace(waves=[], cur=[], total=0) %}
                 {% set cap = [cfg_max_bulbs | int(4), 1] | max %}
                 {% for i in range(sw_info | count) %}
                   {% if sw_info[i].switch in need_restore %}
-                    {% set group = mask_groups[i] if mask_valid and (mask_groups | count) == (sw_info | count) else '' %}
-                    {% if (group | length) == (sw_info[i].bulbs | count) and ('1' not in group) %}
-                      {% set contrib = sw_info[i].bulbs | count %}
-                    {% elif not mask_valid %}
-                      {% set contrib = sw_info[i].bulbs | count %}
-                    {% else %}
-                      {% set contrib = 0 %}
-                    {% endif %}
+                    {% set contrib = sw_info[i].bulbs | count %}
                     {% if contrib > cap or (ns.cur | count) == 0 or ns.total + contrib > cap %}
                       {% if (ns.cur | count) > 0 %}{% set ns.waves = ns.waves + [ns.cur] %}{% endif %}
                       {% set ns.cur = [sw_info[i].switch] %}
@@ -958,14 +962,22 @@ sequence:
                           {% endfor %}
                           {{ (ns.ids | to_json) | from_json }}
               - variables:
+                  # If the deadline cut the window short of the minimum, no
+                  # target was confirmed by sends through the minimum
+                  # window: fail them all so the run reports ok false and
+                  # keeps the mask for a manual re-run.
                   bulb_failed: >-
-                    {% set ns = namespace(ids=[]) %}
-                    {% for b in target_off %}
-                      {% if states(b) != 'off' %}
-                        {% set ns.ids = ns.ids + [b] %}
-                      {% endif %}
-                    {% endfor %}
-                    {{ (ns.ids | to_json) | from_json }}
+                    {% if (as_timestamp(now()) - bulb_start) < (bulb_min_eff | int(60)) %}
+                      {{ (target_off | to_json) | from_json }}
+                    {% else %}
+                      {% set ns = namespace(ids=[]) %}
+                      {% for b in target_off %}
+                        {% if states(b) != 'off' %}
+                          {% set ns.ids = ns.ids + [b] %}
+                        {% endif %}
+                      {% endfor %}
+                      {{ (ns.ids | to_json) | from_json }}
+                    {% endif %}
             else:
               - variables:
                   bulb_failed: []
