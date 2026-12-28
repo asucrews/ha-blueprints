@@ -197,10 +197,11 @@ mode: single
 max_exceeded: silent
 
 sequence:
-  # Static per-switch facts, computed once: the model and the SBM/out options
-  # from each mode select's options list, the VZW31 dimmer_mode check (read
-  # only, never written), and the pre-run bulb snapshot. Live states are
-  # always re-read with states()/is_state() after each phase.
+  # Input copies and the raw switch/mode-select pairs for the post
+  # availability wait. Model detection (sw_info) runs per phase, only after
+  # the entities it reads are known to be there: at the start of pre, and in
+  # post after the wait below (select options are not there yet at startup).
+  # Live states are always re-read with states()/is_state() after each phase.
   - variables:
       cfg_phase: !input phase
       cfg_switches: !input switches
@@ -209,49 +210,11 @@ sequence:
       cfg_bulb_wait: !input bulb_wait_seconds
       cfg_boot_grace: !input bulb_boot_grace_seconds
       cfg_min_window: !input bulb_min_window_seconds
-      sw_info: >-
+      wait_entities: >-
         {% set ns = namespace(items=[]) %}
         {% for s in (cfg_switches | default([], true)) %}
-          {% set switch_id = s.switch | default('', true) %}
-          {% set mode_select = s.mode_select | default('', true) %}
-          {% set bulbs = s.bulbs | default([], true) %}
-          {% set opts = state_attr(mode_select, 'options') %}
-          {% set opts = opts if opts is not none else [] %}
-          {% if 'Enable' in opts %}
-            {% set model = 'vzw31' %}
-            {% set sbm_option = 'Enable' %}
-            {% set out_option = 'Disable' %}
-          {% elif 'Local and Z-Wave control disabled' in opts %}
-            {% set model = 'zen71' %}
-            {% set sbm_option = 'Local and Z-Wave control disabled' %}
-            {% set out_option = 'Local and Z-Wave control enabled' %}
-          {% else %}
-            {% set model = 'unknown' %}
-            {% set sbm_option = '' %}
-            {% set out_option = '' %}
-          {% endif %}
-          {% if model == 'vzw31' %}
-            {% set dev = device_id(mode_select) %}
-            {% set ents = device_entities(dev) if dev else [] %}
-            {% set dm = namespace(id='') %}
-            {% for e in ents %}
-              {% if e.endswith('_dimmer_mode') %}
-                {% set dm.id = e %}
-              {% endif %}
-            {% endfor %}
-            {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
-          {% else %}
-            {% set dimmer_ok = model == 'zen71' %}
-          {% endif %}
-          {% set any_on = namespace(on=false) %}
-          {% for b in bulbs %}
-            {% if states(b) == 'on' %}
-              {% set any_on.on = true %}
-            {% endif %}
-          {% endfor %}
-          {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
-            bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
-            dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+          {% set ns.items = ns.items + [dict(switch=s.switch | default('', true),
+            mode_select=s.mode_select | default('', true))] %}
         {% endfor %}
         {{ (ns.items | to_json) | from_json }}
   - choose:
@@ -259,6 +222,55 @@ sequence:
           - condition: template
             value_template: "{{ cfg_phase == 'pre' }}"
         sequence:
+          # 0. Model detection from each mode select's options list, the
+          # VZW31 dimmer_mode check (read only, never written), and the
+          # pre-run bulb snapshot (any bulb actually on).
+          - variables:
+              sw_info: >-
+                {% set ns = namespace(items=[]) %}
+                {% for s in (cfg_switches | default([], true)) %}
+                  {% set switch_id = s.switch | default('', true) %}
+                  {% set mode_select = s.mode_select | default('', true) %}
+                  {% set bulbs = s.bulbs | default([], true) %}
+                  {% set opts = state_attr(mode_select, 'options') %}
+                  {% set opts = opts if opts is not none else [] %}
+                  {% if 'Enable' in opts %}
+                    {% set model = 'vzw31' %}
+                    {% set sbm_option = 'Enable' %}
+                    {% set out_option = 'Disable' %}
+                  {% elif 'Local and Z-Wave control disabled' in opts %}
+                    {% set model = 'zen71' %}
+                    {% set sbm_option = 'Local and Z-Wave control disabled' %}
+                    {% set out_option = 'Local and Z-Wave control enabled' %}
+                  {% else %}
+                    {% set model = 'unknown' %}
+                    {% set sbm_option = '' %}
+                    {% set out_option = '' %}
+                  {% endif %}
+                  {% if model == 'vzw31' %}
+                    {% set dev = device_id(mode_select) %}
+                    {% set ents = device_entities(dev) if dev else [] %}
+                    {% set dm = namespace(id='') %}
+                    {% for e in ents %}
+                      {% if e.endswith('_dimmer_mode') %}
+                        {% set dm.id = e %}
+                      {% endif %}
+                    {% endfor %}
+                    {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
+                  {% else %}
+                    {% set dimmer_ok = model == 'zen71' %}
+                  {% endif %}
+                  {% set any_on = namespace(on=false) %}
+                  {% for b in bulbs %}
+                    {% if states(b) == 'on' %}
+                      {% set any_on.on = true %}
+                    {% endif %}
+                  {% endfor %}
+                  {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
+                    bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
+                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+                {% endfor %}
+                {{ (ns.items | to_json) | from_json }}
           # 1. Snapshot the bulbs into the helper BEFORE touching any switch:
           # "<unix ts>;<one bit per bulb (0 only when the bulb reads off),
           # grouped per switch, comma separated>". A bulb that reads anything
@@ -452,7 +464,7 @@ sequence:
           # seconds after startup). Bulbs are handled by the restore window.
           - wait_template: >-
               {% set ns = namespace(waiting=false) %}
-              {% for item in sw_info %}
+              {% for item in wait_entities %}
                 {% if item.mode_select != '' and states(item.mode_select) in ['unavailable', 'unknown', ''] %}
                   {% set ns.waiting = true %}
                 {% endif %}
@@ -463,9 +475,55 @@ sequence:
               {{ not ns.waiting }}
             timeout: "00:00:30"
             continue_on_timeout: true
-          # 1. Read and validate the mask pre wrote ("<ts>;<groups>"): groups
-          # and bits must line up with the configured list, ts under 24 h old.
+          # 1. Model detection, now that the selects are there, then the mask
+          # pre wrote ("<ts>;<groups>"): groups and bits must line up with
+          # the configured list, ts under 24 h old.
           - variables:
+              sw_info: >-
+                {% set ns = namespace(items=[]) %}
+                {% for s in (cfg_switches | default([], true)) %}
+                  {% set switch_id = s.switch | default('', true) %}
+                  {% set mode_select = s.mode_select | default('', true) %}
+                  {% set bulbs = s.bulbs | default([], true) %}
+                  {% set opts = state_attr(mode_select, 'options') %}
+                  {% set opts = opts if opts is not none else [] %}
+                  {% if 'Enable' in opts %}
+                    {% set model = 'vzw31' %}
+                    {% set sbm_option = 'Enable' %}
+                    {% set out_option = 'Disable' %}
+                  {% elif 'Local and Z-Wave control disabled' in opts %}
+                    {% set model = 'zen71' %}
+                    {% set sbm_option = 'Local and Z-Wave control disabled' %}
+                    {% set out_option = 'Local and Z-Wave control enabled' %}
+                  {% else %}
+                    {% set model = 'unknown' %}
+                    {% set sbm_option = '' %}
+                    {% set out_option = '' %}
+                  {% endif %}
+                  {% if model == 'vzw31' %}
+                    {% set dev = device_id(mode_select) %}
+                    {% set ents = device_entities(dev) if dev else [] %}
+                    {% set dm = namespace(id='') %}
+                    {% for e in ents %}
+                      {% if e.endswith('_dimmer_mode') %}
+                        {% set dm.id = e %}
+                      {% endif %}
+                    {% endfor %}
+                    {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
+                  {% else %}
+                    {% set dimmer_ok = model == 'zen71' %}
+                  {% endif %}
+                  {% set any_on = namespace(on=false) %}
+                  {% for b in bulbs %}
+                    {% if states(b) == 'on' %}
+                      {% set any_on.on = true %}
+                    {% endif %}
+                  {% endfor %}
+                  {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
+                    bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
+                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+                {% endfor %}
+                {{ (ns.items | to_json) | from_json }}
               mask_parsed: >-
                 {% set out = namespace(valid=false, groups=[]) %}
                 {% set raw = states(cfg_helper) %}
@@ -517,6 +575,7 @@ sequence:
                   {% endif %}
                 {% endfor %}
                 {{ (ns.ids | to_json) | from_json }}
+              bulb_min_eff: "{{ ([cfg_min_window | int(25), cfg_bulb_wait | int(60)] | min) }}"
           - if:
               - condition: template
                 value_template: "{{ (need_restore | count) == 0 and ((sw_info | selectattr('model', 'eq', 'unknown') | list) | count) == 0 }}"
@@ -595,18 +654,30 @@ sequence:
               # report a stale restored state, then their real one), every
               # round sends one turn_off with every target bulb that is not
               # unavailable — regardless of its reported state — then waits
-              # 5 s. The window runs at least bulb_min_window_seconds (so a
-              # bulb that boots late at full brightness is still caught) and
-              # longer while targets are still unavailable or on, up to
-              # bulb_wait_seconds.
+              # 5 s. The window runs at least the (clamped) minimum window
+              # (so a bulb that boots late at full brightness is still
+              # caught) and longer while targets are still unavailable or
+              # on, up to bulb_wait_seconds.
               - if:
                   - condition: template
                     value_template: "{{ mask_valid and (target_off | count) > 0 }}"
                 then:
                   - delay:
                       seconds: "{{ cfg_boot_grace | int(8) }}"
+                  - variables:
+                      bulb_start: "{{ as_timestamp(now()) }}"
                   - repeat:
-                      count: "{{ (([cfg_bulb_wait | int(60), cfg_min_window | int(25)] | max) // 5) + 1 }}"
+                      while:
+                        - condition: template
+                          value_template: >-
+                            {% set elapsed = as_timestamp(now()) - bulb_start %}
+                            {% set ns = namespace(pending=false) %}
+                            {% for b in target_off %}
+                              {% if states(b) == 'unavailable' or states(b) == 'on' %}
+                                {% set ns.pending = true %}
+                              {% endif %}
+                            {% endfor %}
+                            {{ elapsed < (cfg_bulb_wait | int(60)) and (elapsed < (bulb_min_eff | int(60)) or ns.pending) }}
                       sequence:
                         - variables:
                             round_targets: >-
@@ -617,30 +688,18 @@ sequence:
                                 {% endif %}
                               {% endfor %}
                               {{ (ns.ids | to_json) | from_json }}
+                            round_send_ok: "{{ (as_timestamp(now()) - bulb_start) < (cfg_bulb_wait | int(60)) }}"
+                        # A round never starts after bulb_wait_seconds.
                         - if:
                             - condition: template
-                              value_template: "{{ (round_targets | count) > 0 }}"
+                              value_template: "{{ (round_targets | count) > 0 and round_send_ok }}"
                           then:
                             - action: light.turn_off
                               continue_on_error: true
                               target:
                                 entity_id: "{{ round_targets }}"
-                        # Wait between rounds while inside the minimum window
-                        # or while any target still needs work; re-reads live
-                        # states, so instant recovery costs no extra delay.
-                        - if:
-                            - condition: template
-                              value_template: >-
-                                {% set ns = namespace(pending=false) %}
-                                {% for b in target_off %}
-                                  {% if states(b) == 'unavailable' or states(b) == 'on' %}
-                                    {% set ns.pending = true %}
-                                  {% endif %}
-                                {% endfor %}
-                                {{ ((repeat.index - 1) * 5 < (cfg_min_window | int(25))) or ns.pending }}
-                          then:
-                            - delay:
-                                seconds: 5
+                        - delay:
+                            seconds: 5
                   - variables:
                       bulb_failed: >-
                         {% set ns = namespace(ids=[]) %}

@@ -59,19 +59,21 @@ class World:
     def __init__(self, hass):
         self.hass = hass
         self.calls = []
+        self.call_times = []
         self.dead = set()
+        self.slow = {}
         self.scheduled = []
 
     def set(self, entity_id, state, attrs=None):
         old = self.hass.states.get(entity_id)
         self.hass.states.async_set(entity_id, state, attrs or (dict(old.attributes) if old else {}))
 
-    def after(self, delay, entity_id, state):
+    def after(self, delay, entity_id, state, attrs=None):
         """Flip an entity to a state after a delay (late boot, stale restore)."""
 
         async def _flip():
             await asyncio.sleep(delay)
-            self.set(entity_id, state)
+            self.set(entity_id, state, attrs)
 
         self.scheduled.append(asyncio.ensure_future(_flip()))
 
@@ -80,9 +82,13 @@ class World:
         return st is not None and st.state != "unavailable"
 
     def register(self):
-        @core.callback
-        def record(call):
+        async def record(call):
             self.calls.append((f"{call.domain}.{call.service}", dict(call.data)))
+            self.call_times.append((time.monotonic(), f"{call.domain}.{call.service}"))
+            if call.domain == "light" and call.service == "turn_off":
+                for eid in as_list(call.data.get("entity_id")):
+                    if eid in self.slow:
+                        await asyncio.sleep(self.slow[eid])
             self._apply(call)
 
         for domain, service in [
@@ -332,10 +338,11 @@ async def main():
         ]),
         "state_helper": "input_text.test_mask",
         "settle_ms": 100,
-        "bulb_wait_seconds": 5,
+        "bulb_wait_seconds": 20,
         "bulb_boot_grace_seconds": 1,
-        "bulb_min_window_seconds": 5,
+        "bulb_min_window_seconds": 10,
     }
+    started4 = time.monotonic()
     world, response = await run(text, inputs4, setup4)
     assert response["ok"] is True, response
     assert response["failed"] == [], response
@@ -346,6 +353,11 @@ async def main():
     assert len(on_calls) == 1 and len(as_list(on_calls[0].get("entity_id"))) == 2, world.calls
     select_calls = [n for n, _ in world.calls if n == "select.select_option"]
     assert len(select_calls) == 2, world.calls
+    # About one turn_off per 5 s window, no burst: two rounds ~5 s apart.
+    off_times = [t for t, n in world.call_times if n == "light.turn_off"]
+    assert len(off_times) == 2, world.call_times
+    assert 4 <= off_times[1] - off_times[0] <= 6.5, off_times
+    assert time.monotonic() - started4 < 20, "bulb window overruns"
     # Bit-0 bulbs off (ii bulb_1 was on -> off; kk bulb_1 was on -> off),
     # bit-1 bulb (ii bulb_2) stays on.
     assert world.hass.states.get("light.ii00jj_bulb_1").state == "off"
@@ -637,6 +649,45 @@ async def main():
     assert response["failed"] == [], response
     assert world.hass.states.get("select.ef01gh_smart_bulb_mode").state == "Enable"
     ok("post restores a dimmer-flagged switch the pre run would skip")
+
+    # 14. S1: bulb stuck on with a slow call. Rounds stay ~5 s apart (2 s
+    # call + 5 s delay), the window ends by about bulb_wait_seconds, and the
+    # whole run stays far under the 120 s hook timeout.
+    async def setup14(hass, world):
+        register_vzw31(hass, "mn01op")
+        hass.states.async_set("select.mn01op_smart_bulb_mode", "unavailable")
+        hass.states.async_set("light.mn01op_dimmer", "unavailable")
+        hass.states.async_set("light.mn01op_bulb_1", "on")
+        world.dead.add("light.mn01op_bulb_1")
+        world.slow["light.mn01op_bulb_1"] = 2
+        world.after(2, "select.mn01op_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        world.after(2, "light.mn01op_dimmer", "off")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs14 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.mn01op_dimmer", "select.mn01op_smart_bulb_mode", ["light.mn01op_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+    }
+    started14 = time.monotonic()
+    world, response = await run(text, inputs14, setup14, timeout=60)
+    assert response["ok"] is False, response
+    assert response["failed"] == ["light.mn01op_bulb_1"], response
+    assert world.hass.states.get("select.mn01op_smart_bulb_mode").state == "Enable"
+    # Exactly two rounds: the second starts inside the window, a third never
+    # starts after it. No burst, no overrun.
+    off_times = [t for t, n in world.call_times if n == "light.turn_off"]
+    assert len(off_times) == 2, world.call_times
+    assert 6 <= off_times[1] - off_times[0] <= 9, off_times
+    assert time.monotonic() - started14 < 25, "run overruns bulb_wait_seconds"
+    ok("post slow stuck-on bulb ends by about bulb_wait_seconds")
 
     print(f"DONE {count} checks", flush=True)
 
