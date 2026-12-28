@@ -1,10 +1,10 @@
-# Restart Smart Bulb Mode (v1.0.0)
+# Restart Smart Bulb Mode (v1.0.1)
 
 Script blueprint (`domain: script`) implementing the pre-restart and post-startup hooks that take Z-Wave wall switches out of smart bulb mode (SBM) around a restart.
 
 ## Files
 
-- [`restart_smart_bulb_mode.yaml`](restart_smart_bulb_mode.yaml) (`v1.0.0`, min HA `2026.12.1`)
+- [`restart_smart_bulb_mode.yaml`](restart_smart_bulb_mode.yaml) (`v1.0.1`, min HA `2026.12.1`)
 - [`CHANGELOG_restart_smart_bulb_mode.md`](CHANGELOG_restart_smart_bulb_mode.md)
 
 ## How It Works
@@ -18,8 +18,8 @@ Phase `pre`:
 Phase `post`:
 
 1. Waits (up to 30 s) for the configured mode selects and switches to be available again, then detects each switch's model from its now-available options.
-2. Turns on every known-model switch that is out of SBM (one call), waits `settle_ms`, selects SBM (one call per SBM option: `Enable`, `Local and Z-Wave control disabled`), waits `settle_ms`. The pre-only `dimmer_mode` check does not gate post. Settle delays run only when the batch before them sent anything.
-3. Whenever the mask is valid (under 24 h old, not more than 300 s in the future) and names bulbs to restore, restores those bulbs: when switches were restored it covers every 0-bit bulb of a fresh mask, but a mask older than `rerun_window_minutes` (default 15) is limited to the bulbs of the switches this run actually restored; on the no-switch-work path only a mask from the last `rerun_window_minutes` restores anything — a stale mask on an unrelated later start restores nothing. Mask age is clamped at 0, so a zero re-run window disables the no-switch-work bulb window entirely. Waits a boot grace when switches were restored (`bulb_boot_grace_seconds`, default 8), then every round sends one `light.turn_off` with every target bulb that is not `unavailable`, for at least the clamped minimum window (`bulb_min_window_seconds`, default 25, capped by `bulb_wait_seconds`) and longer while targets are still `unavailable` or `on`, up to `bulb_wait_seconds` (default 60), with no round starting past `post_deadline_seconds` (default 100) after the run started.
+2. Restores every known-model switch that is out of SBM in waves, softest first: switches with no bulbs to turn off go immediately in one batch, then the rest in groups of three with `restore_stagger_seconds` (default 3) between waves, so the bulbs do not all rejoin Zigbee at once. Per wave: one turn_on, one settle, one select per SBM option. The pre-only `dimmer_mode` check does not gate post. Settle delays run only when the batch before them sent anything.
+3. Whenever the mask is valid (under 24 h old, not more than 300 s in the future) and names bulbs to restore, restores those bulbs: when switches were restored it covers every 0-bit bulb of a fresh mask, but a mask older than `rerun_window_minutes` (default 15) is limited to the bulbs of the switches this run actually restored; on the no-switch-work path only a mask from the last `rerun_window_minutes` restores anything — a stale mask on an unrelated later start restores nothing. Mask age is clamped at 0, so a zero re-run window disables the no-switch-work bulb window entirely. Waits a boot grace when switches were restored (`bulb_boot_grace_seconds`, default 8), then every round sends one `light.turn_off` with every target bulb that is not `unavailable` and not confirmed off in two consecutive rounds, for at least the clamped minimum window (`bulb_min_window_seconds`, default 25, capped by `bulb_wait_seconds`) and longer while targets are still `unavailable` or `on`, up to `bulb_wait_seconds` (default 80), with no round starting past `post_deadline_seconds` (default 110) after the run started.
 4. Clears the helper when the run fully succeeds, or when the mask is invalid; after any other failure the kept mask lets a manual post re-run still restore bulbs. An unclean start (nothing for the switches or the bulbs to do) clears the helper and reports `ok`.
 5. With no valid mask it still restores the switches, leaves the bulbs as they come up, and reports `ok: false` (`mask_invalid` in `failed`).
 
@@ -28,7 +28,7 @@ Model detection: the SBM setting is changed only through each switch's `select` 
 ## Standards Notes
 
 - `mode: single` (`max_exceeded: silent`): a run never overlaps itself; Restart Hooks serializes hook calls, so this only drops overlapping manual runs.
-- The `switches` list runs in batched sequential calls rather than `parallel`: the script `parallel` action takes static branches only and cannot fan out over a list, and one call with a list reaches the Z-Wave nodes concurrently anyway (the integration serializes commands). Same-switch writes stay separated by `settle_ms`; pre runs 5 device calls normally (6 when the retry fires) plus the helper write. Post switch restore is at most 3 calls.
+- The `switches` list runs in batched sequential calls rather than `parallel`: the script `parallel` action takes static branches only and cannot fan out over a list. A multi-entity service call commands every entity (HA gathers them with `return_exceptions=True`), so batching is kept; one call with a list reaches the Z-Wave nodes while `continue_on_error` keeps one failure from aborting the run. Same-switch writes stay separated by `settle_ms`; pre runs 5 device calls normally (6 when the retry fires) plus the helper write. Post restores the switches in waves with a stagger gap instead of all at once, and skips bulbs confirmed off in two consecutive rounds, so a congested mesh clears faster.
 - Every device call uses `continue_on_error: true` with state verification afterwards, so one stuck device lands in `failed` instead of stopping the run.
 - Controls & Gating (`automation_override`, `blocking_entities`, `extra_conditions`, `respect_others`) are omitted because this script implements no autonomous device behavior to gate: it only runs as a restart hook (or a manual run that reconciles the same states).
 - Manual runs work: pre snapshots the current bulb states and parks the switches; post reconciles to SBM. A manual pre run does NOT capture a real pre-restart state — only a real pre-restart run does.

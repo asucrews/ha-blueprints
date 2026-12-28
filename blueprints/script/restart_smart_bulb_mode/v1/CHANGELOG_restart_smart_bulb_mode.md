@@ -1,5 +1,11 @@
 # CHANGELOG — Restart Smart Bulb Mode
 
+## v1.0.1
+
+- Post restores the switches in waves instead of all at once: switches with no bulbs to turn off go first in one batch, then the rest in groups of three with `restore_stagger_seconds` (default 3) between waves, so the bulbs do not all rejoin Zigbee at once. Batching is kept for the calls themselves: HA commands every entity in a multi-entity service call, and `continue_on_error` keeps one failure from aborting the run.
+- Bulb rounds skip bulbs confirmed `off` in two consecutive rounds (round one always sends, keeping the stale-off protection), cutting Zigbee traffic while the mesh is congested.
+- New defaults from the first live test: `bulb_wait_seconds` 80 (was 60), `post_deadline_seconds` 110 (was 100).
+
 ## v1.0.0
 
 Initial release.
