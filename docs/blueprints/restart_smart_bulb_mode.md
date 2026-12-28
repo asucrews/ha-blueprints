@@ -1,6 +1,6 @@
 # Restart Smart Bulb Mode
 
-Implementation documentation for `restart_smart_bulb_mode.yaml` (`v1.0.0`).
+Implementation documentation for `restart_smart_bulb_mode.yaml` (`v1.0.1`).
 
 ## Source
 
@@ -47,10 +47,12 @@ Takes the configured Z-Wave wall switches out of smart bulb mode (SBM) before a 
 | Input | Type | Default | Purpose |
 |---|---|---|---|
 | `settle_ms` | `number` (`100–5000`, `ms`) | `1000` | Delay between any two writes to the same switch |
-| `bulb_wait_seconds` | `number` (`0–600`, `s`) | `60` | Post only: how long to keep restoring the target bulbs before giving up on the ones still not off |
+| `bulb_wait_seconds` | `number` (`0–600`, `s`) | `80` | Post only: how long to keep restoring the target bulbs before giving up on the ones still not off |
 | `bulb_boot_grace_seconds` | `number` (`0–120`, `s`) | `8` | Post only: wait after the switches are back in SBM before the first bulb round (skipped when no switch was restored) |
 | `bulb_min_window_seconds` | `number` (`0–600`, `s`) | `25` | Post only: minimum seconds to keep commanding the target bulbs, even if they all read off early (capped by `bulb_wait_seconds`) |
 | `post_deadline_seconds` | `number` (`0–600`, `s`) | `100` | Post only: seconds after the run starts past which no new bulb round starts |
+| `restore_stagger_seconds` | `number` (`0–30`, `s`) | `3` | Post only: seconds between switch restore waves |
+| `max_bulbs_per_wave` | `number` (`1–25`) | `4` | Post only: at most how many bulbs' worth of switches restore in one wave; every restored switch counts all its bulbs, because restoring the mode can briefly cut power; an over-cap switch restores alone |
 | `rerun_window_minutes` | `number` (`0–1440`, `min`) | `15` | Post only: how long after pre a mask stays usable for the no-switch-work path; past it with nothing out of SBM, no bulb work runs |
 
 ## Behavior
@@ -64,11 +66,16 @@ Pre (`phase: pre`):
 Post (`phase: post`):
 
 1. Waits (up to 30 s) for the configured mode selects and switches to be available again, detects each switch's model from its now-available options, then validates the mask (groups and bits line up with the list, timestamp under 24 h old and not more than 300 s in the future).
-2. Turns on every known-model switch out of SBM (one call), waits `settle_ms`, selects SBM (one call per SBM option), waits `settle_ms`. The pre-only `dimmer_mode` check does not gate post. Settle delays run only when the batch before them sent anything.
-3. Whenever the mask is valid (under 24 h old, not more than 300 s in the future) and names bulbs to restore, turns off those bulbs: when switches were restored it covers every 0-bit bulb of a fresh mask, but a mask older than `rerun_window_minutes` (default 15 min) is limited to the bulbs of the switches this run actually restored; on the no-switch-work path only a mask from the last `rerun_window_minutes` restores anything — a stale mask on an unrelated later start (crash, power loss) restores nothing. Mask age is clamped at 0, so a zero re-run window disables the no-switch-work bulb window entirely. Waits a boot grace when switches were restored (default 8 s), then one `light.turn_off` per round with every target bulb that is not `unavailable`, for at least the clamped minimum window (default 25 s) and longer while targets are still `unavailable` or `on`, up to 60 s, with no round starting past `post_deadline_seconds` (default 100 s) after the run started.
+2. Restores every known-model switch that is out of SBM in waves packed by bulb count: every restored switch counts all its bulbs, because restoring the mode can briefly cut power and reboot bulbs that stayed on. At most `max_bulbs_per_wave` (default 4) bulbs per wave (an over-cap switch restores alone), with `restore_stagger_seconds` (default 3 s) between waves. Per wave: one turn_on, one settle, one select per SBM option. The pre-only `dimmer_mode` check does not gate post. Settle delays run only when the batch before them sent anything.
+3. Whenever the mask is valid (under 24 h old, not more than 300 s in the future) and names bulbs to restore, turns off those bulbs: when switches were restored it covers every 0-bit bulb of a fresh mask, but a mask older than `rerun_window_minutes` (default 15 min) is limited to the bulbs of the switches this run actually restored; on the no-switch-work path only a mask from the last `rerun_window_minutes` restores anything — a stale mask on an unrelated later start (crash, power loss) restores nothing. Mask age is clamped at 0, so a zero re-run window disables the no-switch-work bulb window entirely. On the switch-restored path each out-of-SBM switch's own state (read right after the entity wait, before post restores power) is compared with its mask group: an all-0 group on a switch that reads on leaves its bulbs alone, while a group with a 1 bit on a switch that reads off, with one of its bulbs still reading on, turns off every bulb of that switch; otherwise the mask decides. Waits a boot grace when switches were restored (default 8 s), then one `light.turn_off` per round with every target bulb that is not `unavailable` and not (past the minimum window with an off reading at the end of the previous round and still off), for at least the clamped minimum window (default 25 s) and longer while targets are still `unavailable` or `on`, up to 80 s, with no round starting past `post_deadline_seconds` (default 100 s) after the run started. If the deadline ends the window before the minimum has passed, every target counts as failed so the run reports `ok: false` and keeps the mask for a manual re-run.
 4. Clears the helper when the run fully succeeds, or when the mask is invalid; after any other failure the kept mask lets a manual post re-run still restore bulbs. An unclean start (nothing for the switches or the bulbs to do) clears the helper and returns `ok`.
 
 Returns `{"ok": ..., "failed": [...]}` via `stop` + `response_variable`. `mask_invalid` in `failed` means the switches were restored but the bulbs were left as they came up.
+
+## Known limits
+
+- A bulb that keeps reporting a stale `off` for longer than the boot grace plus the minimum window, and only then reports `on`, is not caught, and the run reports `ok`. Raise `bulb_min_window_seconds` if bulbs report state late.
+- Only the bulb window checks the post deadline. Very slow switch restores can reach the restart hook timeout mid-restore. The mask is then kept, and a manual re-run more than `rerun_window_minutes` later only targets the switches it still has to restore.
 
 ## Setup order
 
