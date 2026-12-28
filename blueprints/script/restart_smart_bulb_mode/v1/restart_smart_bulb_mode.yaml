@@ -124,6 +124,14 @@ blueprint:
         bulbs alone while it retries the restore. Bulbs still unavailable
         when post reads states lose the wall-off signal (nothing reads on)
         and fall back to the mask.
+      • A bulb that keeps reporting a stale `off` for longer than the boot
+        grace plus the minimum window, and only then reports `on`, is not
+        caught, and the run reports `ok`. Raise `bulb_min_window_seconds`
+        if bulbs report state late.
+      • Only the bulb window checks the post deadline. Very slow switch
+        restores can reach the restart hook timeout mid-restore. The mask is
+        then kept, and a manual re-run more than `rerun_window_minutes`
+        later only targets the switches it still has to restore.
   input:
     hook_phase:
       name: Hook phase

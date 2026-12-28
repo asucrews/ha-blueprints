@@ -1343,8 +1343,9 @@ async def main():
     assert not any(24 <= t - off_times31[0] <= 28 for t in off_times31), off_times31
     ok("post sends a twice-booting bulb until it stays off")
 
-    # 32. S1: four wall_off switches (4, 4, 3, 3 bulbs, all read off with
-    # 1-bit groups) each restore alone: no wave goes over the cap.
+    # 32. U7 all-bulbs wave-split test: four multi-bulb switches (4, 4, 3,
+    # 3 bulbs, all read off with 1-bit groups) each restore alone: no wave
+    # goes over the cap.
     bulb_counts32 = [4, 4, 3, 3]
     tags32 = [f"mm{i:02d}33xy" for i in range(1, 5)]
     groups32 = ["1000", "0001", "101", "010"]
@@ -1385,7 +1386,7 @@ async def main():
         assert as_list(d.get("entity_id")) == [f"light.{tag}_dimmer"], (d, tag)
     for (t0, _), (t1, _) in zip(on_calls32, on_calls32[1:]):
         assert 2.5 <= t1 - t0 <= 5.5, on_calls32
-    ok("post keeps wall_off switches to one wave each")
+    ok("post splits multi-bulb switches by the wave cap")
 
     # 33. N1: the deadline cuts the window short of the minimum with a
     # stale-off bulb: ok false, mask kept for a manual re-run.
@@ -1457,6 +1458,39 @@ async def main():
     assert on_calls34[1][0] - on_calls34[0][0] >= 2.5, on_calls34
     assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
     ok("post splits kept-on switches by the wave cap")
+
+    # 35. Known limit, pinned not fixed: a bulb that reads stale off past
+    # the boot grace plus the minimum window, and only reports on at 25 s
+    # (after the run is done), is not caught: ok true, 2 sends, mask
+    # cleared. Raise the minimum window for late-reporting bulbs.
+    async def setup35(hass, world):
+        register_vzw31(hass, "tt11uu")
+        hass.states.async_set("select.tt11uu_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.tt11uu_dimmer", "off")
+        hass.states.async_set("light.tt11uu_bulb_1", "off")
+        world.after(25, "light.tt11uu_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs35 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.tt11uu_dimmer", "select.tt11uu_smart_bulb_mode", ["light.tt11uu_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 40,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 10,
+    }
+    world, response = await run(text, inputs35, setup35, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    off_times35 = [t for t, n in world.call_times if n == "light.turn_off"]
+    assert len(off_times35) == 2, world.call_times
+    assert 4 <= off_times35[1] - off_times35[0] <= 7, off_times35
+    ok("post reports ok when a bulb flips on after the window (known limit)")
 
     print(f"DONE {count} checks", flush=True)
 

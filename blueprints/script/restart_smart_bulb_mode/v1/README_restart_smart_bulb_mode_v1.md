@@ -30,6 +30,8 @@ Model detection: the SBM setting is changed only through each switch's `select` 
 - If pre fails to park a switch on (device failure or the 10 s hook cap), post reads the still-off switch as a wall-off and turns those bulbs off; the pre failure itself is reported by the pre run's result.
 - After a failed switch restore, a manual re-run reads the powered switch as wall-on and leaves its bulbs alone while it retries the restore.
 - Bulbs still unavailable when post reads states lose the wall-off signal (nothing reads on) and fall back to the mask.
+- A bulb that keeps reporting a stale `off` for longer than the boot grace plus the minimum window, and only then reports `on`, is not caught, and the run reports `ok`. Raise `bulb_min_window_seconds` if bulbs report state late.
+- Only the bulb window checks the post deadline. Very slow switch restores can reach the restart hook timeout mid-restore. The mask is then kept, and a manual re-run more than `rerun_window_minutes` later only targets the switches it still has to restore.
 
 ## Standards Notes
 

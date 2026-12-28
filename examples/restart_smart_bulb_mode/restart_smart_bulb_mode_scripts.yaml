@@ -30,7 +30,7 @@ script:
         phase: post
         state_helper: input_text.example_restart_bulb_state
         settle_ms: 1000
-        bulb_wait_seconds: 60
+        bulb_wait_seconds: 80
         switches:
           - switch: light.example_switch_a
             mode_select: select.example_switch_a_smart_bulb_mode
