@@ -362,9 +362,11 @@ async def main():
     assert len(on_calls) == 1 and len(as_list(on_calls[0].get("entity_id"))) == 2, world.calls
     select_calls = [n for n, _ in world.calls if n == "select.select_option"]
     assert len(select_calls) == 2, world.calls
-    # Skip rule: both bulbs go off in round one, so round two sends nothing.
+    # Skip rule: both bulbs go off in round one, but the minimum window
+    # (10 s) has not passed, so round two still sends; round three is
+    # skipped and the window ends there.
     off_times = [t for t, n in world.call_times if n == "light.turn_off"]
-    assert len(off_times) == 1, world.call_times
+    assert len(off_times) == 2, world.call_times
     assert time.monotonic() - started4 < 20, "bulb window overruns"
     # Bit-0 bulbs off (ii bulb_1 was on -> off; kk bulb_1 was on -> off),
     # bit-1 bulb (ii bulb_2) stays on.
@@ -787,19 +789,28 @@ async def main():
     assert time.monotonic() - started16 < 60, "run overruns the post budget"
     ok("post full entity wait plus slow bulb ends well under 120 s")
 
-    # 17. N5: a mask timestamp from the future is invalid.
+    # 17. N5: a mask timestamp from the future is invalid. With two
+    # switches out of SBM the invalid mask still restores every switch,
+    # packed by bulb count (1 + 4 bulbs over the cap of 4: two waves).
     async def setup17(hass, world):
         register_vzw31(hass, "yz01ab")
         hass.states.async_set("select.yz01ab_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
         hass.states.async_set("light.yz01ab_dimmer", "on")
         hass.states.async_set("light.yz01ab_bulb_1", "on")
+        register_vzw31(hass, "bb22cc")
+        hass.states.async_set("select.bb22cc_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.bb22cc_dimmer", "on")
+        for i in range(1, 5):
+            hass.states.async_set(f"light.bb22cc_bulb_{i}", "on")
         import time as _t
-        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) + 3600};0")
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) + 3600};0,0000")
 
     inputs17 = {
         "phase": "post",
         "switches": switches_input([
             ("light.yz01ab_dimmer", "select.yz01ab_smart_bulb_mode", ["light.yz01ab_bulb_1"]),
+            ("light.bb22cc_dimmer", "select.bb22cc_smart_bulb_mode",
+             [f"light.bb22cc_bulb_{i}" for i in range(1, 5)]),
         ]),
         "state_helper": "input_text.test_mask",
         "settle_ms": 100,
@@ -811,7 +822,13 @@ async def main():
     assert response["ok"] is False, response
     assert response["failed"] == ["mask_invalid"], response
     assert world.hass.states.get("select.yz01ab_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("select.bb22cc_smart_bulb_mode").state == "Enable"
     assert world.hass.states.get("light.yz01ab_bulb_1").state == "on"
+    on_calls17 = [(t, d) for (t, _n1), (n2, d) in zip(world.call_times, world.calls) if n2 == "homeassistant.turn_on"]
+    assert len(on_calls17) == 2, world.calls
+    assert as_list(on_calls17[0][1].get("entity_id")) == ["light.yz01ab_dimmer"], on_calls17
+    assert as_list(on_calls17[1][1].get("entity_id")) == ["light.bb22cc_dimmer"], on_calls17
+    assert on_calls17[1][0] - on_calls17[0][0] >= 2.5, on_calls17
     ok("post future mask is rejected like an invalid one")
 
     # 18. SB1a: fresh mask (2 min old) on the no-switch path restores.
@@ -965,30 +982,29 @@ async def main():
     assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
     ok("post zero window disables the no-switch bulb window")
 
-    # 23. Stagger: the no-bit-0 switch restores first without waiting, the
-    # others follow in a group after the stagger gap.
+    # 23. B2: live-like list — 10 switches with 2,1,1,3,3,2,2,4,2,4 bulbs,
+    # all parked off. Waves pack by bulb count (cap 4): no wave exceeds 4,
+    # and the two 4-bulb switches each restore alone.
+    bulb_counts23 = [2, 1, 1, 3, 3, 2, 2, 4, 2, 4]
+    tags23 = [f"t{i:02d}11xy" for i in range(1, 11)]
+
     async def setup23(hass, world):
-        register_vzw31(hass, "aa11bb")
-        hass.states.async_set("select.aa11bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.aa11bb_dimmer", "on")
-        hass.states.async_set("light.aa11bb_bulb_1", "on")
-        register_vzw31(hass, "cc11dd")
-        hass.states.async_set("select.cc11dd_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.cc11dd_dimmer", "off")
-        hass.states.async_set("light.cc11dd_bulb_1", "on")
-        register_vzw31(hass, "ee11ff")
-        hass.states.async_set("select.ee11ff_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-        hass.states.async_set("light.ee11ff_dimmer", "off")
-        hass.states.async_set("light.ee11ff_bulb_1", "on")
+        for tag, n in zip(tags23, bulb_counts23):
+            register_vzw31(hass, tag)
+            hass.states.async_set(f"select.{tag}_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+            hass.states.async_set(f"light.{tag}_dimmer", "off")
+            for i in range(1, n + 1):
+                hass.states.async_set(f"light.{tag}_bulb_{i}", "off")
         import time as _t
-        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1,0,0")
+        groups23 = ",".join("0" * n for n in bulb_counts23)
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};{groups23}")
 
     inputs23 = {
         "phase": "post",
         "switches": switches_input([
-            ("light.aa11bb_dimmer", "select.aa11bb_smart_bulb_mode", ["light.aa11bb_bulb_1"]),
-            ("light.cc11dd_dimmer", "select.cc11dd_smart_bulb_mode", ["light.cc11dd_bulb_1"]),
-            ("light.ee11ff_dimmer", "select.ee11ff_smart_bulb_mode", ["light.ee11ff_bulb_1"]),
+            (f"light.{tag}_dimmer", f"select.{tag}_smart_bulb_mode",
+             [f"light.{tag}_bulb_{i}" for i in range(1, n + 1)])
+            for tag, n in zip(tags23, bulb_counts23)
         ]),
         "state_helper": "input_text.test_mask",
         "settle_ms": 100,
@@ -997,20 +1013,25 @@ async def main():
         "bulb_min_window_seconds": 0,
         "restore_stagger_seconds": 3,
     }
-    world, response = await run(text, inputs23, setup23)
+    world, response = await run(text, inputs23, setup23, timeout=90)
     assert response["ok"] is True, response
     assert response["failed"] == [], response
-    assert world.hass.states.get("select.aa11bb_smart_bulb_mode").state == "Enable"
-    assert world.hass.states.get("select.cc11dd_smart_bulb_mode").state == "Enable"
-    assert world.hass.states.get("select.ee11ff_smart_bulb_mode").state == "Enable"
-    # Fast chunk (aa, no bit-0 bulbs) restores first; cc+ee follow one wave
-    # later, after the stagger gap.
+    for tag, n in zip(tags23, bulb_counts23):
+        assert world.hass.states.get(f"select.{tag}_smart_bulb_mode").state == "Enable", tag
+        for i in range(1, n + 1):
+            assert world.hass.states.get(f"light.{tag}_bulb_{i}").state == "off", tag
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    # Greedy packing in switch order: [2,1,1], [3], [3], [2,2], [4], [2], [4].
+    plan23 = [[0, 1, 2], [3], [4], [5, 6], [7], [8], [9]]
+    assert [sum(bulb_counts23[i] for i in wave) for wave in plan23] == [4, 3, 3, 4, 4, 2, 4]
     on_calls = [(t, d) for (t, _n1), (n2, d) in zip(world.call_times, world.calls) if n2 == "homeassistant.turn_on"]
-    assert len(on_calls) == 2, world.calls
-    assert as_list(on_calls[0][1].get("entity_id")) == ["light.aa11bb_dimmer"], on_calls
-    assert sorted(as_list(on_calls[1][1].get("entity_id"))) == ["light.cc11dd_dimmer", "light.ee11ff_dimmer"], on_calls
-    assert 2.5 <= on_calls[1][0] - on_calls[0][0] <= 5.5, on_calls
-    ok("post staggers restore waves softest first")
+    assert len(on_calls) == len(plan23), world.calls
+    for (_, d), wave in zip(on_calls, plan23):
+        assert as_list(d.get("entity_id")) == [f"light.{tags23[i]}_dimmer" for i in wave], (d, wave)
+    for (t0, _), (t1, _) in zip(on_calls, on_calls[1:]):
+        assert 2.5 <= t1 - t0 <= 5.5, on_calls
+    assert 17 <= on_calls[-1][0] - on_calls[0][0] <= 22, on_calls
+    ok("post packs restore waves by bulb count with stagger gaps")
 
     # 24. One bulb raising "did not respond" does not stop the others from
     # going off in the first round, and the loop still ends on schedule.
@@ -1052,8 +1073,8 @@ async def main():
     assert time.monotonic() - started24 < 20, "raising bulb holds up the loop"
     ok("post raising bulb does not hold up the others")
 
-    # 25. Skip rule: a bulb off from the start gets one send, then silence
-    # for the rest of the minimum window.
+    # 25. Skip rule: sends keep going through the minimum window even when
+    # the bulb reads off from the start; only then is the repeat spared.
     async def setup25(hass, world):
         register_vzw31(hass, "ii11jj")
         hass.states.async_set("select.ii11jj_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
@@ -1077,9 +1098,10 @@ async def main():
     world, response = await run(text, inputs25, setup25)
     assert response["ok"] is True, response
     off_times = [t for t, n in world.call_times if n == "light.turn_off"]
-    assert len(off_times) == 1, world.call_times
+    assert len(off_times) == 2, world.call_times
+    assert 4 <= off_times[1] - off_times[0] <= 7, off_times
     assert time.monotonic() - started25 >= 9, "minimum window was not honored"
-    ok("post skips bulbs confirmed off twice in a row")
+    ok("post sends through the minimum window before skipping off bulbs")
 
     # 26. Deadline with the late entity join, stagger, and a dead bulb:
     # ends under 120 s with the mask kept. The fast chunk goes first, the
@@ -1098,10 +1120,12 @@ async def main():
         world.dead.add("light.mm11nn_bulb_1")
         for tag in ("kk11ll", "oo11pp", "mm11nn", "qq11rr"):
             world.after(25, f"select.{tag}_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
-            # kk's group has a 1 bit (pre left it on); the rest parked off.
+            # kk's bulb was off at pre (wall paddle turned the switch on
+            # while HA was down, so post leaves its bulb alone); the rest
+            # parked off.
             world.after(25, f"light.{tag}_dimmer", "on" if tag == "kk11ll" else "off")
         import time as _t
-        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1,00,0,0")
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0,00,0,0")
 
     inputs26 = {
         "phase": "post",
@@ -1130,14 +1154,18 @@ async def main():
     assert world.hass.states.get("light.oo11pp_bulb_1").state == "off"
     assert world.hass.states.get("light.oo11pp_bulb_2").state == "off"
     assert world.hass.states.get("light.qq11rr_bulb_1").state == "off"
-    # Fast chunk (kk, no bit-0 bulbs) restored first; slow chunk followed
-    # after the stagger gap.
+    # Bulb-count waves (cap 4): [kk,oo,mm] (1+2+1) then [qq], with the
+    # stagger gap between them. kk rides along (wall_on, no targets) but
+    # still counts its bulb toward the wave.
     on_calls26 = [(t, d) for (t, _n1), (n2, d) in zip(world.call_times, world.calls) if n2 == "homeassistant.turn_on"]
     assert len(on_calls26) == 2, world.calls
-    assert as_list(on_calls26[0][1].get("entity_id")) == ["light.kk11ll_dimmer"], on_calls26
+    assert as_list(on_calls26[0][1].get("entity_id")) == [
+        "light.kk11ll_dimmer", "light.oo11pp_dimmer", "light.mm11nn_dimmer",
+    ], on_calls26
+    assert as_list(on_calls26[1][1].get("entity_id")) == ["light.qq11rr_dimmer"], on_calls26
     assert on_calls26[1][0] - on_calls26[0][0] >= 2.5, on_calls26
     kept26 = world.hass.states.get("input_text.test_mask").state
-    assert re.fullmatch(r"\d+;1,00,0,0", kept26), kept26
+    assert re.fullmatch(r"\d+;0,00,0,0", kept26), kept26
     assert time.monotonic() - started26 < 115, "run overruns the hook timeout"
     ok("post deadline holds with late join, stagger and dead bulb")
 
@@ -1242,6 +1270,78 @@ async def main():
     ), world.calls
     assert world.hass.states.get("input_text.test_mask").state == ""
     ok("post falls back to the mask for an unavailable switch")
+
+    # 30. B1: the first command is lost but the bulb reads off throughout:
+    # sends still keep going through the minimum window.
+    async def setup30(hass, world):
+        register_vzw31(hass, "jj11kk")
+        hass.states.async_set("select.jj11kk_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.jj11kk_dimmer", "off")
+        hass.states.async_set("light.jj11kk_bulb_1", "off")
+        world.raising.add("light.jj11kk_bulb_1")
+
+        async def unraise():
+            await asyncio.sleep(2)
+            world.raising.discard("light.jj11kk_bulb_1")
+
+        world.scheduled.append(asyncio.ensure_future(unraise()))
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs30 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.jj11kk_dimmer", "select.jj11kk_smart_bulb_mode", ["light.jj11kk_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 20,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 10,
+    }
+    world, response = await run(text, inputs30, setup30)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.jj11kk_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    off_times30 = [t for t, n in world.call_times if n == "light.turn_off"]
+    assert len(off_times30) == 2, world.call_times
+    assert 4 <= off_times30[1] - off_times30[0] <= 7, off_times30
+    ok("post keeps sending through the minimum window after a lost command")
+
+    # 31. B1: the bulb boots at full brightness twice mid-window (12 s and
+    # 20 s): it is sent to until it stays off, past the minimum window.
+    async def setup31(hass, world):
+        register_vzw31(hass, "ll11mm")
+        hass.states.async_set("select.ll11mm_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.ll11mm_dimmer", "off")
+        hass.states.async_set("light.ll11mm_bulb_1", "off")
+        world.after(12, "light.ll11mm_bulb_1", "on")
+        world.after(20, "light.ll11mm_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs31 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.ll11mm_dimmer", "select.ll11mm_smart_bulb_mode", ["light.ll11mm_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 40,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 22,
+    }
+    world, response = await run(text, inputs31, setup31, timeout=90)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.ll11mm_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    off_times31 = [t for t, n in world.call_times if n == "light.turn_off"]
+    assert len(off_times31) == 5, world.call_times
+    assert off_times31[-1] - off_times31[0] >= 18, off_times31
+    assert not any(24 <= t - off_times31[0] <= 28 for t in off_times31), off_times31
+    ok("post sends a twice-booting bulb until it stays off")
 
     print(f"DONE {count} checks", flush=True)
 

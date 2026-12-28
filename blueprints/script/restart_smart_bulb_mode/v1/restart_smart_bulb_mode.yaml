@@ -31,11 +31,12 @@ blueprint:
         anything, plus a half settle after a retry before verification.
       • Phase `post` first waits (up to 30 s) for the configured mode selects
         and switches to be available again, then restores every known-model
-        switch that is out of SBM in waves, softest first: switches with no
-        bulbs to turn off go immediately in one batch, then the rest in
-        groups of three with `restore_stagger_seconds` (default 3) between
-        waves, so the bulbs do not all rejoin Zigbee at once. The pre-only
-        `dimmer_mode` check does not gate post. Then, whenever the mask is
+        switch that is out of SBM in waves packed by bulb count: at most
+        `max_bulbs_per_wave` (default 4) bulbs that lost power per wave
+        (an over-cap switch restores alone), with `restore_stagger_seconds`
+        (default 3) between waves, so at most one wave's worth of bulbs
+        rejoins Zigbee at a time. The pre-only `dimmer_mode` check does not
+        gate post. Then, whenever the mask is
         fresh (under 24 h old, and not more than 300 s in the future) and
         names bulbs to restore, it restores those bulbs: when switches were
         restored it covers every 0-bit bulb of a fresh mask, but a mask older
@@ -60,11 +61,11 @@ blueprint:
         boot grace when switches were
         restored (skipped otherwise) and every round sends one
         `light.turn_off` with every target bulb that is not `unavailable`
-        and not confirmed off in two consecutive rounds, for at least the
-        minimum window and longer while targets are still `unavailable` or
-        `on`, up to `bulb_wait_seconds` (default 80), with no round
-        starting past `post_deadline_seconds` (default 110) after the run
-        started.
+        and not (past the minimum window with an off reading at the end of
+        the previous round and still off), for at least the minimum window
+        and longer while targets are still `unavailable` or `on`, up to
+        `bulb_wait_seconds` (default 80), with no round starting past
+        `post_deadline_seconds` (default 100) after the run started.
       • The SBM setting is changed only through each switch's `select` entity
         (`select.select_option`). The model is read from that select's options
         list: an `Enable` option means VZW31-SN (SBM `Enable`, normal
@@ -89,18 +90,21 @@ blueprint:
         requires: `ok` is true only when every switch reached its target mode
         (and, in post, every restored bulb reached its target state).
 
-    KNOWN LIMITS (v1.0.0)
+    KNOWN LIMITS (v1.0.1)
       • The `switches` list runs in batched sequential phases (the script
         `parallel` action takes static branches only, so it cannot fan out
         over a list). Same-switch writes stay separated by `settle_ms`
         (settles run only when the phase before them sent anything, plus a
         half settle after a retry). Pre runs 5 device calls normally
-        (6 when the retry fires) plus the helper write (about 4–8 s
-        for 9 switches), inside the 10 s hook timeout; post restores the
-        switches in waves (about 4 s per wave of three plus the stagger
-        gap), then the bulb window (boot grace plus rounds up to
-        `bulb_wait_seconds`, with no round starting past
-        `post_deadline_seconds`), inside the 120 s hook timeout.
+        (6 when the retry fires) plus the helper write (about 4–8 s),
+        inside the 10 s hook timeout; post restores the switches in waves
+        packed by bulb count (at most `max_bulbs_per_wave`, default 4,
+        bulbs that lost power per wave — 7 waves and 6 stagger gaps for
+        the live 10-switch list), then the bulb window (boot grace plus
+        rounds up to `bulb_wait_seconds`, with no round starting past
+        `post_deadline_seconds`, default 100), inside the 120 s hook
+        timeout. Worst case about 100 s: 30 s entity wait + ~32 s restore
+        + 8 s grace + the window cut off by the deadline.
       • Pre-restart hooks take no variables, so a manual pre run snapshots the
         CURRENT bulb states — only a real pre-restart run captures the true
         pre-restart state.
@@ -162,7 +166,7 @@ blueprint:
     timing:
       name: Timing (optional)
       icon: mdi:timer
-      description: Settle delay between writes to the same switch, and (post only) the bulb boot grace, minimum restore window and overall wait.
+      description: Settle delay between writes to the same switch, and (post only) the restore wave size, bulb boot grace, minimum restore window and overall wait.
       collapsed: true
       input:
         settle_ms:
@@ -185,8 +189,9 @@ blueprint:
           description: >
             Post only: up to how many seconds to keep restoring the target
             bulbs before giving up on the ones still not off (they end up in
-            `failed`). Bulbs are commanded together, not one by one; bulbs
-            confirmed off in two consecutive rounds are skipped.
+            `failed`). Bulbs are commanded together, not one by one; a bulb
+            that read off at the end of the previous round and still reads
+            off is skipped, but only once the minimum window has passed.
           default: 80
           selector:
             number:
@@ -217,7 +222,7 @@ blueprint:
             round starts (one round plus its 5 s delay is kept under it).
             Caps the bulb window so post stays inside the hook timeout even
             with a slow mesh.
-          default: 110
+          default: 100
           selector:
             number:
               min: 0
@@ -244,10 +249,9 @@ blueprint:
         restore_stagger_seconds:
           name: Restore stagger (optional)
           description: >
-            Post only: seconds between restore waves. Switches with no
-            bulbs to turn off restore first in one batch; the rest restore
-            in groups of three with this gap, so the bulbs do not all
-            rejoin Zigbee at once.
+            Post only: seconds between restore waves. Waves are packed by
+            bulb count (see below), so at most one wave's worth of bulbs
+            rejoins Zigbee at a time.
           default: 3
           selector:
             number:
@@ -256,6 +260,22 @@ blueprint:
               step: 1
               mode: slider
               unit_of_measurement: s
+        max_bulbs_per_wave:
+          name: Max bulbs per wave (optional)
+          description: >
+            Post only: at most how many bulbs' worth of switches restore
+            in one wave. Only bulbs that lost power count: a switch with
+            an all-0 mask group (pre parked it off) contributes all its
+            bulbs; other switches contribute none. With an invalid mask
+            every bulb counts since we don't know which lost power. A
+            switch with more bulbs than the cap gets its own wave.
+          default: 4
+          selector:
+            number:
+              min: 1
+              max: 25
+              step: 1
+              mode: slider
         bulb_min_window_seconds:
           name: Bulb minimum window (optional)
           description: >
@@ -291,6 +311,7 @@ sequence:
       cfg_boot_grace: !input bulb_boot_grace_seconds
       cfg_min_window: !input bulb_min_window_seconds
       cfg_post_deadline: !input post_deadline_seconds
+      cfg_max_bulbs: !input max_bulbs_per_wave
       cfg_rerun_window: !input rerun_window_minutes
       cfg_stagger: !input restore_stagger_seconds
       run_start: "{{ as_timestamp(now()) }}"
@@ -724,26 +745,40 @@ sequence:
               # last minutes may restore bulbs when no switch was restored.
               rerun_ok: "{{ mask_valid and mask_age_ok }}"
               bulb_go: "{{ mask_valid and ((target_off | count) > 0) and (switches_restored or rerun_ok) }}"
-              # Restore waves, softest first: switches with no bulbs to turn
-              # off restore in one batch (their bulbs need no follow-up
-              # commands); the rest restore in groups of three with
-              # restore_stagger_seconds between waves, so the bulbs do not
-              # all rejoin Zigbee at once.
+              # Restore waves, packed by bulb count: a switch contributes
+              # the bulbs pre turned off (an all-0 mask group — those bulbs
+              # lost power and rejoin when post powers the switch); with an
+              # invalid mask every bulb counts since we don't know which
+              # lost power. Waves fill greedily in switch order up to
+              # max_bulbs_per_wave, and a switch over the cap gets its own
+              # wave. The stagger gap between waves keeps the rejoin storm
+              # to one wave at a time.
               restore_chunks: >-
-                {% set ns = namespace(fast=[], slow=[]) %}
-                {% for item in sw_info %}
-                  {% if item.switch in need_restore %}
-                    {% set has = namespace(t=false) %}
-                    {% for b in item.bulbs %}
-                      {% if b in target_off %}{% set has.t = true %}{% endif %}
-                    {% endfor %}
-                    {% if has.t %}{% set ns.slow = ns.slow + [item.switch] %}
-                    {% else %}{% set ns.fast = ns.fast + [item.switch] %}{% endif %}
+                {% set ns = namespace(waves=[], cur=[], total=0) %}
+                {% set cap = [cfg_max_bulbs | int(4), 1] | max %}
+                {% for i in range(sw_info | count) %}
+                  {% if sw_info[i].switch in need_restore %}
+                    {% set group = mask_groups[i] if mask_valid and (mask_groups | count) == (sw_info | count) else '' %}
+                    {% if (group | length) == (sw_info[i].bulbs | count) and ('1' not in group) %}
+                      {% set contrib = sw_info[i].bulbs | count %}
+                    {% elif not mask_valid %}
+                      {% set contrib = sw_info[i].bulbs | count %}
+                    {% else %}
+                      {% set contrib = 0 %}
+                    {% endif %}
+                    {% if contrib > cap or (ns.cur | count) == 0 or ns.total + contrib > cap %}
+                      {% if (ns.cur | count) > 0 %}{% set ns.waves = ns.waves + [ns.cur] %}{% endif %}
+                      {% set ns.cur = [sw_info[i].switch] %}
+                      {% set ns.total = contrib %}
+                    {% else %}
+                      {% set ns.cur = ns.cur + [sw_info[i].switch] %}
+                      {% set ns.total = ns.total + contrib %}
+                    {% endif %}
                   {% endif %}
                 {% endfor %}
+                {% if (ns.cur | count) > 0 %}{% set ns.waves = ns.waves + [ns.cur] %}{% endif %}
                 {% set groups = namespace(list=[]) %}
-                {% set all_groups = ([ns.fast] if (ns.fast | count) > 0 else []) + (ns.slow | batch(3) | list) %}
-                {% for g in all_groups %}
+                {% for g in ns.waves %}
                   {% set ch = namespace(switches=[], vzw31=[], zen71=[]) %}
                   {% for item in sw_info %}
                     {% if item.switch in g %}
@@ -772,11 +807,12 @@ sequence:
               - variables:
                   sw_failed: []
             else:
-              # 2. Restore power wave by wave, softest first: the fast
-              # chunk (no bulbs to turn off) goes immediately, then each
-              # slow chunk after a stagger gap. Per wave: one turn_on,
-              # one settle, one select per SBM option — same-switch writes
-              # stay separated by settle_ms.
+              # 2. Restore power wave by wave, packed by bulb count (at most
+              # max_bulbs_per_wave bulbs that lost power per wave; an
+              # over-cap switch restores alone). The stagger gap runs
+              # between waves. Per wave: one turn_on, one settle, one select
+              # per SBM option — same-switch writes stay separated by
+              # settle_ms.
               - repeat:
                   for_each: "{{ restore_chunks }}"
                   sequence:
@@ -866,11 +902,14 @@ sequence:
                       seconds: "{{ cfg_boot_grace | int(8) }}"
               - variables:
                   bulb_start: "{{ as_timestamp(now()) }}"
-                  # Bulbs confirmed off at the end of the previous round.
-                  # A bulb skipped here was off then and is off now, so the
-                  # mesh is spared a repeat — but one send always goes out
-                  # first (round one, when this list is empty), which keeps
-                  # the stale-off protection.
+                  # Bulbs off at the end of the previous round — but a bulb
+                  # is only spared the repeat once the minimum window has
+                  # passed (elapsed is read fresh in round_targets below).
+                  # Every target gets at least one send (round one, when
+                  # this list is empty), and sends keep going through the
+                  # minimum window even when everything reads off, so a
+                  # lost first command against a stale off reading still
+                  # lands on a later round.
                   prev_off: []
               - repeat:
                   while:
@@ -889,8 +928,9 @@ sequence:
                     - variables:
                         round_targets: >-
                           {% set ns = namespace(ids=[]) %}
+                          {% set elapsed = as_timestamp(now()) - bulb_start %}
                           {% for b in target_off %}
-                            {% if states(b) != 'unavailable' and not (b in prev_off and states(b) == 'off') %}
+                            {% if states(b) != 'unavailable' and not (elapsed >= (bulb_min_eff | int(60)) and b in prev_off and states(b) == 'off') %}
                               {% set ns.ids = ns.ids + [b] %}
                             {% endif %}
                           {% endfor %}
