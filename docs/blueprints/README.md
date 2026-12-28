@@ -56,6 +56,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
 | `restart_hook_test.yaml` | script | `v1.1.0` | `2026.12.1` | [`restart_hook_test.md`](./restart_hook_test.md) |
+| `restart_smart_bulb_mode.yaml` | script | `v1.0.0` | `2026.12.1` | [`restart_smart_bulb_mode.md`](./restart_smart_bulb_mode.md) |
 
 ## Automation Blueprints
 
@@ -247,6 +248,10 @@ This folder contains implementation-focused documentation for the active bluepri
 10. [Restart Hook Test](./restart_hook_test.md)
    - Source: `blueprints/script/restart_hook_test/v1/restart_hook_test.yaml`
    - Example: `examples/restart_hook_test/restart_hook_test_scripts.yaml`
+
+11. [Restart Smart Bulb Mode](./restart_smart_bulb_mode.md)
+   - Source: `blueprints/script/restart_smart_bulb_mode/v1/restart_smart_bulb_mode.yaml`
+   - Example: `examples/restart_smart_bulb_mode/restart_smart_bulb_mode_scripts.yaml`
 
 ## Relationship
 
