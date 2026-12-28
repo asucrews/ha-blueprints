@@ -27,7 +27,7 @@ stand-alone (for example from a wall dimmer automation).
 Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can override those
 inputs per call using the script's optional `fields:`:
 
-- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.4.2, min HA `2026.12.1`)**:
+- **ON hook (`witb_lights_on_hook_vzw31sn.yaml`, v2.4.3, min HA `2026.12.1`)**:
   - *Home Assistant minimum*: `homeassistant.min_version` is `2026.12.1` (`v2.3.1` removed `_had_wait`, eliminating the 2025.4+ nested-variable scoping dependency).
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `check_lights` (optional blueprint input, list of `light` entities, default `[]`, v2.4.0+): individual bulbs used for every availability, SBM recovery, verify, recheck, and notification check (falling back to the resolved `lights` when empty). Set this to member bulbs when `lights` is a ZHA/HA light group (since a group stays available while any member is reachable) so any single missing bulb triggers recovery and alerts while commands still target the resolved `lights`.
@@ -36,14 +36,15 @@ inputs per call using the script's optional `fields:`:
   - `is_night` (optional, boolean): overrides the night time-window check (used by `day_night` mode when `brightness_pct` is omitted, and in notifications).
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`, v2.3.0+, unconditional in v2.3.1): when set, every light command (bulb `light.turn_on` commands including the first `turn_on`, verify retries, and recheck loop, plus pre-/post-toggle forced switch `turn_on` commands) is guarded unconditionally — if the entity's state is not `'on'`, the light command is skipped and the script stops. An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) finishes both parameter writes and records its reset bookkeeping ahead of the post-reset guards before stopping subsequent light commands. Calls that omit `occupancy_entity` are unchanged.
-- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.4.2, min HA `2026.12.1`)**:
+- **OFF hook (`witb_lights_off_hook_vzw31sn.yaml`, v2.4.3, min HA `2026.12.1`)**:
   - *Home Assistant minimum*: `homeassistant.min_version` is `2026.12.1` (`_had_wait` was removed, eliminating the 2025.4+ nested-variable scoping dependency).
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `check_lights` (optional blueprint input, list of `light` entities, default `[]`, v2.4.0+): individual bulbs used for every availability, SBM recovery, verify, recheck, and notification check (falling back to the resolved `lights` when empty). Commands still target the resolved `lights`.
   - `transition` (optional, number seconds): replaces configured `transition` input.
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`, v2.3.0+): when set, every bulb `light.turn_off` command (first `light.turn_off` on available bulbs, verify retries, post-reset `light.turn_off`, and recheck loop) and every forced switch `turn_on` command (pre-toggle and post-toggle during SBM reset) is guarded unconditionally — if the entity's state is `'on'`, the light command is skipped and the script stops. An in-progress Smart Bulb Mode parameter toggle (`0 -> 1`) finishes both parameter writes and records its reset bookkeeping ahead of the post-reset guards before stopping subsequent light commands. Calls that omit `occupancy_entity` (such as standalone or dimmer calls) are unchanged.
-- **Mobile notification tag (v2.4.0+, ON & OFF hooks)**: every `notify_service` call includes `data.tag: "witb-hook-<vzw31_entity>"` (e.g. `witb-hook-light.example_light_switch`) so newer phone alerts replace older ones for the same switch. `notify.mobile_app_*` accepts `data.tag`; non-mobile `notify.*` services that reject unknown `data` keys may fail if `notify_mode` is `notify` or `both`. Persistent notifications are unchanged.
+- **Mobile notification tag (v2.4.0+, ON & OFF hooks)**: every `notify_service` call includes `data.tag: "witb-hook-<vzw31_entity>"` (e.g. `witb-hook-light.example_light_switch`) so newer phone alerts replace older ones for the same switch. `notify.mobile_app_*` accepts `data.tag`; non-mobile `notify.*` services that reject unknown `data` keys may fail if `notify_mode` is `notify` or `both`.
+- **Persistent notification IDs (v2.4.3+, ON & OFF hooks)**: the `_power` / `_device` / `_status` IDs share one base ID that is per-switch by default (`<notify_notification_id default>_<vzw31_entity object ID>`, e.g. `witb_vzw31_sn_switch_bulb_on_example_light_switch`) so rooms no longer overwrite each other's persistent notifications. A custom `notify_notification_id` is used unchanged.
 
 When any field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs unchanged.
 

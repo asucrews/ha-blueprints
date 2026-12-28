@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.3'
+  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.4'
   description: |
-    Version: 1.0.3 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+    Version: 1.0.4 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind a
     Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
@@ -259,8 +259,9 @@ blueprint:
         notify_notification_id:
           name: Persistent notification id
           description: >
-            Used for persistent notifications so updates replace prior messages instead of creating spam. Set
-            a unique value per room/script if you don't want rooms to overwrite each other.
+            Used for persistent notifications so updates replace prior messages instead of creating spam. The
+            default is made unique per switch automatically (default text plus the switch object ID), so rooms
+            no longer overwrite each other. Set a custom value only to use a fixed ID instead.
           default: witb_zen71_switch_bulb_off
           selector:
             text: {}
@@ -355,9 +356,19 @@ sequence:
       _notify_mode: '{{ notify_mode | default(''persistent'') }}'
       _notify_service: '{{ notify_service | default('''') }}'
       _notify_prefix: '{{ notify_prefix | default(''WITB'') }}'
-      _notify_id_power: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_power'' }}'
-      _notify_id_device: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_device'' }}'
-      _notify_id_status: '{{ (notify_notification_id | default(''witb_zen71_switch_bulb_off'')) ~ ''_status'' }}'
+      _notify_id_base: >-
+        {% set _raw = notify_notification_id | default('', true) | string | trim -%}
+        {% if _raw != '' and _raw != 'witb_zen71_switch_bulb_off' -%}
+        {{ _raw }}
+        {%- else -%}
+        {% set _sw_raw = zen71_switch[0] if zen71_switch is sequence and zen71_switch is not string and zen71_switch is not mapping and (zen71_switch | length > 0) else zen71_switch -%}
+        {% set _sw = _sw_raw | default('', true) | string | trim -%}
+        {% set _obj = _sw.split('.', 1)[1] if '.' in _sw else '' -%}
+        {{ 'witb_zen71_switch_bulb_off' ~ ('_' ~ _obj if _obj else '') }}
+        {%- endif %}
+      _notify_id_power: '{{ _notify_id_base ~ ''_power'' }}'
+      _notify_id_device: '{{ _notify_id_base ~ ''_device'' }}'
+      _notify_id_status: '{{ _notify_id_base ~ ''_status'' }}'
       _notify_tag: '{{ ''witb-hook-'' ~ (zen71_switch | default('''', true)) }}'
       _verify_enabled: '{{ verify_enabled | default(true) }}'
       _verify_attempts: '{{ verify_attempts | default(3) | int(3) }}'

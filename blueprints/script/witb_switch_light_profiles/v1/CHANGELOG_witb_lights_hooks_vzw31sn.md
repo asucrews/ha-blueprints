@@ -6,6 +6,18 @@ Covers both hook scripts:
 
 ---
 
+## 2.4.3 — 2026-12-28 — Per-switch persistent notification IDs
+
+- **Both hooks (`witb_lights_on_hook_vzw31sn.yaml`, `witb_lights_off_hook_vzw31sn.yaml`)**: the persistent
+  notification IDs (`_power`, `_device`, `_status`) are now built from one per-switch base ID. When
+  `notify_notification_id` is left at its default (or empty), the base becomes
+  `<default>_<switch object ID>` (for example `witb_vzw31_sn_switch_bulb_on_example_light_switch`), so rooms
+  no longer overwrite or dismiss each other's notifications. A custom `notify_notification_id` is still used
+  unchanged. Existing instances need no input changes.
+- Versions: `witb_lights_off_hook_vzw31sn.yaml` 2.4.2 → 2.4.3; `witb_lights_on_hook_vzw31sn.yaml` 2.4.2 → 2.4.3.
+
+---
+
 ## 2.4.2 — 2026-12-14 — Don't abort on busy bulb light commands (#60, #63, #69)
 
 - **Both hooks (`witb_lights_on_hook_vzw31sn.yaml`, `witb_lights_off_hook_vzw31sn.yaml`)**: added `continue_on_error: true` to every bulb `light.turn_on` / `light.turn_off` step, so a failed command when the device or Zigbee coordinator queue is busy no longer stops the hook; the existing verify loop retries, and Smart Bulb Mode recovery, recheck, and notifications continue normally.

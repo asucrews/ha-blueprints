@@ -4,13 +4,13 @@
 
 Script blueprints:
 
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.4.2)
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.4.2)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.4.3)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.4.3)
 
 For Zooz ZEN71 switches in Smart Switch Mode, see the sibling ZEN71 profile docs:
 
-- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.3)
-- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.3)
+- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.4)
+- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.4)
 
 Both are `domain: script` with minimum Home Assistant `2026.12.1` (`_had_wait` has been removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`).
 
@@ -83,7 +83,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - `notify_mode` (`persistent`, `notify`, `both`; default: `persistent`)
 - `notify_service` (default: empty)
 - `notify_prefix` (default: `WITB`)
-- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_on` / `witb_vzw31_sn_switch_bulb_off`) and `clear_status_notifications_on_success` (default: `true`)
+- `notify_notification_id` (default: `witb_vzw31_sn_switch_bulb_on` / `witb_vzw31_sn_switch_bulb_off`, made unique per switch automatically as `<default>_<vzw31_entity object ID>`) and `clear_status_notifications_on_success` (default: `true`)
 
 ### Smart Bulb Mode Advanced
 
