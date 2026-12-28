@@ -892,6 +892,71 @@ async def main():
     assert world.hass.states.get("input_text.test_mask").state == ""
     ok("post switch-restored path restores bulbs on a 3 h mask")
 
+    # 21. Stale mask (23 h) on the switch-restored path: only the bulbs of
+    # the switch this run actually restored may get turn_off.
+    async def setup21(hass, world):
+        register_vzw31(hass, "op01qr")
+        hass.states.async_set("select.op01qr_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.op01qr_dimmer", "on")
+        hass.states.async_set("light.op01qr_bulb_1", "on")
+        register_vzw31(hass, "st01uv")
+        hass.states.async_set("light.st01uv_dimmer", "on")
+        hass.states.async_set("light.st01uv_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) - 23 * 3600};0,0")
+
+    inputs21 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.op01qr_dimmer", "select.op01qr_smart_bulb_mode", ["light.op01qr_bulb_1"]),
+            ("light.st01uv_dimmer", "select.st01uv_smart_bulb_mode", ["light.st01uv_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 0,
+        "rerun_window_minutes": 15,
+    }
+    world, response = await run(text, inputs21, setup21)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.op01qr_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("light.op01qr_bulb_1").state == "off"
+    assert world.hass.states.get("light.st01uv_bulb_1").state == "on"
+    off_targets = [e for n, d in world.calls if n == "light.turn_off" for e in as_list(d.get("entity_id"))]
+    assert off_targets == ["light.op01qr_bulb_1"], off_targets
+    ok("post stale mask only touches restored switches' bulbs")
+
+    # 22. Window 0 with a future mask: clamped age 0 is not under a zero
+    # window, so the no-switch path sends no turn_off.
+    async def setup22(hass, world):
+        register_vzw31(hass, "wx01yz")
+        hass.states.async_set("light.wx01yz_dimmer", "on")
+        hass.states.async_set("light.wx01yz_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time()) + 120};0")
+
+    inputs22 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.wx01yz_dimmer", "select.wx01yz_smart_bulb_mode", ["light.wx01yz_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 8,
+        "bulb_min_window_seconds": 5,
+        "rerun_window_minutes": 0,
+    }
+    world, response = await run(text, inputs22, setup22)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.wx01yz_bulb_1").state == "on"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    ok("post zero window disables the no-switch bulb window")
+
     print(f"DONE {count} checks", flush=True)
 
 

@@ -34,13 +34,17 @@ blueprint:
         switch that is out of SBM and puts it back into SBM. The pre-only
         `dimmer_mode` check does not gate post. Then, whenever the mask is
         fresh (under 24 h old, and not more than 300 s in the future) and
-        names bulbs to restore, it restores those bulbs: always when switches
-        were restored, and on the no-switch-work path only for a mask from
-        the last `rerun_window_minutes` (default 15) — a stale mask on an
-        unrelated later start (crash, power loss) restores nothing, so a
-        manual re-run after a bulb failure still works without ever turning
-        off lights someone switched on since. It waits a boot grace when
-        switches were restored (skipped otherwise) and every round sends one
+        names bulbs to restore, it restores those bulbs: when switches were
+        restored it covers every 0-bit bulb of a fresh mask, but a mask older
+        than `rerun_window_minutes` (default 15) is limited to the bulbs of
+        the switches this run actually restored; on the no-switch-work path
+        only a mask from the last `rerun_window_minutes` restores anything —
+        a stale mask on an unrelated later start (crash, power loss) restores
+        nothing, so a manual re-run after a bulb failure still works without
+        ever turning off lights someone switched on since. Mask age is
+        clamped at 0, so a zero re-run window disables the no-switch-work
+        bulb window entirely. It waits a boot grace when switches were
+        restored (skipped otherwise) and every round sends one
         `light.turn_off` with every target bulb that is not `unavailable`,
         for at least the minimum window and longer while targets are still
         `unavailable` or `on`, up to `bulb_wait_seconds`, with no round
@@ -630,13 +634,17 @@ sequence:
                   {% endif %}
                 {% endfor %}
                 {{ (ns.ids | to_json) | from_json }}
+              # Mask age in seconds, clamped at 0 so a future timestamp
+              # counts as age 0 (and a zero re-run window disables the
+              # no-switch-work bulb window entirely).
+              mask_age_ok: "{{ (([as_timestamp(now()) - (mask_parsed.ts | int(0)), 0] | max) < (cfg_rerun_window | int(15)) * 60) }}"
               target_off: >-
                 {% set ns = namespace(ids=[]) %}
                 {% for i in range(sw_info | count) %}
                   {% set group = mask_groups[i] if (mask_groups | count) == (sw_info | count) else '' %}
                   {% if (group | length) == (sw_info[i].bulbs | count) %}
                     {% for j in range(sw_info[i].bulbs | count) %}
-                      {% if group[j] == '0' %}
+                      {% if group[j] == '0' and (mask_age_ok or (sw_info[i].switch in need_restore)) %}
                         {% set ns.ids = ns.ids + [sw_info[i].bulbs[j]] %}
                       {% endif %}
                     {% endfor %}
@@ -651,7 +659,7 @@ sequence:
               # window on a start where pre never ran (crash, power loss, or
               # an update after a bulb-failed post): only a mask from the
               # last minutes may restore bulbs when no switch was restored.
-              rerun_ok: "{{ mask_valid and ((as_timestamp(now()) - (mask_parsed.ts | int(0))) < (cfg_rerun_window | int(15)) * 60) }}"
+              rerun_ok: "{{ mask_valid and mask_age_ok }}"
               bulb_go: "{{ mask_valid and ((target_off | count) > 0) and (switches_restored or rerun_ok) }}"
           - if:
               - condition: template
