@@ -71,17 +71,22 @@ blueprint:
         and not deliberately turned on (see below), for at least the minimum
         window and longer while targets are still `unavailable` or `on`, up
         to `bulb_wait_seconds` (default 80), with no round starting past
-        `post_deadline_seconds` (default 100) after the run started. Then a
+        `post_deadline_seconds` (default 100) after the run started. Between
+        rounds post listens for `light`/`homeassistant` turn_on and toggle
+        service calls instead of sleeping deaf: a heard call for a target
+        joins deliberate_seen without restarting the round timer. Then a
         watch runs to the deadline: whenever a remaining target reads `on`
-        without a deliberate context it is turned off, with one resend up
-        to 5 s later if still `on`. A bulb that reads `on` with a
-        deliberate context — its own state context, or the context of a
-        containing light that reads `on`, carrying a parent or user id that
-        is not post's own run — is dropped from the targets and left alone,
-        and never counts as failed. If the deadline ends the active phase
-        before the minimum has passed, every remaining target counts as
-        failed so the run reports `ok: false` and keeps the mask for a
-        manual re-run.
+        and is not in deliberate_seen it is turned off, with one resend up
+        to 5 s later (wait computed after the send) if still `on`. A bulb
+        reads deliberately turned on when its own state context, or the
+        context of a containing light that reads `on` (via `group_entities`
+        or the `entity_id` attribute), carries a parent run or any user id;
+        post's own run matches only by context id or parent id. Once in
+        deliberate_seen a bulb stays out for the rest of the run, even if a
+        later report carries no context, and never counts as failed. If the
+        deadline ends the active phase before the minimum has passed, every
+        remaining target counts as failed so the run reports `ok: false`
+        and keeps the mask for a manual re-run.
       • The SBM setting is changed only through each switch's `select` entity
         (`select.select_option`). The model is read from that select's options
         list: an `Enable` option means VZW31-SN (SBM `Enable`, normal
@@ -93,8 +98,8 @@ blueprint:
         This check is pre-only; post restores every known-model switch.
       • One `settle_ms` delay (default 1000) separates any two writes to the
         same switch; a switch's mode is never changed twice within it.
-        Pre skips a settle or a send once `pre_budget_seconds` is spent,
-        except the park-on that finishes a started lit switch.
+        Pre skips a send once `pre_budget_seconds` is spent, except the
+        park-on — and its settle — that finishes a started lit switch.
       • Every device call uses `continue_on_error` and the result is verified
         from states afterwards, so one stuck switch ends up in `failed`
         without stopping the others.
@@ -135,14 +140,20 @@ blueprint:
         bulbs alone while it retries the restore. Bulbs still unavailable
         when post reads states lose the wall-off signal (nothing reads on)
         and fall back to the mask.
-      • A bulb that keeps reporting a stale `off` for longer than the boot
-        grace plus the minimum window, and only then reports `on`, is not
-        caught, and the run reports `ok`. Raise `bulb_min_window_seconds`
-        if bulbs report state late.
+      • The watch catches late on-reports up to the post deadline; a bulb
+        that first reports `on` after the run has ended is not caught, and
+        the run reports `ok`. Raise `post_deadline_seconds` to watch longer.
       • Only the bulb window checks the post deadline. Very slow switch
         restores can reach the restart hook timeout mid-restore. The mask is
         then kept, and a manual re-run more than `rerun_window_minutes`
-        later only targets the switches it still has to restore.
+        later only targets the switches it still has to restore. The last
+        in-flight call may end just past the deadline (one call of slack).
+      • Commands sent while post itself is mid-call are not heard, and
+        neither are scenes or other non-`light` services: only `light` and
+        `homeassistant` turn_on/toggle calls heard during a wait join
+        deliberate_seen. Area, device and label targets are expanded where
+        the template supports them; anything else falls back to the state
+        context check.
   input:
     hook_phase:
       name: Hook phase
@@ -552,12 +563,10 @@ sequence:
                               else:
                                 - variables:
                                     skipped: "{{ ((skipped | default([], true)) + [(repeat.item.switch ~ ':lit-exit-no-budget')]) | to_json | from_json }}"
-                            - if:
-                                - condition: template
-                                  value_template: "{{ (as_timestamp(now()) - run_start) + ((cfg_settle_ms | int(1000)) / 1000) <= (cfg_pre_budget | int(8)) }}"
-                              then:
-                                - delay:
-                                    milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+                            # A started switch always gets its settle before the
+                            # park, like the park itself: never skipped.
+                            - delay:
+                                milliseconds: "{{ cfg_settle_ms | int(1000) }}"
                             - variables:
                                 lit_park_needed: "{{ states(repeat.item.switch) != 'on' }}"
                             # A started switch is always finished: its park-on
@@ -642,7 +651,9 @@ sequence:
                   # 3. Verify from states only: unknown models, bad dimmers,
                   # exits that were sent but didn't take, lit switches not
                   # parked on, and sent park-offs not taken. Skipped sends
-                  # are not failures; the skipped list shows them in the trace.
+                  # are not failures; the skipped list shows them in the trace,
+                  # including a lit switch pre never started that is still in
+                  # SBM (safe, but visible).
                   - variables:
                       hook_failed: >-
                         {% set ns = namespace(ids=[]) %}
@@ -663,7 +674,14 @@ sequence:
                           {% endif %}
                         {% endfor %}
                         {{ ((ns.ids | unique | list) | to_json) | from_json }}
-                      hook_skipped: "{{ skipped }}"
+                      hook_skipped: >-
+                        {% set ns = namespace(ids=(skipped | default([], true))) %}
+                        {% for item in sw_info %}
+                          {% if item.bulbs_on and item.switch not in (sent_exits | default([], true)) and is_state(item.mode_select, item.sbm_option) %}
+                            {% set ns.ids = ns.ids + [item.switch ~ ':lit-still-in-sbm'] %}
+                          {% endif %}
+                        {% endfor %}
+                        {{ ((ns.ids | unique | list) | to_json) | from_json }}
                 else:
                   - variables:
                       hook_failed: "{{ (['mask_write_failed'] | to_json) | from_json }}"
@@ -972,16 +990,21 @@ sequence:
           # and longer while targets are still unavailable or on, up to
           # bulb_wait_seconds; no round starts once the run plus one round
           # would pass post_deadline_seconds. Then a watch runs to the
-          # deadline: whenever a remaining target reads on without a
-          # deliberate context it is turned off, with one resend up to 5 s
-          # later if still on.
+          # deadline: whenever a remaining target reads on and is not in
+          # deliberate_seen it is turned off, with one resend up to 5 s
+          # later (wait computed after the send) if it still reads on.
+          # Between rounds, and while waiting, post also listens for
+          # light/homeassistant turn_on and toggle service calls: a heard
+          # call from anyone but post joins deliberate_seen without
+          # restarting the round timer.
           # A bulb reads deliberately turned on when its own state context,
           # or the context of a containing light that reads on (listed in
-          # its group_entities or entity_id attribute), carries a parent or
-          # user id that is not post's own run (post's own run is only
-          # ctx.id or ctx.parent_id equal to this run's context id, never a
-          # bare user_id match). Deliberate bulbs leave the targets and are
-          # never counted as failed — in any phase.
+          # its group_entities or entity_id attribute), carries a parent
+          # run or any user id. Post's own run is excluded only by ctx.id
+          # or ctx.parent_id equal to this run's context id. Once recorded
+          # in deliberate_seen a bulb stays excluded for the rest of the
+          # run, even if a later report carries no context. Deliberate
+          # bulbs leave the targets and are never counted as failed.
           - if:
               - condition: template
                 value_template: "{{ bulb_go }}"
@@ -1004,67 +1027,100 @@ sequence:
                   # minimum window even when everything reads off, so a
                   # lost first command against a stale off reading still
                   # lands on a later round.
+                  # deliberate_seen is the sticky deliberate record: once a
+                  # target reads deliberately turned on — by state context
+                  # or by a heard service call — it stays excluded from
+                  # rounds, the drain, the trigger and the failed list for
+                  # the rest of the run, even if a later report carries no
+                  # context. It only grows; every site below merges first
+                  # and then only reads it.
                   prev_off: []
+                  deliberate_seen: []
               - repeat:
                   while:
                     - condition: template
                       value_template: >-
                         {% set elapsed = as_timestamp(now()) - bulb_start %}
                         {% set run_elapsed = as_timestamp(now()) - run_start %}
+                        {% set seen = deliberate_seen | default([], true) %}
                         {% set ns = namespace(pending=false) %}
                         {% for b in target_off %}
                           {% if states(b) == 'unavailable' %}
                             {% set ns.pending = true %}
-                          {% elif states(b) == 'on' %}
-                            {% set c = states[b].context %}
-                            {% set ns_b = namespace(det=false) %}
-                            {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                              {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                {% set ns_b.det = true %}
-                              {% else %}
-                                {% for e in states.light %}
-                                  {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                  {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                  {% if b in mem and e.state == 'on' %}
-                                    {% set g = e.context %}
-                                    {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                      {% set ns_b.det = true %}
-                                    {% endif %}
-                                  {% endif %}
-                                {% endfor %}
-                              {% endif %}
-                            {% endif %}
-                            {% if not ns_b.det %}
-                              {% set ns.pending = true %}
-                            {% endif %}
+                          {% elif states(b) == 'on' and b not in seen %}
+                            {% set ns.pending = true %}
                           {% endif %}
                         {% endfor %}
                         {{ elapsed < (cfg_bulb_wait | int(80)) and (elapsed < (bulb_min_eff | int(60)) or ns.pending) and (run_elapsed + (cfg_bulb_round | int(5)) < (cfg_post_deadline | int(100))) }}
                   sequence:
+                    # Merge first: every site below only reads
+                    # deliberate_seen, so the predicate lives in these merge
+                    # blocks (state context plus the last heard service
+                    # call) instead of in every use-site.
+                    - variables:
+                        deliberate_seen: >-
+                          {% set seen = deliberate_seen | default([], true) %}
+                          {% set ns = namespace(add=[]) %}
+                          {% for b in target_off %}
+                            {% if b not in seen and states(b) == 'on' %}
+                              {% set c = states[b].context %}
+                              {% if c is not none and c.id != context.id and c.parent_id != context.id %}
+                                {% if c.parent_id or c.user_id %}
+                                  {% set ns.add = ns.add + [b] %}
+                                {% else %}
+                                  {% for e in states.light %}
+                                    {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
+                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                    {% if b in mem and e.state == 'on' %}
+                                      {% set g = e.context %}
+                                      {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                        {% set ns.add = ns.add + [b] %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endfor %}
+                                {% endif %}
+                              {% endif %}
+                            {% endif %}
+                          {% endfor %}
+                          {% set trig = wait.trigger | default(none, true) %}
+                          {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                            {% set ectx = trig.event.context %}
+                            {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                              {% set sd = trig.event.data.service_data | default({}, true) %}
+                              {% set ents = sd.get('entity_id', []) %}
+                              {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                              {% set aids = sd.get('area_id', []) %}
+                              {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                              {% set dids = sd.get('device_id', []) %}
+                              {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                              {% set lids = sd.get('label_id', []) %}
+                              {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                              {% set coll = namespace(ids=(ents | list)) %}
+                              {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                              {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                              {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                              {% for tgt in coll.ids %}
+                                {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                                {% if tgt is string and tgt.startswith('light.') %}
+                                  {% set st = states[tgt] %}
+                                  {% if st is not none %}
+                                    {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                    {% for m in mem %}
+                                      {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                                    {% endfor %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                            {% endif %}
+                          {% endif %}
+                          {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
                     - variables:
                         round_targets: >-
                           {% set ns = namespace(ids=[]) %}
                           {% set elapsed = as_timestamp(now()) - bulb_start %}
                           {% for b in target_off %}
-                            {% set c = states[b].context %}
-                            {% set ns_b = namespace(det=false) %}
-                            {% if states(b) == 'on' and c is not none and c.id != context.id and c.parent_id != context.id %}
-                              {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                {% set ns_b.det = true %}
-                              {% else %}
-                                {% for e in states.light %}
-                                  {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                  {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                  {% if b in mem and e.state == 'on' %}
-                                    {% set g = e.context %}
-                                    {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                      {% set ns_b.det = true %}
-                                    {% endif %}
-                                  {% endif %}
-                                {% endfor %}
-                              {% endif %}
-                            {% endif %}
-                            {% if not ns_b.det and states(b) != 'unavailable' and not (elapsed >= (bulb_min_eff | int(60)) and b in prev_off and states(b) == 'off') %}
+                            {% if b not in (deliberate_seen | default([], true)) and states(b) != 'unavailable' and not (elapsed >= (bulb_min_eff | int(60)) and b in prev_off and states(b) == 'off') %}
                               {% set ns.ids = ns.ids + [b] %}
                             {% endif %}
                           {% endfor %}
@@ -1081,8 +1137,99 @@ sequence:
                           continue_on_error: true
                           target:
                             entity_id: "{{ round_targets }}"
-                    - delay:
-                        seconds: "{{ cfg_bulb_round | int(5) }}"
+                    # Listen between rounds instead of a deaf delay: a
+                    # heard turn_on/toggle for a target joins
+                    # deliberate_seen, and the round timer is not restarted
+                    # — the wait ends at the same absolute round end.
+                    - variables:
+                        round_end: "{{ as_timestamp(now()) + (cfg_bulb_round | int(5)) }}"
+                    - repeat:
+                        while:
+                          - condition: template
+                            value_template: "{{ as_timestamp(now()) < (round_end | float(0)) }}"
+                        sequence:
+                          - wait_for_trigger:
+                              - platform: event
+                                event_type: call_service
+                                event_data:
+                                  domain: light
+                                  service: turn_on
+                              - platform: event
+                                event_type: call_service
+                                event_data:
+                                  domain: light
+                                  service: toggle
+                              - platform: event
+                                event_type: call_service
+                                event_data:
+                                  domain: homeassistant
+                                  service: turn_on
+                              - platform: event
+                                event_type: call_service
+                                event_data:
+                                  domain: homeassistant
+                                  service: toggle
+                            timeout:
+                              seconds: "{{ [(round_end | float(0) - as_timestamp(now())) | int(0), 0] | max }}"
+                            continue_on_timeout: true
+                          - variables:
+                              deliberate_seen: >-
+                                {% set seen = deliberate_seen | default([], true) %}
+                                {% set ns = namespace(add=[]) %}
+                                {% for b in target_off %}
+                                  {% if b not in seen and states(b) == 'on' %}
+                                    {% set c = states[b].context %}
+                                    {% if c is not none and c.id != context.id and c.parent_id != context.id %}
+                                      {% if c.parent_id or c.user_id %}
+                                        {% set ns.add = ns.add + [b] %}
+                                      {% else %}
+                                        {% for e in states.light %}
+                                          {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
+                                          {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                          {% if b in mem and e.state == 'on' %}
+                                            {% set g = e.context %}
+                                            {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                              {% set ns.add = ns.add + [b] %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endfor %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endif %}
+                                {% endfor %}
+                                {% set trig = wait.trigger | default(none, true) %}
+                                {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                  {% set ectx = trig.event.context %}
+                                  {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                                    {% set sd = trig.event.data.service_data | default({}, true) %}
+                                    {% set ents = sd.get('entity_id', []) %}
+                                    {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                    {% set aids = sd.get('area_id', []) %}
+                                    {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                    {% set dids = sd.get('device_id', []) %}
+                                    {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                    {% set lids = sd.get('label_id', []) %}
+                                    {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                    {% set coll = namespace(ids=(ents | list)) %}
+                                    {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                    {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                    {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                    {% for tgt in coll.ids %}
+                                      {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                                      {% if tgt is string and tgt.startswith('light.') %}
+                                        {% set st = states[tgt] %}
+                                        {% if st is not none %}
+                                          {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                          {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                          {% for m in mem %}
+                                            {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                                          {% endfor %}
+                                        {% endif %}
+                                      {% endif %}
+                                    {% endfor %}
+                                  {% endif %}
+                                {% endif %}
+                                {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
                     - variables:
                         prev_off: >-
                           {% set ns = namespace(ids=[]) %}
@@ -1107,35 +1254,75 @@ sequence:
                           value_template: "{{ (as_timestamp(now()) - run_start) < (cfg_post_deadline | int(100)) }}"
                       sequence:
                         # Drain first, so the trigger arms from false: turn
-                        # off every on target that is not deliberate. A bulb
-                        # that reads on with a deliberate context leaves the
-                        # targets and is never counted as failed.
+                        # off every on target not in deliberate_seen. A
+                        # bulb read deliberate earlier stays out even if a
+                        # later report carries no context, and is never
+                        # counted as failed.
                         - variables:
-                            drain_targets: >-
-                              {% set ns = namespace(ids=[]) %}
+                            deliberate_seen: >-
+                              {% set seen = deliberate_seen | default([], true) %}
+                              {% set ns = namespace(add=[]) %}
                               {% for b in target_off %}
-                                {% if states(b) == 'on' %}
+                                {% if b not in seen and states(b) == 'on' %}
                                   {% set c = states[b].context %}
-                                  {% set ns_b = namespace(det=false) %}
                                   {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                    {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                      {% set ns_b.det = true %}
+                                    {% if c.parent_id or c.user_id %}
+                                      {% set ns.add = ns.add + [b] %}
                                     {% else %}
                                       {% for e in states.light %}
                                         {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
                                         {% if mem is string %}{% set mem = [mem] %}{% endif %}
                                         {% if b in mem and e.state == 'on' %}
                                           {% set g = e.context %}
-                                          {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                            {% set ns_b.det = true %}
+                                          {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                            {% set ns.add = ns.add + [b] %}
                                           {% endif %}
                                         {% endif %}
                                       {% endfor %}
                                     {% endif %}
                                   {% endif %}
-                                  {% if not ns_b.det %}
-                                    {% set ns.ids = ns.ids + [b] %}
-                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                              {% set trig = wait.trigger | default(none, true) %}
+                              {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                {% set ectx = trig.event.context %}
+                                {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                                  {% set sd = trig.event.data.service_data | default({}, true) %}
+                                  {% set ents = sd.get('entity_id', []) %}
+                                  {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                  {% set aids = sd.get('area_id', []) %}
+                                  {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                  {% set dids = sd.get('device_id', []) %}
+                                  {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                  {% set lids = sd.get('label_id', []) %}
+                                  {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                  {% set coll = namespace(ids=(ents | list)) %}
+                                  {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                  {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                  {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                  {% for tgt in coll.ids %}
+                                    {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                                    {% if tgt is string and tgt.startswith('light.') %}
+                                      {% set st = states[tgt] %}
+                                      {% if st is not none %}
+                                        {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                        {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                        {% for m in mem %}
+                                          {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                                        {% endfor %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endfor %}
+                                {% endif %}
+                              {% endif %}
+                              {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+                        - variables:
+                            drain_targets: >-
+                              {% set seen = deliberate_seen | default([], true) %}
+                              {% set ns = namespace(ids=[]) %}
+                              {% for b in target_off %}
+                                {% if states(b) == 'on' and b not in seen %}
+                                  {% set ns.ids = ns.ids + [b] %}
                                 {% endif %}
                               {% endfor %}
                               {{ (ns.ids | to_json) | from_json }}
@@ -1147,74 +1334,132 @@ sequence:
                               continue_on_error: true
                               target:
                                 entity_id: "{{ drain_targets }}"
-                        # Wait for the next on-report (or the deadline).
+                        # Wait for the next on-report (or the deadline),
+                        # listening for service calls meanwhile: a heard
+                        # turn_on/toggle for a target joins deliberate_seen
+                        # and the wait continues for the remaining time. A
+                        # template wake means an unheard on-report; an event
+                        # wake only re-arms the wait.
                         - variables:
                             watch_timeout_s: "{{ [(((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)) | int(0)), 0] | max }}"
-                        - wait_for_trigger:
-                            - platform: template
-                              value_template: >-
-                                {% set ns = namespace(fire=false) %}
-                                {% for b in target_off %}
-                                  {% if states(b) == 'on' %}
-                                    {% set c = states[b].context %}
-                                    {% set ns_b = namespace(det=false) %}
-                                    {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                      {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                        {% set ns_b.det = true %}
-                                      {% else %}
-                                        {% for e in states.light %}
-                                          {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                          {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                          {% if b in mem and e.state == 'on' %}
-                                            {% set g = e.context %}
-                                            {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                              {% set ns_b.det = true %}
+                            watch_wait_end: "{{ as_timestamp(now()) + (watch_timeout_s | int(0)) }}"
+                            watch_woke: "False"
+                        - repeat:
+                            while:
+                              - condition: template
+                                value_template: "{{ as_timestamp(now()) < (watch_wait_end | float(0)) }}"
+                              - condition: template
+                                value_template: "{{ (watch_woke | default('False', true)) != 'True' }}"
+                            sequence:
+                              - wait_for_trigger:
+                                - platform: template
+                                  value_template: >-
+                                    {% set seen = deliberate_seen | default([], true) %}
+                                    {% set ns = namespace(fire=false) %}
+                                    {% for b in target_off %}
+                                      {% if states(b) == 'on' and b not in seen %}
+                                        {% set ns.fire = true %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {{ ns.fire }}
+                                - platform: event
+                                  event_type: call_service
+                                  event_data:
+                                    domain: light
+                                    service: turn_on
+                                - platform: event
+                                  event_type: call_service
+                                  event_data:
+                                    domain: light
+                                    service: toggle
+                                - platform: event
+                                  event_type: call_service
+                                  event_data:
+                                    domain: homeassistant
+                                    service: turn_on
+                                - platform: event
+                                  event_type: call_service
+                                  event_data:
+                                    domain: homeassistant
+                                    service: toggle
+                                timeout:
+                                  seconds: "{{ [((watch_wait_end | float(0)) - as_timestamp(now())) | int(0), 0] | max }}"
+                                continue_on_timeout: true
+                              - variables:
+                                  watch_woke: "{{ (wait.trigger is not none) and ((wait.trigger.platform | default('', true)) == 'template') }}"
+                              - variables:
+                                  deliberate_seen: >-
+                                    {% set seen = deliberate_seen | default([], true) %}
+                                    {% set ns = namespace(add=[]) %}
+                                    {% for b in target_off %}
+                                      {% if b not in seen and states(b) == 'on' %}
+                                        {% set c = states[b].context %}
+                                        {% if c is not none and c.id != context.id and c.parent_id != context.id %}
+                                          {% if c.parent_id or c.user_id %}
+                                            {% set ns.add = ns.add + [b] %}
+                                          {% else %}
+                                              {% for e in states.light %}
+                                                {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
+                                                {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                                {% if b in mem and e.state == 'on' %}
+                                                  {% set g = e.context %}
+                                                  {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                                    {% set ns.add = ns.add + [b] %}
+                                                  {% endif %}
+                                                {% endif %}
+                                              {% endfor %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endif %}
+                                      {% endfor %}
+                                      {% set trig = wait.trigger | default(none, true) %}
+                                      {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                        {% set ectx = trig.event.context %}
+                                        {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                                          {% set sd = trig.event.data.service_data | default({}, true) %}
+                                          {% set ents = sd.get('entity_id', []) %}
+                                          {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                          {% set aids = sd.get('area_id', []) %}
+                                          {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                          {% set dids = sd.get('device_id', []) %}
+                                          {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                        {% set lids = sd.get('label_id', []) %}
+                                        {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                        {% set coll = namespace(ids=(ents | list)) %}
+                                        {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                        {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                        {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                        {% for tgt in coll.ids %}
+                                          {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                                          {% if tgt is string and tgt.startswith('light.') %}
+                                            {% set st = states[tgt] %}
+                                            {% if st is not none %}
+                                              {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                              {% for m in mem %}
+                                                {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                                              {% endfor %}
                                             {% endif %}
                                           {% endif %}
                                         {% endfor %}
                                       {% endif %}
                                     {% endif %}
-                                    {% if not ns_b.det %}
-                                      {% set ns.fire = true %}
-                                    {% endif %}
-                                  {% endif %}
-                                {% endfor %}
-                                {{ ns.fire }}
-                          timeout: "{{ watch_timeout_s }}"
-                          continue_on_timeout: true
-                        # Turn off whatever the wait found, then one resend
-                        # up to 5 s later (capped by the time left) if it
-                        # still reads on. Then back to the drain step.
+                                    {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+                        # Turn off whatever the wait found (template wake), then
+                        # one resend up to 5 s later (capped by the time left,
+                        # computed after the send) if it still reads on. An
+                        # event wake only re-arms the wait. Then back to the
+                        # drain step.
                         - variables:
                             fired_targets: >-
+                              {% set seen = deliberate_seen | default([], true) %}
                               {% set ns = namespace(ids=[]) %}
                               {% for b in target_off %}
-                                {% if states(b) == 'on' %}
-                                  {% set c = states[b].context %}
-                                  {% set ns_b = namespace(det=false) %}
-                                  {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                    {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                      {% set ns_b.det = true %}
-                                    {% else %}
-                                      {% for e in states.light %}
-                                        {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                        {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                        {% if b in mem and e.state == 'on' %}
-                                          {% set g = e.context %}
-                                          {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                            {% set ns_b.det = true %}
-                                          {% endif %}
-                                        {% endif %}
-                                      {% endfor %}
-                                    {% endif %}
-                                  {% endif %}
-                                  {% if not ns_b.det %}
-                                    {% set ns.ids = ns.ids + [b] %}
-                                  {% endif %}
+                                {% if states(b) == 'on' and b not in seen %}
+                                  {% set ns.ids = ns.ids + [b] %}
                                 {% endif %}
                               {% endfor %}
                               {{ (ns.ids | to_json) | from_json }}
-                            resend_wait_s: "{{ [[5, (((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)) | int(0))] | min, 0] | max }}"
                         - if:
                             - condition: template
                               value_template: "{{ (fired_targets | count) > 0 }}"
@@ -1223,38 +1468,112 @@ sequence:
                               continue_on_error: true
                               target:
                                 entity_id: "{{ fired_targets }}"
+                            # Compute the resend wait AFTER the send, so a
+                            # slow call eats into the 5 s instead of adding
+                            # past the deadline. The in-flight second send
+                            # is the only allowed slack past the deadline.
+                            - variables:
+                                resend_wait_s: "{{ [[5, (((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)) | int(0))] | min, 0] | max }}"
                             - if:
                                 - condition: template
                                   value_template: "{{ (resend_wait_s | int(0)) > 0 }}"
                               then:
-                                - delay:
-                                    seconds: "{{ resend_wait_s | int(0) }}"
                                 - variables:
-                                    resend_targets: >-
-                                      {% set ns = namespace(ids=[]) %}
-                                      {% for b in target_off %}
-                                        {% if states(b) == 'on' %}
-                                          {% set c = states[b].context %}
-                                          {% set ns_b = namespace(det=false) %}
-                                          {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                            {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                                              {% set ns_b.det = true %}
-                                            {% else %}
-                                              {% for e in states.light %}
-                                                {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                                {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                                {% if b in mem and e.state == 'on' %}
-                                                  {% set g = e.context %}
-                                                  {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                                    {% set ns_b.det = true %}
+                                    resend_end: "{{ as_timestamp(now()) + (resend_wait_s | int(0)) }}"
+                                - repeat:
+                                    while:
+                                      - condition: template
+                                        value_template: "{{ as_timestamp(now()) < (resend_end | float(0)) }}"
+                                    sequence:
+                                      - wait_for_trigger:
+                                        - platform: event
+                                          event_type: call_service
+                                          event_data:
+                                            domain: light
+                                            service: turn_on
+                                        - platform: event
+                                          event_type: call_service
+                                          event_data:
+                                            domain: light
+                                            service: toggle
+                                        - platform: event
+                                          event_type: call_service
+                                          event_data:
+                                            domain: homeassistant
+                                            service: turn_on
+                                        - platform: event
+                                          event_type: call_service
+                                          event_data:
+                                            domain: homeassistant
+                                            service: toggle
+                                        timeout:
+                                          seconds: "{{ [((resend_end | float(0)) - as_timestamp(now())) | int(0), 0] | max }}"
+                                        continue_on_timeout: true
+                                      - variables:
+                                          deliberate_seen: >-
+                                            {% set seen = deliberate_seen | default([], true) %}
+                                            {% set ns = namespace(add=[]) %}
+                                            {% for b in target_off %}
+                                              {% if b not in seen and states(b) == 'on' %}
+                                                {% set c = states[b].context %}
+                                                {% if c is not none and c.id != context.id and c.parent_id != context.id %}
+                                                  {% if c.parent_id or c.user_id %}
+                                                    {% set ns.add = ns.add + [b] %}
+                                                  {% else %}
+                                                    {% for e in states.light %}
+                                                      {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
+                                                      {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                                      {% if b in mem and e.state == 'on' %}
+                                                        {% set g = e.context %}
+                                                        {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                                          {% set ns.add = ns.add + [b] %}
+                                                        {% endif %}
+                                                      {% endif %}
+                                                    {% endfor %}
                                                   {% endif %}
                                                 {% endif %}
-                                              {% endfor %}
+                                              {% endif %}
+                                            {% endfor %}
+                                            {% set trig = wait.trigger | default(none, true) %}
+                                            {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                              {% set ectx = trig.event.context %}
+                                              {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                                                {% set sd = trig.event.data.service_data | default({}, true) %}
+                                                {% set ents = sd.get('entity_id', []) %}
+                                                {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                                {% set aids = sd.get('area_id', []) %}
+                                                {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                                {% set dids = sd.get('device_id', []) %}
+                                                {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                                {% set lids = sd.get('label_id', []) %}
+                                                {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                                {% set coll = namespace(ids=(ents | list)) %}
+                                                {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                                {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                                {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                                {% for tgt in coll.ids %}
+                                                  {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                                                  {% if tgt is string and tgt.startswith('light.') %}
+                                                    {% set st = states[tgt] %}
+                                                    {% if st is not none %}
+                                                      {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                                      {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                                                      {% for m in mem %}
+                                                        {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                                                      {% endfor %}
+                                                    {% endif %}
+                                                  {% endif %}
+                                                {% endfor %}
+                                              {% endif %}
                                             {% endif %}
-                                          {% endif %}
-                                          {% if not ns_b.det %}
-                                            {% set ns.ids = ns.ids + [b] %}
-                                          {% endif %}
+                                            {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+                                - variables:
+                                    resend_targets: >-
+                                      {% set seen = deliberate_seen | default([], true) %}
+                                      {% set ns = namespace(ids=[]) %}
+                                      {% for b in target_off %}
+                                        {% if states(b) == 'on' and b not in seen %}
+                                          {% set ns.ids = ns.ids + [b] %}
                                         {% endif %}
                                       {% endfor %}
                                       {{ (ns.ids | to_json) | from_json }}
@@ -1266,6 +1585,65 @@ sequence:
                                       continue_on_error: true
                                       target:
                                         entity_id: "{{ resend_targets }}"
+              - variables:  # merge deliberately-seen before the final tally
+                  deliberate_seen: >-
+                    {% set seen = deliberate_seen | default([], true) %}
+                    {% set ns = namespace(add=[]) %}
+                    {% for b in target_off %}
+                      {% if b not in seen and states(b) == 'on' %}
+                        {% set c = states[b].context %}
+                        {% if c is not none and c.id != context.id and c.parent_id != context.id %}
+                          {% if c.parent_id or c.user_id %}
+                            {% set ns.add = ns.add + [b] %}
+                          {% else %}
+                            {% for e in states.light %}
+                              {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
+                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                              {% if b in mem and e.state == 'on' %}
+                                {% set g = e.context %}
+                                {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
+                                  {% set ns.add = ns.add + [b] %}
+                                {% endif %}
+                              {% endif %}
+                            {% endfor %}
+                          {% endif %}
+                        {% endif %}
+                      {% endif %}
+                    {% endfor %}
+                    {% set trig = wait.trigger | default(none, true) %}
+                    {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                      {% set ectx = trig.event.context %}
+                      {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
+                        {% set sd = trig.event.data.service_data | default({}, true) %}
+                        {% set ents = sd.get('entity_id', []) %}
+                        {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                        {% set aids = sd.get('area_id', []) %}
+                        {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                        {% set dids = sd.get('device_id', []) %}
+                        {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                        {% set lids = sd.get('label_id', []) %}
+                        {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                        {% set coll = namespace(ids=(ents | list)) %}
+                        {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                        {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                        {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                        {% for tgt in coll.ids %}
+                          {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
+                          {% if tgt is string and tgt.startswith('light.') %}
+                            {% set st = states[tgt] %}
+                            {% if st is not none %}
+                              {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
+                              {% for m in mem %}
+                                {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
+                              {% endfor %}
+                            {% endif %}
+                          {% endif %}
+                        {% endfor %}
+                      {% endif %}
+                    {% endif %}
+                    {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+
               - variables:
                   # Deliberately turned-on bulbs leave the targets and are
                   # never counted as failed. If the deadline cut the active
@@ -1273,34 +1651,14 @@ sequence:
                   # confirmed by sends through the minimum window: fail them
                   # all so the run reports ok false and keeps the mask.
                   bulb_failed: >-
-                    {% set ns = namespace(ids=[]) %}
-                    {% for b in target_off %}
-                      {% set c = none %}
-                      {% if states(b) != 'off' %}
-                        {% set c = states[b].context %}
-                      {% endif %}
-                      {% set ns_b = namespace(det=false) %}
-                      {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                        {% if c.parent_id or (c.user_id and c.user_id != context.user_id) %}
-                          {% set ns_b.det = true %}
-                        {% else %}
-                          {% for e in states.light %}
-                            {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                            {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                            {% if b in mem and e.state == 'on' %}
-                              {% set g = e.context %}
-                              {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or (g.user_id and g.user_id != context.user_id)) %}
-                                {% set ns_b.det = true %}
-                              {% endif %}
-                            {% endif %}
-                          {% endfor %}
+                      {% set seen = deliberate_seen | default([], true) %}
+                      {% set ns = namespace(ids=[]) %}
+                      {% for b in target_off %}
+                        {% if b not in seen and (active_cut_short or states(b) != 'off') %}
+                          {% set ns.ids = ns.ids + [b] %}
                         {% endif %}
-                      {% endif %}
-                      {% if not ns_b.det and (active_cut_short or states(b) != 'off') %}
-                        {% set ns.ids = ns.ids + [b] %}
-                      {% endif %}
-                    {% endfor %}
-                    {{ (ns.ids | to_json) | from_json }}
+                      {% endfor %}
+                      {{ (ns.ids | to_json) | from_json }}
             else:
               - variables:
                   bulb_failed: []
