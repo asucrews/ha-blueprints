@@ -27,16 +27,20 @@ blueprint:
         on are turned on first (leaving SBM can cut power); every switch in
         SBM leaves SBM; then each switch is parked back on (bulbs were on) or
         off (all bulbs were off), with one retry for switches that do not
-        read on.
+        read on. Settle delays run only when the phase before them sent
+        anything, plus a half settle after a retry before verification.
       • Phase `post` first waits (up to 30 s) for the configured mode selects
         and switches to be available again, then turns on every known-model
         switch that is out of SBM and puts it back into SBM. The pre-only
-        `dimmer_mode` check does not gate post. Then, only when the mask is
-        fresh (under 24 h), it waits a boot grace and restores the bulbs that
-        were off: every round sends one `light.turn_off` with every target
-        bulb that is not `unavailable`, for at least `bulb_min_window_seconds`
-        and longer while targets are still `unavailable` or `on`, up to
-        `bulb_wait_seconds`.
+        `dimmer_mode` check does not gate post. Then, whenever the mask is
+        fresh (under 24 h, and not from the future) and names bulbs to
+        restore — including the no-switch-work path, so a manual re-run after
+        a bulb failure still works — it waits a boot grace (skipped when no
+        switch was restored) and restores those bulbs: every round sends one
+        `light.turn_off` with every target bulb that is not `unavailable`,
+        for at least the minimum window and longer while targets are still
+        `unavailable` or `on`, up to `bulb_wait_seconds`, with no round
+        starting past `post_deadline_seconds` after the run started.
       • The SBM setting is changed only through each switch's `select` entity
         (`select.select_option`). The model is read from that select's options
         list: an `Enable` option means VZW31-SN (SBM `Enable`, normal
@@ -51,10 +55,11 @@ blueprint:
       • Every device call uses `continue_on_error` and the result is verified
         from states afterwards, so one stuck switch ends up in `failed`
         without stopping the others.
-      • The mask is cleared only when every switch is back in SBM, so a manual
-        post re-run can still restore bulbs after a partial failure. An
-        unclean start (no switch out of SBM, nothing misconfigured) clears the
-        helper and reports `ok`.
+      • The mask is cleared when the run fully succeeds, or when the mask is
+        invalid (nothing to re-run for). After any other failure the kept
+        mask lets a manual post re-run still restore bulbs. An unclean start
+        (no switch out of SBM, nothing misconfigured, nothing for the bulbs
+        to do) clears the helper and reports `ok`.
       • Ends with `stop` + `response_variable` returning
         `{"ok": ..., "failed": [...]}` exactly as the hook success contract
         requires: `ok` is true only when every switch reached its target mode
@@ -63,12 +68,14 @@ blueprint:
     KNOWN LIMITS (v1.0.0)
       • The `switches` list runs in batched sequential phases (the script
         `parallel` action takes static branches only, so it cannot fan out
-        over a list). Same-switch writes stay separated by `settle_ms`. Pre
-        runs 5 device calls in the normal path plus the helper write and one
-        conditional retry (about 4–7 s for 9 switches), inside the 10 s hook
-        timeout; post restores the switches in at most 3 calls, then the bulb
-        window (boot grace plus up to `bulb_wait_seconds`), inside the 120 s
-        hook timeout.
+        over a list). Same-switch writes stay separated by `settle_ms`
+        (settles run only when the phase before them sent anything, plus a
+        half settle after a retry). Pre runs 5 device calls in the normal
+        path plus the helper write and one conditional retry (about 4–8 s
+        for 9 switches), inside the 10 s hook timeout; post restores the
+        switches in at most 3 calls, then the bulb window (boot grace plus
+        rounds up to `bulb_wait_seconds`, with no round starting past
+        `post_deadline_seconds`), inside the 120 s hook timeout.
       • Pre-restart hooks take no variables, so a manual pre run snapshots the
         CURRENT bulb states — only a real pre-restart run captures the true
         pre-restart state.
@@ -167,13 +174,29 @@ blueprint:
           description: >
             Post only: seconds to wait after the switches are back in SBM
             before the first bulb round, so just-booted bulbs report their
-            real state instead of a stale restored one.
+            real state instead of a stale restored one. Skipped when no
+            switch needed restoring.
           default: 8
           selector:
             number:
               min: 0
               max: 120
               step: 1
+              mode: slider
+              unit_of_measurement: s
+        post_deadline_seconds:
+          name: Post deadline (optional)
+          description: >
+            Post only: seconds after the run starts past which no new bulb
+            round starts (one round plus its 5 s delay is kept under it).
+            Caps the bulb window so post stays inside the hook timeout even
+            with a slow mesh.
+          default: 100
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 5
               mode: slider
               unit_of_measurement: s
         bulb_min_window_seconds:
@@ -210,6 +233,8 @@ sequence:
       cfg_bulb_wait: !input bulb_wait_seconds
       cfg_boot_grace: !input bulb_boot_grace_seconds
       cfg_min_window: !input bulb_min_window_seconds
+      cfg_post_deadline: !input post_deadline_seconds
+      run_start: "{{ as_timestamp(now()) }}"
       wait_entities: >-
         {% set ns = namespace(items=[]) %}
         {% for s in (cfg_switches | default([], true)) %}
@@ -331,9 +356,14 @@ sequence:
                         continue_on_error: true
                         target:
                           entity_id: "{{ pre_power_on }}"
-                  # One settle covers every switch: same-switch writes stay apart.
-                  - delay:
-                      milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+                  # One settle covers every switch, but only when the phase
+                  # before it sent anything: same-switch writes stay apart.
+                  - if:
+                      - condition: template
+                        value_template: "{{ (pre_power_on | count) > 0 }}"
+                    then:
+                      - delay:
+                          milliseconds: "{{ cfg_settle_ms | int(1000) }}"
                   # 2b. Leave SBM: one call per distinct out option.
                   - variables:
                       pre_out_vzw31: >-
@@ -372,8 +402,13 @@ sequence:
                           entity_id: "{{ pre_out_zen71 }}"
                         data:
                           option: Local and Z-Wave control enabled
-                  - delay:
-                      milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ ((pre_out_vzw31 | count) + (pre_out_zen71 | count)) > 0 }}"
+                    then:
+                      # A mode change went out: settle before touching power.
+                      - delay:
+                          milliseconds: "{{ cfg_settle_ms | int(1000) }}"
                   # 2c. Park the power: back on when bulbs were on (fallback
                   # after the SBM exit), off when every bulb was already off.
                   - variables:
@@ -410,8 +445,12 @@ sequence:
                         target:
                           entity_id: "{{ pre_park_off }}"
                   # 2d. One retry for parked-on switches that do not read on.
-                  - delay:
-                      milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ ((pre_park_on | count) + (pre_park_off | count)) > 0 }}"
+                    then:
+                      - delay:
+                          milliseconds: "{{ cfg_settle_ms | int(1000) }}"
                   - variables:
                       pre_retry_on: >-
                         {% set ns = namespace(ids=[]) %}
@@ -429,6 +468,13 @@ sequence:
                         continue_on_error: true
                         target:
                           entity_id: "{{ pre_retry_on }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ (pre_retry_on | count) > 0 }}"
+                    then:
+                      # Let the retry apply before the final verify read.
+                      - delay:
+                          milliseconds: "{{ (cfg_settle_ms | int(1000) // 2) }}"
                   # 3. Verify from states: unknown models, bad dimmers,
                   # switches still in SBM, and switches whose power is not
                   # as parked.
@@ -532,7 +578,7 @@ sequence:
                   {% if (parts | count) == 2 %}
                     {% set ts = parts[0] | int(-1) %}
                     {% set groups = parts[1].split(',') %}
-                    {% if ts > 0 and (as_timestamp(now()) - ts) < 86400 and (groups | count) == (sw_info | count) %}
+                    {% if ts > 0 and ts <= (as_timestamp(now()) + 300) and (as_timestamp(now()) - ts) < 86400 and (groups | count) == (sw_info | count) %}
                       {% set bad = namespace(found=false) %}
                       {% for i in range(groups | count) %}
                         {% if (groups[i] | length) != (sw_info[i].bulbs | count) %}
@@ -576,15 +622,18 @@ sequence:
                 {% endfor %}
                 {{ (ns.ids | to_json) | from_json }}
               bulb_min_eff: "{{ ([cfg_min_window | int(25), cfg_bulb_wait | int(60)] | min) }}"
+              # True when the run below actually powers switches, which is
+              # the only case needing the bulb boot grace.
+              switches_restored: "{{ (need_restore | count) > 0 }}"
           - if:
               - condition: template
                 value_template: "{{ (need_restore | count) == 0 and ((sw_info | selectattr('model', 'eq', 'unknown') | list) | count) == 0 }}"
             then:
-              # Unclean start: no switch out of SBM and nothing
-              # misconfigured. Clear the helper and report ok.
+              # No switch work: nothing out of SBM and nothing
+              # misconfigured. Bulb work below still runs when the mask
+              # calls for it (a re-run after a bulb failure lands here).
               - variables:
                   sw_failed: []
-                  bulb_failed: []
             else:
               # 2. Power every switch that is out of SBM, then put it back
               # into SBM: one call with the whole list, then one call per
@@ -597,8 +646,13 @@ sequence:
                     continue_on_error: true
                     target:
                       entity_id: "{{ need_restore }}"
-              - delay:
-                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ (need_restore | count) > 0 }}"
+                then:
+                  # Settle only when the batch before it sent anything.
+                  - delay:
+                      milliseconds: "{{ cfg_settle_ms | int(1000) }}"
               - variables:
                   post_sbm_vzw31: >-
                     {% set ns = namespace(ids=[]) %}
@@ -636,8 +690,13 @@ sequence:
                       entity_id: "{{ post_sbm_zen71 }}"
                     data:
                       option: Local and Z-Wave control disabled
-              - delay:
-                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ ((post_sbm_vzw31 | count) + (post_sbm_zen71 | count)) > 0 }}"
+                then:
+                  # Settle only when a mode change went out above.
+                  - delay:
+                      milliseconds: "{{ cfg_settle_ms | int(1000) }}"
               - variables:
                   sw_failed: >-
                     {% set ns = namespace(ids=[]) %}
@@ -649,75 +708,85 @@ sequence:
                       {% endif %}
                     {% endfor %}
                     {{ (ns.ids | to_json) | from_json }}
-              # 3. With a valid mask, restore the bulbs that were off before
-              # the restart. After a boot grace (just-booted bulbs first
-              # report a stale restored state, then their real one), every
-              # round sends one turn_off with every target bulb that is not
-              # unavailable — regardless of its reported state — then waits
-              # 5 s. The window runs at least the (clamped) minimum window
-              # (so a bulb that boots late at full brightness is still
-              # caught) and longer while targets are still unavailable or
-              # on, up to bulb_wait_seconds.
-              - if:
-                  - condition: template
-                    value_template: "{{ mask_valid and (target_off | count) > 0 }}"
-                then:
-                  - delay:
-                      seconds: "{{ cfg_boot_grace | int(8) }}"
-                  - variables:
-                      bulb_start: "{{ as_timestamp(now()) }}"
-                  - repeat:
-                      while:
-                        - condition: template
-                          value_template: >-
-                            {% set elapsed = as_timestamp(now()) - bulb_start %}
-                            {% set ns = namespace(pending=false) %}
-                            {% for b in target_off %}
-                              {% if states(b) == 'unavailable' or states(b) == 'on' %}
-                                {% set ns.pending = true %}
-                              {% endif %}
-                            {% endfor %}
-                            {{ elapsed < (cfg_bulb_wait | int(60)) and (elapsed < (bulb_min_eff | int(60)) or ns.pending) }}
-                      sequence:
-                        - variables:
-                            round_targets: >-
-                              {% set ns = namespace(ids=[]) %}
-                              {% for b in target_off %}
-                                {% if states(b) != 'unavailable' %}
-                                  {% set ns.ids = ns.ids + [b] %}
-                                {% endif %}
-                              {% endfor %}
-                              {{ (ns.ids | to_json) | from_json }}
-                            round_send_ok: "{{ (as_timestamp(now()) - bulb_start) < (cfg_bulb_wait | int(60)) }}"
-                        # A round never starts after bulb_wait_seconds.
-                        - if:
-                            - condition: template
-                              value_template: "{{ (round_targets | count) > 0 and round_send_ok }}"
-                          then:
-                            - action: light.turn_off
-                              continue_on_error: true
-                              target:
-                                entity_id: "{{ round_targets }}"
-                        - delay:
-                            seconds: 5
-                  - variables:
-                      bulb_failed: >-
-                        {% set ns = namespace(ids=[]) %}
-                        {% for b in target_off %}
-                          {% if states(b) != 'off' %}
-                            {% set ns.ids = ns.ids + [b] %}
-                          {% endif %}
-                        {% endfor %}
-                        {{ (ns.ids | to_json) | from_json }}
-                else:
-                  - variables:
-                      bulb_failed: []
-          # 4. Clear the mask only when every switch is back in SBM: after a
-          # partial failure the kept mask lets a manual post re-run still
-          # restore bulbs.
+          # 3. With a valid mask, restore the bulbs that were off before the
+          # restart. This runs whenever the mask calls for it — including the
+          # no-switch-work path, so a manual re-run after a bulb failure
+          # still restores bulbs. After a boot grace when switches were
+          # restored (just-booted bulbs first report a stale restored state,
+          # then their real one), every round sends one turn_off with every
+          # target bulb that is not unavailable — regardless of its reported
+          # state — then waits 5 s. The window runs at least the (clamped)
+          # minimum window and longer while targets are still unavailable or
+          # on, up to bulb_wait_seconds; no round starts once the run is
+          # past post_deadline_seconds.
           - if:
               - condition: template
-                value_template: "{{ (sw_failed | count) == 0 }}"
+                value_template: "{{ mask_valid and (target_off | count) > 0 }}"
+            then:
+              - if:
+                  - condition: template
+                    value_template: "{{ switches_restored }}"
+                then:
+                  # No power was restored, so just-booted bulbs have no
+                  # stale state to shake off: skip the grace.
+                  - delay:
+                      seconds: "{{ cfg_boot_grace | int(8) }}"
+              - variables:
+                  bulb_start: "{{ as_timestamp(now()) }}"
+              - repeat:
+                  while:
+                    - condition: template
+                      value_template: >-
+                        {% set elapsed = as_timestamp(now()) - bulb_start %}
+                        {% set run_elapsed = as_timestamp(now()) - run_start %}
+                        {% set ns = namespace(pending=false) %}
+                        {% for b in target_off %}
+                          {% if states(b) == 'unavailable' or states(b) == 'on' %}
+                            {% set ns.pending = true %}
+                          {% endif %}
+                        {% endfor %}
+                        {{ elapsed < (cfg_bulb_wait | int(60)) and (elapsed < (bulb_min_eff | int(60)) or ns.pending) and (run_elapsed + 5 < (cfg_post_deadline | int(100))) }}
+                  sequence:
+                    - variables:
+                        round_targets: >-
+                          {% set ns = namespace(ids=[]) %}
+                          {% for b in target_off %}
+                            {% if states(b) != 'unavailable' %}
+                              {% set ns.ids = ns.ids + [b] %}
+                            {% endif %}
+                          {% endfor %}
+                          {{ (ns.ids | to_json) | from_json }}
+                        round_send_ok: "{{ (as_timestamp(now()) - bulb_start) < (cfg_bulb_wait | int(60)) and ((as_timestamp(now()) - run_start) + 5 < (cfg_post_deadline | int(100))) }}"
+                    # A round never starts after bulb_wait_seconds or past
+                    # the post deadline.
+                    - if:
+                        - condition: template
+                          value_template: "{{ (round_targets | count) > 0 and round_send_ok }}"
+                      then:
+                        - action: light.turn_off
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ round_targets }}"
+                    - delay:
+                        seconds: 5
+              - variables:
+                  bulb_failed: >-
+                    {% set ns = namespace(ids=[]) %}
+                    {% for b in target_off %}
+                      {% if states(b) != 'off' %}
+                        {% set ns.ids = ns.ids + [b] %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ (ns.ids | to_json) | from_json }}
+            else:
+              - variables:
+                  bulb_failed: []
+          # 4. Clear the mask when the run fully succeeded, or when the mask
+          # is invalid (nothing to re-run for). After any other failure the
+          # kept mask lets a manual post re-run still restore bulbs.
+          - if:
+              - condition: template
+                value_template: "{{ ((sw_failed | count) == 0 and (bulb_failed | count) == 0) or not mask_valid }}"
             then:
               - action: input_text.set_value
                 continue_on_error: true
