@@ -1,0 +1,43 @@
+script:
+  restart_smart_bulb_mode_pre:
+    alias: Restart Smart Bulb Mode - Pre
+    description: Pre-restart hook for the Restart Hooks integration (phase pre, snapshots bulbs, takes the example switches out of SBM).
+    use_blueprint:
+      # Replace the WHOLE path with the installed path of this script blueprint (for a standard
+      # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+      path: YOUR_NAMESPACE/restart_smart_bulb_mode.yaml
+      input:
+        phase: pre
+        state_helper: input_text.example_restart_bulb_state
+        settle_ms: 1000
+        switches:
+          - switch: light.example_switch_a
+            mode_select: select.example_switch_a_smart_bulb_mode
+            bulbs:
+              - light.example_bulb_a1
+              - light.example_bulb_a2
+          - switch: switch.example_switch_b
+            mode_select: select.example_switch_b_smart_switch_mode
+            bulbs:
+              - light.example_bulb_b1
+
+  restart_smart_bulb_mode_post:
+    alias: Restart Smart Bulb Mode - Post
+    description: Post-startup hook for the Restart Hooks integration (phase post, restores SBM and the example bulbs' pre-restart states).
+    use_blueprint:
+      path: YOUR_NAMESPACE/restart_smart_bulb_mode.yaml
+      input:
+        phase: post
+        state_helper: input_text.example_restart_bulb_state
+        settle_ms: 1000
+        bulb_wait_seconds: 60
+        switches:
+          - switch: light.example_switch_a
+            mode_select: select.example_switch_a_smart_bulb_mode
+            bulbs:
+              - light.example_bulb_a1
+              - light.example_bulb_a2
+          - switch: switch.example_switch_b
+            mode_select: select.example_switch_b_smart_switch_mode
+            bulbs:
+              - light.example_bulb_b1

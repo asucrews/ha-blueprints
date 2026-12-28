@@ -1,0 +1,74 @@
+# Restart Smart Bulb Mode
+
+Implementation documentation for `restart_smart_bulb_mode.yaml` (`v1.0.0`).
+
+## Source
+
+- Blueprint: `blueprints/script/restart_smart_bulb_mode/v1/restart_smart_bulb_mode.yaml`
+- Family README: `blueprints/script/restart_smart_bulb_mode/README.md`
+- Version README: `blueprints/script/restart_smart_bulb_mode/v1/README_restart_smart_bulb_mode_v1.md`
+- Changelog: `blueprints/script/restart_smart_bulb_mode/v1/CHANGELOG_restart_smart_bulb_mode.md`
+- Example: `examples/restart_smart_bulb_mode/restart_smart_bulb_mode_scripts.yaml`
+- Runtime test: `tests/restart_smart_bulb_mode_runtime.py`
+
+## Scope
+
+Takes the configured Z-Wave wall switches out of smart bulb mode (SBM) before a restart and puts them back after startup, restoring each bulb's pre-restart on/off state, as the pre-restart and post-startup hooks of the Restart Hooks integration.
+
+- **Does:** Snapshot bulb states into a mask helper, leave/enter SBM through each switch's `select`, park switch power per the pre-restart bulb states, restore bulb states post-startup, and confirm with `{"ok": ..., "failed": [...]}`.
+- **Does not:** Touch `dimmer_mode`, `set_config_parameter`, ceiling fan switches, or any bulb whose switch is not configured; implement occupancy or lighting behavior of its own.
+
+## Min HA Version
+
+`2026.12.1` (uses `action:` syntax and collapsible input sections).
+
+## Inputs
+
+### Hook phase
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `phase` | `select` (`pre` / `post`) | `pre` | Which half of the restart this instance handles |
+
+### Switches
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `switches` | `object` (required) | — | List of `{switch, mode_select, bulbs}` entries in a fixed order (the mask lines up with this order). `switch` is the wall switch, `mode_select` its SBM `select`, `bulbs` the smart bulbs it powers |
+
+### Restart state
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `state_helper` | `input_text` | — | Mask helper written by pre before any switch change and cleared by post (max length 255) |
+
+### Timing (optional)
+
+| Input | Type | Default | Purpose |
+|---|---|---|---|
+| `settle_ms` | `number` (`100–5000`, `ms`) | `1000` | Delay between any two writes to the same switch |
+| `bulb_wait_seconds` | `number` (`0–600`, `s`) | `60` | Post only: how long to keep polling for unavailable bulbs before giving up on them |
+
+## Behavior
+
+Pre (`phase: pre`):
+
+1. Writes the mask (`<unix ts>;<one 0/1 bit per bulb, grouped per switch, comma separated>`) to `state_helper`. Fails clearly past 255 chars instead of truncating.
+2. Powers switches with bulbs on, leaves SBM on every switch in SBM (own out option per model), then parks each switch on (bulbs were on) or off (all bulbs were off), with one `settle_ms` delay covering every switch between phases.
+3. Verifies from states: unknown models, VZW31 switches whose `dimmer_mode` is not `On/Off mode`, switches still in SBM, and switches whose power is not as parked land in `failed`.
+
+Post (`phase: post`):
+
+1. Validates the mask (groups and bits line up with the list, timestamp under 24 h old).
+2. Turns on every switch out of SBM, waits `settle_ms`, selects SBM, waits `settle_ms`.
+3. With a valid mask, turns off the bulbs that were off, polling them together up to `bulb_wait_seconds`.
+4. Clears the helper. With no switch out of SBM (and nothing misconfigured) changes nothing and returns `ok`.
+
+Returns `{"ok": ..., "failed": [...]}` via `stop` + `response_variable`. `mask_invalid` in `failed` means the switches were restored but the bulbs were left as they came up.
+
+## Setup order
+
+1. Create the `input_text` helper (max length 255, no `initial` so it restores across restarts).
+2. Import the blueprint (GitHub import) so it lands as `asucrews/restart_smart_bulb_mode.yaml`.
+3. Create two scripts from it: one with `phase: pre` for the pre-restart hooks list, one with `phase: post` for the post-startup hooks list, both with the same `switches` list, `state_helper` and timing.
+4. Point the Restart Hooks integration's options at the two script entities.

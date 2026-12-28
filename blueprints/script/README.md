@@ -22,3 +22,6 @@ Active script blueprints.
 
 6. [`restart_hook_test/`](restart_hook_test/README.md) — Restart Hook Test (v1)
    - Test hook for the Restart Hooks integration: logs the hook variables, optionally sleeps past the hook timeout, then confirms with `{"ok": ...}`.
+
+7. [`restart_smart_bulb_mode/`](restart_smart_bulb_mode/README.md) — Restart Smart Bulb Mode (v1)
+   - Pre/post-restart hooks for the Restart Hooks integration: takes the switches out of SBM before a restart and restores SBM plus bulb states after startup.

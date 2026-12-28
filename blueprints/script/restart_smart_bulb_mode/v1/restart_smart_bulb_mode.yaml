@@ -1,0 +1,510 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: script
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/script/restart_smart_bulb_mode/v1/restart_smart_bulb_mode.yaml
+  author: asucrews
+  name: Restart Smart Bulb Mode (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_restart_smart_bulb_mode.md for full version history.
+
+    Pre/post-restart hook pair for the Restart Hooks integration: takes the
+    configured Z-Wave wall switches out of smart bulb mode (SBM) before a
+    restart, and puts them back after startup while restoring each bulb's
+    pre-restart on/off state. Run one script instance with phase `pre` as the
+    pre-restart hook and one with phase `post` as the post-startup hook.
+
+    HOW IT WORKS
+      • Phase `pre` snapshots every bulb's on/off state into a compact mask and
+        writes it to `state_helper` BEFORE touching any switch. Then, in
+        batched phases covering every switch: switches with bulbs on are
+        turned on first (leaving SBM can cut power); every switch in SBM
+        leaves SBM; then each switch is parked back on (bulbs were on) or off
+        (all bulbs were off).
+      • Phase `post` turns on every switch that is out of SBM, puts it back
+        into SBM, and — only when the mask is fresh (under 24 h) — turns off
+        the bulbs that were off before the restart, waiting for them to become
+        available first.
+      • The SBM setting is changed only through each switch's `select` entity
+        (`select.select_option`). The model is read from that select's options
+        list: an `Enable` option means VZW31-SN (SBM `Enable`, normal
+        `Disable`); a `Local and Z-Wave control disabled` option means ZEN71
+        (SBM that option, normal `Local and Z-Wave control enabled`). Anything
+        else is left alone and reported as failed. `dimmer_mode` and
+        `set_config_parameter` are never written: a VZW31 whose `dimmer_mode`
+        select is not `On/Off mode` is left in SBM and reported as failed.
+      • One `settle_ms` delay (default 1000) separates any two writes to the
+        same switch; a switch's mode is never changed twice within it.
+      • Every device call uses `continue_on_error` and the result is verified
+        from states afterwards, so one stuck switch ends up in `failed`
+        without stopping the others.
+      • Ends with `stop` + `response_variable` returning
+        `{"ok": ..., "failed": [...]}` exactly as the hook success contract
+        requires: `ok` is true only when every switch reached its target mode
+        (and, in post, every restored bulb reached its target state).
+
+    KNOWN LIMITS (v1.0.0)
+      • The `switches` list runs in batched sequential phases (the script
+        `parallel` action takes static branches only, so it cannot fan out
+        over a list). Same-switch writes stay separated by `settle_ms`; a full
+        pre run is two settles plus one service call per switch per phase
+        (about 3–6 s for 9 switches), inside the 10 s hook timeout.
+      • Pre-restart hooks take no variables, so a manual pre run snapshots the
+        CURRENT bulb states — only a real pre-restart run captures the true
+        pre-restart state.
+      • Post with no valid mask still restores the switches, leaves the bulbs
+        as they come up, and reports `ok: false`. Post with no switch out of
+        SBM (and no misconfigured switch) changes nothing and reports `ok`
+        (unclean start).
+  input:
+    hook_phase:
+      name: Hook phase
+      icon: mdi:restart
+      description: Which half of the restart this instance handles. Put the `pre` instance in the pre-restart hooks list and the `post` instance in the post-startup hooks list.
+      collapsed: false
+      input:
+        phase:
+          name: Phase
+          description: >
+            `pre` snapshots the bulbs and takes the switches out of SBM;
+            `post` puts the switches back into SBM and restores bulb states.
+          default: pre
+          selector:
+            select:
+              options:
+                - pre
+                - post
+    switches_config:
+      name: Switches
+      icon: mdi:light-switch
+      description: The wall switches that belong in SBM, each with its SBM select and the bulbs it powers.
+      collapsed: false
+      input:
+        switches:
+          name: Switches
+          description: >
+            List of `{switch, mode_select, bulbs}` entries in a fixed order
+            (the mask lines up with this order). Example:
+            `- switch: light.example_switch` on its own line, then
+            `mode_select: select.example_switch_smart_bulb_mode` and
+            `bulbs: [light.example_bulb_1, light.example_bulb_2]`.
+            `switch` is the wall switch (`light` or `switch` domain),
+            `mode_select` its SBM `select`, `bulbs` the smart bulbs it powers
+            (empty when it powers none).
+          selector:
+            object:
+    restart_state:
+      name: Restart state
+      icon: mdi:content-save
+      description: Helper the pre run writes and the post run reads back. It must restore across restarts (an `input_text` without `initial` does).
+      collapsed: false
+      input:
+        state_helper:
+          name: State helper
+          description: >
+            `input_text` entity (max length 255) holding the pre-restart bulb
+            mask. Written by pre before any switch change, cleared by post.
+          selector:
+            entity:
+              domain: input_text
+              multiple: false
+    timing:
+      name: Timing (optional)
+      icon: mdi:timer
+      description: Settle delay between writes to the same switch, and (post only) how long to wait for bulbs to come back before giving up on them.
+      collapsed: true
+      input:
+        settle_ms:
+          name: Settle delay (optional)
+          description: >
+            Milliseconds between any two writes to the same switch (and after
+            each mode change). Keep it at or above the time a switch needs to
+            apply a mode change: a fast double mode change cut power and left a
+            switch in the wrong mode.
+          default: 1000
+          selector:
+            number:
+              min: 100
+              max: 5000
+              step: 50
+              mode: slider
+              unit_of_measurement: ms
+        bulb_wait_seconds:
+          name: Bulb wait (optional)
+          description: >
+            Post only: up to how many seconds to keep polling for an
+            unavailable bulb to become available before giving up on it (it
+            ends up in `failed`). Bulbs are polled together, not one by one.
+          default: 60
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 5
+              mode: slider
+              unit_of_measurement: s
+
+# A pre run and a post run never overlap themselves; Restart Hooks serializes
+# hook calls, so `single` only drops overlapping manual runs.
+mode: single
+max_exceeded: silent
+
+sequence:
+  # Static per-switch facts, computed once: the model and the SBM/out options
+  # from each mode select's options list, the VZW31 dimmer_mode check (read
+  # only, never written), and the pre-run bulb snapshot. Live states are
+  # always re-read with states()/is_state() after each phase.
+  - variables:
+      cfg_phase: !input phase
+      cfg_switches: !input switches
+      cfg_helper: !input state_helper
+      cfg_settle_ms: !input settle_ms
+      cfg_bulb_wait: !input bulb_wait_seconds
+      sw_info: >-
+        {% set ns = namespace(items=[]) %}
+        {% for s in (cfg_switches | default([], true)) %}
+          {% set switch_id = s.switch | default('', true) %}
+          {% set mode_select = s.mode_select | default('', true) %}
+          {% set bulbs = s.bulbs | default([], true) %}
+          {% set opts = state_attr(mode_select, 'options') %}
+          {% set opts = opts if opts is not none else [] %}
+          {% if 'Enable' in opts %}
+            {% set model = 'vzw31' %}
+            {% set sbm_option = 'Enable' %}
+            {% set out_option = 'Disable' %}
+          {% elif 'Local and Z-Wave control disabled' in opts %}
+            {% set model = 'zen71' %}
+            {% set sbm_option = 'Local and Z-Wave control disabled' %}
+            {% set out_option = 'Local and Z-Wave control enabled' %}
+          {% else %}
+            {% set model = 'unknown' %}
+            {% set sbm_option = '' %}
+            {% set out_option = '' %}
+          {% endif %}
+          {% if model == 'vzw31' %}
+            {% set dev = device_id(mode_select) %}
+            {% set ents = device_entities(dev) if dev else [] %}
+            {% set dm = namespace(id='') %}
+            {% for e in ents %}
+              {% if 'dimmer_mode' in e %}
+                {% set dm.id = e %}
+              {% endif %}
+            {% endfor %}
+            {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
+          {% else %}
+            {% set dimmer_ok = model == 'zen71' %}
+          {% endif %}
+          {% set any_on = namespace(on=false) %}
+          {% for b in bulbs %}
+            {% if states(b) == 'on' %}
+              {% set any_on.on = true %}
+            {% endif %}
+          {% endfor %}
+          {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
+            bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
+            dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+        {% endfor %}
+        {{ (ns.items | to_json) | from_json }}
+  - choose:
+      - conditions:
+          - condition: template
+            value_template: "{{ cfg_phase == 'pre' }}"
+        sequence:
+          # 1. Snapshot the bulbs into the helper BEFORE touching any switch:
+          # "<unix ts>;<one 0/1 bit per bulb, grouped per switch, comma separated>".
+          - variables:
+              bulb_mask: >-
+                {% set ns = namespace(groups=[]) %}
+                {% for item in sw_info %}
+                  {% set bns = namespace(bits='') %}
+                  {% for b in item.bulbs %}
+                    {% set bns.bits = bns.bits ~ ('1' if states(b) == 'on' else '0') %}
+                  {% endfor %}
+                  {% set ns.groups = ns.groups + [bns.bits] %}
+                {% endfor %}
+                {{ (as_timestamp(now()) | int) ~ ';' ~ (ns.groups | join(',')) }}
+              mask_too_long: "{{ bulb_mask | length > 255 }}"
+          - if:
+              - condition: template
+                value_template: "{{ mask_too_long }}"
+            then:
+              # Over 255 chars the helper (max 255) could not hold the mask;
+              # fail clearly instead of writing a truncated mask post would misread.
+              - variables:
+                  hook_failed: "{{ (['mask_too_long'] | to_json) | from_json }}"
+            else:
+              - action: input_text.set_value
+                continue_on_error: true
+                target:
+                  entity_id: "{{ cfg_helper }}"
+                data:
+                  value: "{{ bulb_mask }}"
+              - variables:
+                  mask_write_ok: "{{ is_state(cfg_helper, bulb_mask) }}"
+              # 2a. Switches with bulbs on are powered first, so the bulbs are
+              # lit before SBM is left (leaving SBM can cut power on VZW31).
+              - repeat:
+                  for_each: "{{ sw_info }}"
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and repeat.item.bulbs_on and states(repeat.item.switch) == 'off' }}"
+                      then:
+                        # continue_on_error: one stuck switch must not stop the rest.
+                        - action: homeassistant.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.switch }}"
+              # One settle covers every switch: same-switch writes stay apart.
+              - delay:
+                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              # 2b. Leave SBM through each switch's own out option (never dimmer_mode).
+              - repeat:
+                  for_each: "{{ sw_info }}"
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and is_state(repeat.item.mode_select, repeat.item.sbm_option) }}"
+                      then:
+                        - action: select.select_option
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.mode_select }}"
+                          data:
+                            option: "{{ repeat.item.out_option }}"
+              - delay:
+                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              # 2c. Park the power: back on when bulbs were on (fallback after
+              # the SBM exit), off when every bulb was already off.
+              - repeat:
+                  for_each: "{{ sw_info }}"
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and (not is_state(repeat.item.mode_select, repeat.item.sbm_option)) and repeat.item.bulbs_on }}"
+                      then:
+                        - action: homeassistant.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.switch }}"
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and (not is_state(repeat.item.mode_select, repeat.item.sbm_option)) and (not repeat.item.bulbs_on) }}"
+                      then:
+                        - action: homeassistant.turn_off
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.switch }}"
+              # 3. Verify from states: unknown models, bad dimmers, switches
+              # still in SBM, and switches whose power is not as parked.
+              - variables:
+                  hook_failed: >-
+                    {% set ns = namespace(unknown=[], dimmer=[], mode=[], power=[]) %}
+                    {% for item in sw_info %}
+                      {% if item.model == 'unknown' %}
+                        {% set ns.unknown = ns.unknown + [item.switch] %}
+                      {% elif not item.dimmer_ok %}
+                        {% set ns.dimmer = ns.dimmer + [item.switch] %}
+                      {% else %}
+                        {% if not is_state(item.mode_select, item.out_option) %}
+                          {% set ns.mode = ns.mode + [item.switch] %}
+                        {% endif %}
+                        {% if item.bulbs_on and states(item.switch) != 'on' %}
+                          {% set ns.power = ns.power + [item.switch] %}
+                        {% elif (not item.bulbs_on) and states(item.switch) != 'off' %}
+                          {% set ns.power = ns.power + [item.switch] %}
+                        {% endif %}
+                      {% endif %}
+                    {% endfor %}
+                    {% set failed = (ns.unknown + ns.dimmer + ns.mode + ns.power) | unique | list %}
+                    {% if not mask_write_ok %}
+                      {% set failed = failed + ['mask_write_failed'] %}
+                    {% endif %}
+                    {{ (failed | to_json) | from_json }}
+      - conditions:
+          - condition: template
+            value_template: "{{ cfg_phase == 'post' }}"
+        sequence:
+          # 1. Read and validate the mask pre wrote ("<ts>;<groups>"): groups
+          # and bits must line up with the configured list, ts under 24 h old.
+          - variables:
+              mask_parsed: >-
+                {% set out = namespace(valid=false, groups=[]) %}
+                {% set raw = states(cfg_helper) %}
+                {% if raw not in ['unknown', 'unavailable', ''] %}
+                  {% set parts = raw.split(';') %}
+                  {% if (parts | count) == 2 %}
+                    {% set ts = parts[0] | int(-1) %}
+                    {% set groups = parts[1].split(',') %}
+                    {% if ts > 0 and (as_timestamp(now()) - ts) < 86400 and (groups | count) == (sw_info | count) %}
+                      {% set bad = namespace(found=false) %}
+                      {% for i in range(groups | count) %}
+                        {% if (groups[i] | length) != (sw_info[i].bulbs | count) %}
+                          {% set bad.found = true %}
+                        {% endif %}
+                        {% if ((groups[i] | replace('0', '')) | replace('1', '')) != '' %}
+                          {% set bad.found = true %}
+                        {% endif %}
+                      {% endfor %}
+                      {% if not bad.found %}
+                        {% set out.valid = true %}
+                        {% set out.groups = groups %}
+                      {% endif %}
+                    {% endif %}
+                  {% endif %}
+                {% endif %}
+                {{ (dict(valid=out.valid, groups=out.groups) | to_json) | from_json }}
+              mask_valid: "{{ mask_parsed.valid }}"
+              mask_groups: "{{ mask_parsed.groups }}"
+              need_restore: >-
+                {% set ns = namespace(ids=[]) %}
+                {% for item in sw_info %}
+                  {% if item.dimmer_ok and not is_state(item.mode_select, item.sbm_option) %}
+                    {% set ns.ids = ns.ids + [item.switch] %}
+                  {% endif %}
+                {% endfor %}
+                {{ (ns.ids | to_json) | from_json }}
+              target_off: >-
+                {% set ns = namespace(ids=[]) %}
+                {% for i in range(sw_info | count) %}
+                  {% set group = mask_groups[i] if (mask_groups | count) == (sw_info | count) else '' %}
+                  {% if (group | length) == (sw_info[i].bulbs | count) %}
+                    {% for j in range(sw_info[i].bulbs | count) %}
+                      {% if group[j] == '0' %}
+                        {% set ns.ids = ns.ids + [sw_info[i].bulbs[j]] %}
+                      {% endif %}
+                    {% endfor %}
+                  {% endif %}
+                {% endfor %}
+                {{ (ns.ids | to_json) | from_json }}
+          - if:
+              - condition: template
+                value_template: "{{ (need_restore | count) == 0 and ((sw_info | selectattr('model', 'eq', 'unknown') | list) | count) == 0 and ((sw_info | selectattr('dimmer_ok', 'eq', false) | list) | count) == 0 }}"
+            then:
+              # No switch out of SBM and nothing misconfigured: unclean start,
+              # change nothing and report ok.
+              - variables:
+                  hook_failed: []
+            else:
+              # 2. Power every switch that is out of SBM, then put it back
+              # into SBM. One settle covers every switch, as in pre.
+              - repeat:
+                  for_each: "{{ sw_info }}"
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and (not is_state(repeat.item.mode_select, repeat.item.sbm_option)) }}"
+                      then:
+                        - action: homeassistant.turn_on
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.switch }}"
+              - delay:
+                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              - repeat:
+                  for_each: "{{ sw_info }}"
+                  sequence:
+                    - if:
+                        - condition: template
+                          value_template: "{{ repeat.item.dimmer_ok and (not is_state(repeat.item.mode_select, repeat.item.sbm_option)) }}"
+                      then:
+                        - action: select.select_option
+                          continue_on_error: true
+                          target:
+                            entity_id: "{{ repeat.item.mode_select }}"
+                          data:
+                            option: "{{ repeat.item.sbm_option }}"
+              - delay:
+                  milliseconds: "{{ cfg_settle_ms | int(1000) }}"
+              - variables:
+                  sw_failed: >-
+                    {% set ns = namespace(ids=[]) %}
+                    {% for item in sw_info %}
+                      {% if item.model == 'unknown' %}
+                        {% set ns.ids = ns.ids + [item.switch] %}
+                      {% elif not item.dimmer_ok %}
+                        {% set ns.ids = ns.ids + [item.switch] %}
+                      {% elif not is_state(item.mode_select, item.sbm_option) %}
+                        {% set ns.ids = ns.ids + [item.switch] %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ (ns.ids | to_json) | from_json }}
+              # 3. With a valid mask, turn off the bulbs that were off before
+              # the restart. Bulbs are polled together: each round commands
+              # every available bulb that is still on, then waits 5 s. Rounds
+              # with nothing pending skip both steps, so a fast recovery costs
+              # one round and `count` only bounds a slow one.
+              - if:
+                  - condition: template
+                    value_template: "{{ mask_valid }}"
+                then:
+                  - repeat:
+                      count: "{{ ((cfg_bulb_wait | int(60)) // 5) + 1 }}"
+                      sequence:
+                        - variables:
+                            poll_pending: >-
+                              {% set ns = namespace(ids=[]) %}
+                              {% for b in target_off %}
+                                {% if states(b) == 'on' %}
+                                  {% set ns.ids = ns.ids + [b] %}
+                                {% endif %}
+                              {% endfor %}
+                              {{ (ns.ids | to_json) | from_json }}
+                        - if:
+                            - condition: template
+                              value_template: "{{ (poll_pending | count) > 0 }}"
+                          then:
+                            - action: light.turn_off
+                              continue_on_error: true
+                              target:
+                                entity_id: "{{ poll_pending }}"
+                        # Re-read states after commanding: no wait when every
+                        # target is already off (instant recovery costs nothing).
+                        - if:
+                            - condition: template
+                              value_template: >-
+                                {% set ns = namespace(any_on=false) %}
+                                {% for b in target_off %}
+                                  {% if states(b) == 'on' %}
+                                    {% set ns.any_on = true %}
+                                  {% endif %}
+                                {% endfor %}
+                                {{ ns.any_on }}
+                          then:
+                            - delay:
+                                seconds: 5
+                  - variables:
+                      bulb_failed: >-
+                        {% set ns = namespace(ids=[]) %}
+                        {% for b in target_off %}
+                          {% if states(b) != 'off' %}
+                            {% set ns.ids = ns.ids + [b] %}
+                          {% endif %}
+                        {% endfor %}
+                        {{ (ns.ids | to_json) | from_json }}
+                else:
+                  - variables:
+                      bulb_failed: []
+              # 4. The mask is consumed: clear the helper at the end.
+              - action: input_text.set_value
+                continue_on_error: true
+                target:
+                  entity_id: "{{ cfg_helper }}"
+                data:
+                  value: ""
+              - variables:
+                  hook_failed: >-
+                    {% set failed = (sw_failed | default([], true)) + (bulb_failed | default([], true)) %}
+                    {% if (need_restore | count) > 0 and not mask_valid %}
+                      {% set failed = failed + ['mask_invalid'] %}
+                    {% endif %}
+                    {{ ((failed | unique | list) | to_json) | from_json }}
+    default:
+      - variables:
+          hook_failed: "{{ (['bad_phase'] | to_json) | from_json }}"
+  - variables:
+      hook_result:
+        ok: "{{ hook_failed | count == 0 }}"
+        failed: "{{ hook_failed }}"
+  - stop: "done"
+    response_variable: hook_result
