@@ -10,6 +10,7 @@ script:
         phase: pre
         state_helper: input_text.example_restart_bulb_state
         settle_ms: 1000
+        pre_budget_seconds: 8
         switches:
           - switch: light.example_switch_a
             mode_select: select.example_switch_a_smart_bulb_mode
@@ -31,6 +32,8 @@ script:
         state_helper: input_text.example_restart_bulb_state
         settle_ms: 1000
         bulb_wait_seconds: 80
+        bulb_round_seconds: 5
+        post_deadline_seconds: 100
         switches:
           - switch: light.example_switch_a
             mode_select: select.example_switch_a_smart_bulb_mode

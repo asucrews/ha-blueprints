@@ -56,7 +56,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `group_toggle.yaml` | script | `v1.0.0` | `2026.12.1` | [`group_toggle.md`](./group_toggle.md) |
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
 | `restart_hook_test.yaml` | script | `v1.1.0` | `2026.12.1` | [`restart_hook_test.md`](./restart_hook_test.md) |
-| `restart_smart_bulb_mode.yaml` | script | `v1.0.1` | `2026.12.1` | [`restart_smart_bulb_mode.md`](./restart_smart_bulb_mode.md) |
+| `restart_smart_bulb_mode.yaml` | script | `v1.0.2` | `2026.12.1` | [`restart_smart_bulb_mode.md`](./restart_smart_bulb_mode.md) |
 
 ## Automation Blueprints
 
