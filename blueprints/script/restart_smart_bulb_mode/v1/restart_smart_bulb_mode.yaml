@@ -212,6 +212,9 @@ blueprint:
         captured (HA wait_for_trigger behaviour).
       • A call naming exactly the members of an HA light group is treated as
         a call to that group.
+      • One automation run that reaffirms a group and then, in the same
+        context, deliberately turns on another bulb may see that bulb
+        turned off.
   input:
     hook_phase:
       name: Hook phase
@@ -384,12 +387,13 @@ blueprint:
             Post only: seconds after the retry phase begins during which a
             switch that still does not read its SBM option is pinged (when
             its node reads dead and the device has a ping button) and
-            re-sent. Passes stop early when the remaining time would cut
-            the bulb minimum window.
+            re-sent. A switch skipped during the waves because its node is
+            dead is retried only within this budget. Passes stop early when
+            the remaining time would cut the bulb minimum window.
           default: 60
           selector:
             number:
-              min: 0
+              min: 5
               max: 300
               step: 5
               mode: slider
@@ -1211,18 +1215,17 @@ sequence:
                                     {% endif %}
                     - variables:
                         wave_switches: "{{ repeat.item.switches }}"
-                        wave_vzw31: "{{ repeat.item.vzw31 }}"
-                        wave_zen71: "{{ repeat.item.zen71 }}"
                         wave_live_switches: >-
                           {% set ns = namespace(ids=[]) %}
                           {% for sw in wave_switches %}
-                            {% set dead = namespace(is=false) %}
                             {% for item in sw_info %}
-                              {% if item.switch == sw and item.node_status != '' and is_state(item.node_status, 'dead') %}
-                                {% set dead.is = true %}
+                              {% if item.switch == sw %}
+                                {% set dead = item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% if (not dead) and (not is_state(item.mode_select, item.sbm_option)) %}
+                                  {% set ns.ids = ns.ids + [sw] %}
+                                {% endif %}
                               {% endif %}
                             {% endfor %}
-                            {% if not dead.is %}{% set ns.ids = ns.ids + [sw] %}{% endif %}
                           {% endfor %}
                           {{ (ns.ids | to_json) | from_json }}
                     # Power first, one switch at a time (skipping dead nodes).
@@ -1382,30 +1385,34 @@ sequence:
                                     {% endif %}
                     # Then the SBM selects, one switch at a time, so a
                     # VZW31 and a ZEN71 in the same wave do not wait on each
-                    # other (re-checking node_status before sending).
+                    # other (built from wave_live_switches so a dead node
+                    # skipped at power never gets a select without power, and
+                    # re-checking node_status and SBM before sending).
                     - variables:
                         wave_live_vzw31: >-
                           {% set ns = namespace(ids=[]) %}
-                          {% for ms in wave_vzw31 %}
-                            {% set dead = namespace(is=false) %}
+                          {% for sw in wave_live_switches %}
                             {% for item in sw_info %}
-                              {% if item.mode_select == ms and item.node_status != '' and is_state(item.node_status, 'dead') %}
-                                {% set dead.is = true %}
+                              {% if item.switch == sw and item.model == 'vzw31' %}
+                                {% set dead = item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% if (not dead) and (not is_state(item.mode_select, item.sbm_option)) %}
+                                  {% set ns.ids = ns.ids + [item.mode_select] %}
+                                {% endif %}
                               {% endif %}
                             {% endfor %}
-                            {% if not dead.is %}{% set ns.ids = ns.ids + [ms] %}{% endif %}
                           {% endfor %}
                           {{ (ns.ids | to_json) | from_json }}
                         wave_live_zen71: >-
                           {% set ns = namespace(ids=[]) %}
-                          {% for ms in wave_zen71 %}
-                            {% set dead = namespace(is=false) %}
+                          {% for sw in wave_live_switches %}
                             {% for item in sw_info %}
-                              {% if item.mode_select == ms and item.node_status != '' and is_state(item.node_status, 'dead') %}
-                                {% set dead.is = true %}
+                              {% if item.switch == sw and item.model == 'zen71' %}
+                                {% set dead = item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% if (not dead) and (not is_state(item.mode_select, item.sbm_option)) %}
+                                  {% set ns.ids = ns.ids + [item.mode_select] %}
+                                {% endif %}
                               {% endif %}
                             {% endfor %}
-                            {% if not dead.is %}{% set ns.ids = ns.ids + [ms] %}{% endif %}
                           {% endfor %}
                           {{ (ns.ids | to_json) | from_json }}
                         any_wave_sbm_sent: "{{ (any_wave_sbm_sent | default(false, true)) or (((wave_live_vzw31 | count) + (wave_live_zen71 | count)) > 0) }}"
@@ -1966,7 +1973,10 @@ sequence:
                                               {{ (calls | to_json) | from_json }}
                                               {% endif %}
                               - variables:
-                                  rs_send_ok: "{{ (not is_state(rs_select, rs_sbm)) and not (rs_node != '' and states(rs_node) == 'dead') }}"
+                                  rs_send_ok: >-
+                                    {% set rs_calls_now = 1 if states(rs_switch) == 'on' else 2 %}
+                                    {% set rs_post_res = ((zw_call_margin_s | int(60)) * rs_calls_now) + (2 * (cfg_settle_ms | int(1000)) / 1000) + (cfg_boot_grace | int(8)) + (bulb_min_eff | int(60)) + (cfg_bulb_round | int(5)) %}
+                                    {{ (not is_state(rs_select, rs_sbm)) and not (rs_node != '' and states(rs_node) == 'dead') and (((as_timestamp(now()) - run_start) + rs_post_res) < (cfg_post_deadline | int(100))) }}
                               - if:
                                   - condition: template
                                     value_template: "{{ rs_send_ok }}"
@@ -2526,11 +2536,11 @@ sequence:
                           {% for p in (rpairs + ns.rp) %}
                             {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
                           {% endfor %}
-                          {% for item in (ev.snaps | default([], true)) %}
-                            {% set est = item.state | default('unknown', true) %}
-                            {% set elct = item.lct | float(0) %}
-                            {% if est == 'on' and elct < fired %}
-                              {% if ev.service == 'turn_on' %}
+                          {% if ev.service == 'turn_on' %}
+                            {% for item in (ev.snaps | default([], true)) %}
+                              {% set est = item.state | default('unknown', true) %}
+                              {% set elct = item.lct | float(0) %}
+                              {% if est == 'on' and elct < fired %}
                                 {% for ms in (item.members | default([], true)) %}
                                   {% set m = ms[0] %}
                                   {% if m in target_off and m not in reaf_mems.ids %}
@@ -2538,12 +2548,17 @@ sequence:
                                   {% endif %}
                                 {% endfor %}
                               {% endif %}
-                            {% else %}
+                            {% endfor %}
+                          {% endif %}
+                          {% for item in (ev.snaps | default([], true)) %}
+                            {% set est = item.state | default('unknown', true) %}
+                            {% set elct = item.lct | float(0) %}
+                            {% if not (est == 'on' and elct < fired) %}
                               {% for ms in (item.members | default([], true)) %}
                                 {% set m = ms[0] %}
                                 {% set stt = ms[1] | default('unknown', true) %}
                                 {% set lct = ms[2] | float(0) %}
-                                {% if m in target_off %}
+                                {% if m in target_off and not (ev.service == 'turn_on' and m in reaf_mems.ids) %}
                                   {% set pair = cid ~ '|' ~ m %}
                                   {% set is_reaf_pair = (ev.service == 'turn_on') and ((pair in rpairs) or (pair in ns.rp)) %}
                                   {% if ev.service == 'toggle' %}
@@ -2679,6 +2694,7 @@ sequence:
                                 {% endif %}
                                 {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
                                 {% set done_named = namespace(ids=[]) %}
+                                {% set items = namespace(list=[]) %}
                                 {% for tgt in named_ids %}
                                   {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
                                     {% set done_named.ids = done_named.ids + [tgt] %}
@@ -2702,43 +2718,47 @@ sequence:
                                       {% set tst = states[tgt] %}
                                       {% set est = tst.state if tst is not none else 'unknown' %}
                                       {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
-                                      {% if est == 'on' and elct < fired %}
-                                        {% if es == 'turn_on' %}
-                                          {% for m in mems.ids %}
-                                            {% if m not in reaf_mems.ids %}
-                                              {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                            {% endif %}
-                                          {% endfor %}
-                                        {% endif %}
-                                      {% else %}
+                                      {% set items.list = items.list + [dict(est=est, elct=elct, mems=mems.ids)] %}
+                                      {% if es == 'turn_on' and est == 'on' and elct < fired %}
                                         {% for m in mems.ids %}
-                                          {% set pair = cid ~ '|' ~ m %}
-                                          {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
-                                          {% set mo = states[m] %}
-                                          {% set mst = mo.state if mo is not none else 'unknown' %}
-                                          {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                          {% if es == 'toggle' %}
-                                            {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
-                                              {% if m not in seen and m not in ns.add %}
-                                                {% set ns.add = ns.add + [m] %}
-                                              {% endif %}
-                                              {% set hits.any = true %}
-                                            {% endif %}
-                                          {% elif es == 'turn_on' and not is_reaf_pair %}
-                                            {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
-                                              {% if m not in seen and m not in ns.add %}
-                                                {% set ns.add = ns.add + [m] %}
-                                              {% endif %}
-                                              {% set hits.any = true %}
-                                            {% elif mst == 'on' and mct < fired %}
-                                              {% if m not in reaf_mems.ids %}
-                                                {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                              {% endif %}
-                                            {% endif %}
+                                          {% if m not in reaf_mems.ids %}
+                                            {% set reaf_mems.ids = reaf_mems.ids + [m] %}
                                           {% endif %}
                                         {% endfor %}
                                       {% endif %}
                                     {% endif %}
+                                  {% endif %}
+                                {% endfor %}
+                                {% for item in items.list %}
+                                  {% if not (item.est == 'on' and item.elct < fired) %}
+                                    {% for m in item.mems %}
+                                      {% if not (es == 'turn_on' and m in reaf_mems.ids) %}
+                                        {% set pair = cid ~ '|' ~ m %}
+                                        {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                        {% set mo = states[m] %}
+                                        {% set mst = mo.state if mo is not none else 'unknown' %}
+                                        {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                        {% if es == 'toggle' %}
+                                          {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                            {% if m not in seen and m not in ns.add %}
+                                              {% set ns.add = ns.add + [m] %}
+                                            {% endif %}
+                                            {% set hits.any = true %}
+                                          {% endif %}
+                                        {% elif es == 'turn_on' and not is_reaf_pair %}
+                                          {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                            {% if m not in seen and m not in ns.add %}
+                                              {% set ns.add = ns.add + [m] %}
+                                            {% endif %}
+                                            {% set hits.any = true %}
+                                          {% elif mst == 'on' and mct < fired %}
+                                            {% if m not in reaf_mems.ids %}
+                                              {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endif %}
+                                      {% endif %}
+                                    {% endfor %}
                                   {% endif %}
                                 {% endfor %}
                                 {% if es == 'turn_on' %}
@@ -2959,6 +2979,7 @@ sequence:
                                       {% endif %}
                                       {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
                                       {% set done_named = namespace(ids=[]) %}
+                                      {% set items = namespace(list=[]) %}
                                       {% for tgt in named_ids %}
                                         {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
                                           {% set done_named.ids = done_named.ids + [tgt] %}
@@ -2982,43 +3003,47 @@ sequence:
                                             {% set tst = states[tgt] %}
                                             {% set est = tst.state if tst is not none else 'unknown' %}
                                             {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
-                                            {% if est == 'on' and elct < fired %}
-                                              {% if es == 'turn_on' %}
-                                                {% for m in mems.ids %}
-                                                  {% if m not in reaf_mems.ids %}
-                                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                                  {% endif %}
-                                                {% endfor %}
-                                              {% endif %}
-                                            {% else %}
+                                            {% set items.list = items.list + [dict(est=est, elct=elct, mems=mems.ids)] %}
+                                            {% if es == 'turn_on' and est == 'on' and elct < fired %}
                                               {% for m in mems.ids %}
-                                                {% set pair = cid ~ '|' ~ m %}
-                                                {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
-                                                {% set mo = states[m] %}
-                                                {% set mst = mo.state if mo is not none else 'unknown' %}
-                                                {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                                {% if es == 'toggle' %}
-                                                  {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
-                                                    {% if m not in seen and m not in ns.add %}
-                                                      {% set ns.add = ns.add + [m] %}
-                                                    {% endif %}
-                                                    {% set hits.any = true %}
-                                                  {% endif %}
-                                                {% elif es == 'turn_on' and not is_reaf_pair %}
-                                                  {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
-                                                    {% if m not in seen and m not in ns.add %}
-                                                      {% set ns.add = ns.add + [m] %}
-                                                    {% endif %}
-                                                    {% set hits.any = true %}
-                                                  {% elif mst == 'on' and mct < fired %}
-                                                    {% if m not in reaf_mems.ids %}
-                                                      {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                                    {% endif %}
-                                                  {% endif %}
+                                                {% if m not in reaf_mems.ids %}
+                                                  {% set reaf_mems.ids = reaf_mems.ids + [m] %}
                                                 {% endif %}
                                               {% endfor %}
                                             {% endif %}
                                           {% endif %}
+                                        {% endif %}
+                                      {% endfor %}
+                                      {% for item in items.list %}
+                                        {% if not (item.est == 'on' and item.elct < fired) %}
+                                          {% for m in item.mems %}
+                                            {% if not (es == 'turn_on' and m in reaf_mems.ids) %}
+                                              {% set pair = cid ~ '|' ~ m %}
+                                              {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                              {% set mo = states[m] %}
+                                              {% set mst = mo.state if mo is not none else 'unknown' %}
+                                              {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                              {% if es == 'toggle' %}
+                                                {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                                  {% if m not in seen and m not in ns.add %}
+                                                    {% set ns.add = ns.add + [m] %}
+                                                  {% endif %}
+                                                  {% set hits.any = true %}
+                                                {% endif %}
+                                              {% elif es == 'turn_on' and not is_reaf_pair %}
+                                                {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                                  {% if m not in seen and m not in ns.add %}
+                                                    {% set ns.add = ns.add + [m] %}
+                                                  {% endif %}
+                                                  {% set hits.any = true %}
+                                                {% elif mst == 'on' and mct < fired %}
+                                                  {% if m not in reaf_mems.ids %}
+                                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                  {% endif %}
+                                                {% endif %}
+                                              {% endif %}
+                                            {% endif %}
+                                          {% endfor %}
                                         {% endif %}
                                       {% endfor %}
                                       {% if es == 'turn_on' %}
@@ -3157,6 +3182,7 @@ sequence:
                                     {% endif %}
                                     {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
                                     {% set done_named = namespace(ids=[]) %}
+                                    {% set items = namespace(list=[]) %}
                                     {% for tgt in named_ids %}
                                       {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
                                         {% set done_named.ids = done_named.ids + [tgt] %}
@@ -3180,43 +3206,47 @@ sequence:
                                           {% set tst = states[tgt] %}
                                           {% set est = tst.state if tst is not none else 'unknown' %}
                                           {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
-                                          {% if est == 'on' and elct < fired %}
-                                            {% if es == 'turn_on' %}
-                                              {% for m in mems.ids %}
-                                                {% if m not in reaf_mems.ids %}
-                                                  {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                                {% endif %}
-                                              {% endfor %}
-                                            {% endif %}
-                                          {% else %}
+                                          {% set items.list = items.list + [dict(est=est, elct=elct, mems=mems.ids)] %}
+                                          {% if es == 'turn_on' and est == 'on' and elct < fired %}
                                             {% for m in mems.ids %}
-                                              {% set pair = cid ~ '|' ~ m %}
-                                              {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
-                                              {% set mo = states[m] %}
-                                              {% set mst = mo.state if mo is not none else 'unknown' %}
-                                              {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                              {% if es == 'toggle' %}
-                                                {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
-                                                  {% if m not in seen and m not in ns.add %}
-                                                    {% set ns.add = ns.add + [m] %}
-                                                  {% endif %}
-                                                  {% set hits.any = true %}
-                                                {% endif %}
-                                              {% elif es == 'turn_on' and not is_reaf_pair %}
-                                                {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
-                                                  {% if m not in seen and m not in ns.add %}
-                                                    {% set ns.add = ns.add + [m] %}
-                                                  {% endif %}
-                                                  {% set hits.any = true %}
-                                                {% elif mst == 'on' and mct < fired %}
-                                                  {% if m not in reaf_mems.ids %}
-                                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                                  {% endif %}
-                                                {% endif %}
+                                              {% if m not in reaf_mems.ids %}
+                                                {% set reaf_mems.ids = reaf_mems.ids + [m] %}
                                               {% endif %}
                                             {% endfor %}
                                           {% endif %}
                                         {% endif %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {% for item in items.list %}
+                                      {% if not (item.est == 'on' and item.elct < fired) %}
+                                        {% for m in item.mems %}
+                                          {% if not (es == 'turn_on' and m in reaf_mems.ids) %}
+                                            {% set pair = cid ~ '|' ~ m %}
+                                            {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                            {% set mo = states[m] %}
+                                            {% set mst = mo.state if mo is not none else 'unknown' %}
+                                            {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                            {% if es == 'toggle' %}
+                                              {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                                {% if m not in seen and m not in ns.add %}
+                                                  {% set ns.add = ns.add + [m] %}
+                                                {% endif %}
+                                                {% set hits.any = true %}
+                                              {% endif %}
+                                            {% elif es == 'turn_on' and not is_reaf_pair %}
+                                              {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                                {% if m not in seen and m not in ns.add %}
+                                                  {% set ns.add = ns.add + [m] %}
+                                                {% endif %}
+                                                {% set hits.any = true %}
+                                              {% elif mst == 'on' and mct < fired %}
+                                                {% if m not in reaf_mems.ids %}
+                                                  {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                {% endif %}
+                                              {% endif %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endfor %}
                                       {% endif %}
                                     {% endfor %}
                                     {% if es == 'turn_on' %}
@@ -3421,6 +3451,7 @@ sequence:
                           {% endif %}
                           {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
                           {% set done_named = namespace(ids=[]) %}
+                          {% set items = namespace(list=[]) %}
                           {% for tgt in named_ids %}
                             {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
                               {% set done_named.ids = done_named.ids + [tgt] %}
@@ -3444,43 +3475,47 @@ sequence:
                                 {% set tst = states[tgt] %}
                                 {% set est = tst.state if tst is not none else 'unknown' %}
                                 {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
-                                {% if est == 'on' and elct < fired %}
-                                  {% if es == 'turn_on' %}
-                                    {% for m in mems.ids %}
-                                      {% if m not in reaf_mems.ids %}
-                                        {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                      {% endif %}
-                                    {% endfor %}
-                                  {% endif %}
-                                {% else %}
+                                {% set items.list = items.list + [dict(est=est, elct=elct, mems=mems.ids)] %}
+                                {% if es == 'turn_on' and est == 'on' and elct < fired %}
                                   {% for m in mems.ids %}
-                                    {% set pair = cid ~ '|' ~ m %}
-                                    {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
-                                    {% set mo = states[m] %}
-                                    {% set mst = mo.state if mo is not none else 'unknown' %}
-                                    {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                    {% if es == 'toggle' %}
-                                      {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
-                                        {% if m not in seen and m not in ns.add %}
-                                          {% set ns.add = ns.add + [m] %}
-                                        {% endif %}
-                                        {% set hits.any = true %}
-                                      {% endif %}
-                                    {% elif es == 'turn_on' and not is_reaf_pair %}
-                                      {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
-                                        {% if m not in seen and m not in ns.add %}
-                                          {% set ns.add = ns.add + [m] %}
-                                        {% endif %}
-                                        {% set hits.any = true %}
-                                      {% elif mst == 'on' and mct < fired %}
-                                        {% if m not in reaf_mems.ids %}
-                                          {% set reaf_mems.ids = reaf_mems.ids + [m] %}
-                                        {% endif %}
-                                      {% endif %}
+                                    {% if m not in reaf_mems.ids %}
+                                      {% set reaf_mems.ids = reaf_mems.ids + [m] %}
                                     {% endif %}
                                   {% endfor %}
                                 {% endif %}
                               {% endif %}
+                            {% endif %}
+                          {% endfor %}
+                          {% for item in items.list %}
+                            {% if not (item.est == 'on' and item.elct < fired) %}
+                              {% for m in item.mems %}
+                                {% if not (es == 'turn_on' and m in reaf_mems.ids) %}
+                                  {% set pair = cid ~ '|' ~ m %}
+                                  {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                  {% set mo = states[m] %}
+                                  {% set mst = mo.state if mo is not none else 'unknown' %}
+                                  {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                  {% if es == 'toggle' %}
+                                    {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                      {% if m not in seen and m not in ns.add %}
+                                        {% set ns.add = ns.add + [m] %}
+                                      {% endif %}
+                                      {% set hits.any = true %}
+                                    {% endif %}
+                                  {% elif es == 'turn_on' and not is_reaf_pair %}
+                                    {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                      {% if m not in seen and m not in ns.add %}
+                                        {% set ns.add = ns.add + [m] %}
+                                      {% endif %}
+                                      {% set hits.any = true %}
+                                    {% elif mst == 'on' and mct < fired %}
+                                      {% if m not in reaf_mems.ids %}
+                                        {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
                             {% endif %}
                           {% endfor %}
                           {% if es == 'turn_on' %}
