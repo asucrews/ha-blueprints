@@ -121,6 +121,8 @@ class World:
         ]:
             self.hass.services.async_register(domain, service, record)
         self.hass.services.async_register("light", "turn_on", record_noop)
+        self.hass.services.async_register("light", "toggle", record_noop)
+        self.hass.services.async_register("homeassistant", "toggle", record_noop)
 
     def _apply(self, call, skip=frozenset()):
         # Stamp applied states with the call context, like real service
@@ -246,6 +248,42 @@ def switches_input(entries):
         {"switch": sw, "mode_select": ms, "bulbs": bulbs}
         for sw, ms, bulbs in entries
     ]
+
+
+def register_node_and_ping(hass, tag, node_state="alive"):
+    """Wire a fake Z-Wave node sensor + ping button onto a VZW31 device."""
+    ent_reg = er.async_get(hass)
+    mode_entry = ent_reg.async_get(f"select.{tag}_smart_bulb_mode")
+    assert mode_entry is not None and mode_entry.device_id
+    ent_reg.async_get_or_create(
+        "sensor", "test", f"{tag}_node",
+        suggested_object_id=f"{tag}_node_status", device_id=mode_entry.device_id)
+    ent_reg.async_get_or_create(
+        "button", "test", f"{tag}_ping",
+        suggested_object_id=f"{tag}_ping", device_id=mode_entry.device_id)
+    hass.states.async_set(f"sensor.{tag}_node_status", node_state)
+    hass.states.async_set(f"button.{tag}_ping", "2026-12-29T00:00:00+00:00")
+    return f"sensor.{tag}_node_status", f"button.{tag}_ping"
+
+
+def arm_ping_button(hass, world, select_id=None, node_id=None, revive_delay=1.0):
+    """Fake button.press: records the call, drops the select from raising
+    (so the wave's no-ack clears), and revives a dead node after a delay."""
+
+    async def _press(call):
+        world.calls.append(("button.press", dict(call.data)))
+        world.call_times.append((time.monotonic(), "button.press"))
+        if select_id is not None:
+            world.raising.discard(select_id)
+
+        async def _revive():
+            await asyncio.sleep(revive_delay)
+            if node_id is not None:
+                world.set(node_id, "alive")
+
+        world.scheduled.append(asyncio.ensure_future(_revive()))
+
+    hass.services.async_register("button", "press", _press)
 
 
 async def main():
@@ -2778,6 +2816,1001 @@ async def main():
     assert world.hass.states.get("input_text.test_mask").state == ""
     assert world.flipped65["off"] - world.flipped65["t"] <= 2.5, world.flipped65
     ok("post blind round sends do not hold a freshly-on bulb")
+
+    # 66. D16: the start delay holds the first switch command.
+    async def setup66(hass, world):
+        register_vzw31(hass, "aa66bb")
+        hass.states.async_set("select.aa66bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa66bb_dimmer", "on")
+        hass.states.async_set("light.aa66bb_bulb_1", "off")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs66 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa66bb_dimmer", "select.aa66bb_smart_bulb_mode", ["light.aa66bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 0,
+        "post_deadline_seconds": 8,
+        "switch_start_delay_seconds": 3,
+    }
+    started66 = time.monotonic()
+    world, response = await run(text, inputs66, setup66, timeout=30)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.aa66bb_smart_bulb_mode").state == "Enable"
+    first_device = min(
+        t for t, n in world.call_times if n != "input_text.set_value")
+    assert first_device - started66 >= 2.5, world.call_times
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post start delay holds the first switch command")
+
+    # 67. D17: a stuck switch is pinged and re-sent, then recovers. The
+    # wave's select no-ack (raising) clears on the ping press, and the
+    # dead node revives a second later.
+    async def setup67(hass, world):
+        register_vzw31(hass, "aa67bb")
+        hass.states.async_set("select.aa67bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa67bb_dimmer", "on")
+        # A 1-bit bulb keeps the bulb phase out of the way: the retry is
+        # what this test times, and the deadline stays a pure budget.
+        hass.states.async_set("light.aa67bb_bulb_1", "unavailable")
+        node_id, _ = register_node_and_ping(hass, "aa67bb", node_state="dead")
+        world.raising.add("select.aa67bb_smart_bulb_mode")
+        arm_ping_button(hass, world, "select.aa67bb_smart_bulb_mode", node_id)
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    inputs67 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa67bb_dimmer", "select.aa67bb_smart_bulb_mode", ["light.aa67bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 0,
+        "bulb_round_seconds": 2,
+        "post_deadline_seconds": 120,
+        "switch_retry_seconds": 20,
+        "switch_retry_interval_seconds": 3,
+    }
+    world, response = await run(text, inputs67, setup67, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.aa67bb_smart_bulb_mode").state == "Enable"
+    assert world.hass.states.get("sensor.aa67bb_node_status").state == "alive"
+    assert any(n == "button.press" for n, _ in world.calls), world.calls
+    select_sends = [d for n, d in world.calls
+                    if n == "select.select_option"
+                    and "select.aa67bb_smart_bulb_mode" in as_list(d.get("entity_id"))]
+    assert len(select_sends) >= 2, world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post ping plus retry recovers a stuck switch")
+
+    # 68. D17: a switch that never recovers ends in failed and the mask is
+    # kept. The node stays dead, so the sends are skipped every pass.
+    async def setup68(hass, world):
+        register_vzw31(hass, "aa68bb")
+        hass.states.async_set("select.aa68bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa68bb_dimmer", "on")
+        hass.states.async_set("light.aa68bb_bulb_1", "unavailable")
+        node_id, _ = register_node_and_ping(hass, "aa68bb", node_state="dead")
+        world.dead.add("select.aa68bb_smart_bulb_mode")
+        arm_ping_button(hass, world, None, None)
+
+    async def _mask68(hass, world):
+        await setup68(hass, world)
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    inputs68 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa68bb_dimmer", "select.aa68bb_smart_bulb_mode", ["light.aa68bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 0,
+        "post_deadline_seconds": 80,
+        "switch_retry_seconds": 12,
+        "switch_retry_interval_seconds": 3,
+    }
+    started68 = time.monotonic()
+    world, response = await run(text, inputs68, _mask68, timeout=90)
+    assert response["ok"] is False, response
+    assert response["failed"] == ["light.aa68bb_dimmer"], response
+    kept68 = world.hass.states.get("input_text.test_mask").state
+    assert re.fullmatch(r"\d+;1", kept68), kept68
+    presses68 = [t for t, n in world.call_times if n == "button.press"]
+    assert len(presses68) >= 2, world.call_times
+    assert time.monotonic() - started68 < 40, "retry overruns its budget"
+    ok("post unrecoverable stuck switch fails honestly and keeps the mask")
+
+    # 69. P3: a switch that already reads SBM is never re-sent, and a dead
+    # node whose select reads SBM is not stuck and not failed.
+    async def setup69(hass, world):
+        register_vzw31(hass, "aa69bb")
+        hass.states.async_set("select.aa69bb_smart_bulb_mode", "Enable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa69bb_dimmer", "on")
+        register_node_and_ping(hass, "aa69bb", node_state="dead")
+
+    async def _mask69(hass, world):
+        await setup69(hass, world)
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    inputs69 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa69bb_dimmer", "select.aa69bb_smart_bulb_mode", []),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 0,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs69, _mask69, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    assert [n for n, _ in world.calls if n != "input_text.set_value"] == [], world.calls
+    ok("post never re-sends a switch already in SBM")
+
+    # 70. P6(c): two slow stuck switches stop the retry early so the bulb
+    # minimum window is never cut. The waves eat the budget, the reserve
+    # fails on the first switch, and the bulbs still get their rounds.
+    async def setup70(hass, world):
+        register_vzw31(hass, "aa70bb")
+        hass.states.async_set("select.aa70bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa70bb_dimmer", "off")
+        hass.states.async_set("light.aa70bb_bulb_1", "on")
+        register_vzw31(hass, "cc70dd")
+        hass.states.async_set("select.cc70dd_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.cc70dd_dimmer", "off")
+        hass.states.async_set("light.cc70dd_bulb_1", "on")
+        world.dead.add("select.aa70bb_smart_bulb_mode")
+        world.dead.add("select.cc70dd_smart_bulb_mode")
+        world.slow["light.aa70bb_dimmer"] = 12
+        world.slow["light.cc70dd_dimmer"] = 12
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0,0")
+
+    inputs70 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa70bb_dimmer", "select.aa70bb_smart_bulb_mode", ["light.aa70bb_bulb_1"]),
+            ("light.cc70dd_dimmer", "select.cc70dd_smart_bulb_mode", ["light.cc70dd_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 20,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 10,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 60,
+        "switch_retry_seconds": 30,
+        "switch_retry_interval_seconds": 3,
+    }
+    world, response = await run(text, inputs70, setup70, timeout=110)
+    # Both switches honestly failed, but the bulbs got their rounds: no
+    # N1 cut, so the bulbs are off and only the switches are failed.
+    assert response["ok"] is False, response
+    assert sorted(response["failed"]) == ["light.aa70bb_dimmer", "light.cc70dd_dimmer"], response
+    assert world.hass.states.get("light.aa70bb_bulb_1").state == "off"
+    assert world.hass.states.get("light.cc70dd_bulb_1").state == "off"
+    kept70 = world.hass.states.get("input_text.test_mask").state
+    assert re.fullmatch(r"\d+;0,0", kept70), kept70
+    # One select send per switch (the wave's): the retry sent nothing.
+    select_sends70 = [d for n, d in world.calls if n == "select.select_option"]
+    assert len(select_sends70) == 2, world.calls
+    ok("post slow stuck switches stop the retry early and keep the bulb window")
+
+    # 71. Q1: the per-switch reserve counts 2 calls, or 1 when the switch
+    # already reads on. Off-and-stuck stops the retry where on-and-stuck
+    # would proceed, at the same deadline.
+    async def setup71a(hass, world):
+        register_vzw31(hass, "aa71bb")
+        hass.states.async_set("select.aa71bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa71bb_dimmer", "off")
+        world.dead.add("select.aa71bb_smart_bulb_mode")
+        # The wave's power-on also no-acks, so the switch still reads off
+        # at the retry: 2 calls to reserve.
+        world.raising.add("light.aa71bb_dimmer")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    async def setup71b(hass, world):
+        register_vzw31(hass, "aa71bb")
+        hass.states.async_set("select.aa71bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa71bb_dimmer", "on")
+        world.dead.add("select.aa71bb_smart_bulb_mode")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    inputs71 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa71bb_dimmer", "select.aa71bb_smart_bulb_mode", ["light.aa71bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 10,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 80,
+        "switch_retry_seconds": 9,
+        "switch_retry_interval_seconds": 3,
+    }
+    hass_states = []
+    # Off-and-stuck (2 calls to reserve) stops at the wave's send; the
+    # twin on-and-stuck run (1 call) proceeds into the retry passes.
+    for setup71, want in ((setup71a, "stop"), (setup71b, "go")):
+        world, response = await run(text, inputs71, setup71, timeout=120)
+        assert response["ok"] is False, response
+        assert response["failed"] == ["light.aa71bb_dimmer"], response
+        sends = [d for n, d in world.calls
+                 if n == "select.select_option"
+                 and "select.aa71bb_smart_bulb_mode" in as_list(d.get("entity_id"))]
+        if want == "stop":
+            assert len(sends) == 1, world.calls
+        else:
+            assert len(sends) > 1, world.calls
+        hass_states.append(world.hass.states.get("input_text.test_mask").state)
+    assert all(re.fullmatch(r"\d+;1", m) for m in hass_states), hass_states
+    ok("post retry reserve counts one call for an on switch, two otherwise")
+
+    # 72. P6(d): the ping wait also waits for the select to leave
+    # unavailable. The node revives quickly, but the first select send
+    # only goes out once the select reads a real option again.
+    async def setup72(hass, world):
+        register_vzw31(hass, "aa72bb")
+        hass.states.async_set("select.aa72bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa72bb_dimmer", "on")
+        # A 1-bit bulb keeps the bulb phase out of the way, as in test 67.
+        hass.states.async_set("light.aa72bb_bulb_1", "unavailable")
+        node_id, _ = register_node_and_ping(hass, "aa72bb", node_state="dead")
+        world.raising.add("select.aa72bb_smart_bulb_mode")
+
+        async def _press72(call):
+            world.calls.append(("button.press", dict(call.data)))
+            world.call_times.append((time.monotonic(), "button.press"))
+            world.raising.discard("select.aa72bb_smart_bulb_mode")
+            world.set("select.aa72bb_smart_bulb_mode", "unavailable")
+            world.after(0.3, node_id, "alive")
+            world.after(2.2, "select.aa72bb_smart_bulb_mode", "Disable")
+
+        hass.services.async_register("button", "press", _press72)
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};1")
+
+    inputs72 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa72bb_dimmer", "select.aa72bb_smart_bulb_mode", ["light.aa72bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 3,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 0,
+        "bulb_round_seconds": 2,
+        "post_deadline_seconds": 120,
+        "switch_retry_seconds": 20,
+        "switch_retry_interval_seconds": 3,
+    }
+    started72 = time.monotonic()
+    world, response = await run(text, inputs72, setup72, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("select.aa72bb_smart_bulb_mode").state == "Enable"
+    retry_selects = [t - started72 for t, n in world.call_times
+                     if n == "select.select_option"]
+    # The wave's send (raising, ~0.3 s) plus the retry's send, which only
+    # goes out once the select is readable again.
+    assert len(retry_selects) == 2, world.call_times
+    assert retry_selects[1] >= 2.4, world.call_times
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post ping wait holds the re-send until the select is readable")
+
+    # 73. D18(a): a turn_on to an already-on bulb is a reaffirm, not a
+    # deliberate turn-on — the bulb is still turned off.
+    async def setup73(hass, world):
+        register_vzw31(hass, "aa73bb")
+        hass.states.async_set("select.aa73bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa73bb_dimmer", "off")
+        hass.states.async_set("light.aa73bb_bulb_1", "on")
+        async def fire_reaffirm():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa73bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-73", id="auto-reaffirm-73"))
+        asyncio.ensure_future(fire_reaffirm())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs73 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa73bb_dimmer", "select.aa73bb_smart_bulb_mode", ["light.aa73bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs73, setup73, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa73bb_bulb_1").state == "off"
+    assert any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post reaffirm turn_on to an already-on bulb still turns it off")
+
+    # 74. D18(a) + P6(a): a homeassistant.turn_on to an off bulb is
+    # deliberate even though ZHA only writes the on-report afterwards.
+    async def setup74(hass, world):
+        register_vzw31(hass, "aa74bb")
+        hass.states.async_set("select.aa74bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa74bb_dimmer", "off")
+        hass.states.async_set("light.aa74bb_bulb_1", "off")
+        async def fire_then_report():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "homeassistant", "turn_on", {"entity_id": "light.aa74bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-74", id="auto-ha-74"))
+        asyncio.ensure_future(fire_then_report())
+        world.after(2.05, "light.aa74bb_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs74 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa74bb_dimmer", "select.aa74bb_smart_bulb_mode", ["light.aa74bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs74, setup74, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa74bb_bulb_1").state == "on"
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post homeassistant.turn_on to an off bulb is deliberate")
+
+    # 75. D18(a): a group turn_on classifies per member — the off member
+    # is deliberate and stays on, the already-on member is a reaffirm
+    # and is turned off.
+    async def setup75(hass, world):
+        register_vzw31(hass, "aa75bb")
+        hass.states.async_set("select.aa75bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa75bb_dimmer", "off")
+        hass.states.async_set("light.aa75bb_bulb_1", "off")
+        hass.states.async_set("light.aa75bb_bulb_2", "on")
+        hass.states.async_set(
+            "light.test_grp_75", "off",
+            {"group_entities": ["light.aa75bb_bulb_1", "light.aa75bb_bulb_2"]},
+        )
+        async def fire_group():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.test_grp_75"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-75", id="auto-grp-75"))
+        asyncio.ensure_future(fire_group())
+        world.after(2.5, "light.aa75bb_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs75 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa75bb_dimmer", "select.aa75bb_smart_bulb_mode",
+             ["light.aa75bb_bulb_1", "light.aa75bb_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs75, setup75, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa75bb_bulb_1").state == "on"
+    assert world.hass.states.get("light.aa75bb_bulb_2").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post group turn_on classifies each member on its own state")
+
+    # 76. P6(a): a toggle to an off bulb is deliberate (it is about to
+    # turn on), so the bulb stays on once it reports.
+    async def setup76(hass, world):
+        register_vzw31(hass, "aa76bb")
+        hass.states.async_set("select.aa76bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa76bb_dimmer", "off")
+        hass.states.async_set("light.aa76bb_bulb_1", "off")
+        async def fire_toggle():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "toggle", {"entity_id": "light.aa76bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-76", id="auto-toggle-76"))
+        asyncio.ensure_future(fire_toggle())
+        world.after(2.5, "light.aa76bb_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs76 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa76bb_dimmer", "select.aa76bb_smart_bulb_mode", ["light.aa76bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs76, setup76, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa76bb_bulb_1").state == "on"
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post toggle to an off bulb is deliberate")
+
+    # 77. P6(a): a toggle that changes nothing on an already-on bulb is
+    # neither deliberate nor a reaffirm — the bulb is turned off.
+    async def setup77(hass, world):
+        register_vzw31(hass, "aa77bb")
+        hass.states.async_set("select.aa77bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa77bb_dimmer", "off")
+        hass.states.async_set("light.aa77bb_bulb_1", "on")
+        async def fire_toggle():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "toggle", {"entity_id": "light.aa77bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-77", id="auto-toggle-77"))
+        asyncio.ensure_future(fire_toggle())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs77 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa77bb_dimmer", "select.aa77bb_smart_bulb_mode", ["light.aa77bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs77, setup77, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa77bb_bulb_1").state == "off"
+    assert any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post toggle that changes nothing on an on bulb still turns it off")
+
+    # 78. D18(b): an attribute-only write carrying a captured reaffirm
+    # context is not deliberate — the bulb is turned off.
+    async def setup78(hass, world):
+        register_vzw31(hass, "aa78bb")
+        hass.states.async_set("select.aa78bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa78bb_dimmer", "off")
+        hass.states.async_set("light.aa78bb_bulb_1", "on", {"brightness": 100})
+        reaffirm_ctx = core.Context(
+            user_id="auto-user", parent_id="auto-run-78", id="auto-reaffirm-78")
+
+        async def fire_then_touch():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa78bb_bulb_1"},
+                blocking=True, context=reaffirm_ctx)
+            await asyncio.sleep(0.3)
+            world.set("light.aa78bb_bulb_1", "on", {"brightness": 101},
+                      context=reaffirm_ctx)
+
+        asyncio.ensure_future(fire_then_touch())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs78 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa78bb_dimmer", "select.aa78bb_smart_bulb_mode", ["light.aa78bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs78, setup78, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa78bb_bulb_1").state == "off"
+    assert any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post attribute write on a captured reaffirm context is not deliberate")
+
+    # 79. P6(b): a deliberate group off-to-on followed by an attribute
+    # write during the rounds stays deliberate through the group path.
+    async def setup79(hass, world):
+        register_vzw31(hass, "aa79bb")
+        hass.states.async_set("select.aa79bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa79bb_dimmer", "off")
+        hass.states.async_set("light.aa79bb_bulb_1", "off")
+        hass.states.async_set(
+            "light.test_grp_79", "off",
+            {"group_entities": ["light.aa79bb_bulb_1"]},
+        )
+        group_ctx = core.Context(
+            user_id="auto-user", parent_id="auto-run-79", id="auto-grp-79")
+
+        world.t79_on = None
+        async def group_on_then_touch():
+            await asyncio.sleep(7)
+            world.t79_on = time.monotonic()
+            world.set("light.test_grp_79", "on",
+                      {"group_entities": ["light.aa79bb_bulb_1"]},
+                      context=group_ctx)
+            world.set("light.aa79bb_bulb_1", "on")
+            await asyncio.sleep(0.5)
+            world.set("light.test_grp_79", "on",
+                      {"group_entities": ["light.aa79bb_bulb_1"], "brightness": 101},
+                      context=group_ctx)
+
+        asyncio.ensure_future(group_on_then_touch())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs79 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa79bb_dimmer", "select.aa79bb_smart_bulb_mode", ["light.aa79bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 20,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 25,
+    }
+    world, response = await run(text, inputs79, setup79, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa79bb_bulb_1").state == "on"
+    assert world.t79_on is not None
+    assert not any(n == "light.turn_off" and t >= world.t79_on for t, n in world.call_times), world.call_times
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post group off-to-on plus attribute write stays deliberate")
+
+    # 80. Q5: a group reaffirm heard during the boot grace (early_calls)
+    # does not excuse the boot-on bulbs — they are turned off.
+    async def setup80(hass, world):
+        register_vzw31(hass, "aa80bb")
+        hass.states.async_set("select.aa80bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa80bb_dimmer", "off")
+        hass.states.async_set("light.aa80bb_bulb_1", "on")
+        hass.states.async_set("light.aa80bb_bulb_2", "on")
+        hass.states.async_set(
+            "light.test_grp_80", "on",
+            {"group_entities": ["light.aa80bb_bulb_1", "light.aa80bb_bulb_2"]},
+        )
+        grp_ctx80 = core.Context(
+            user_id="auto-user", parent_id="auto-run-80", id="auto-grp-80")
+        async def fire_group_reaffirm():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.test_grp_80"},
+                blocking=True, context=grp_ctx80)
+            # Group state carries the reaffirm context into Round 1 (Q5).
+            world.set(
+                "light.test_grp_80", "on",
+                {"group_entities": ["light.aa80bb_bulb_1", "light.aa80bb_bulb_2"],
+                 "brightness": 120},
+                context=grp_ctx80,
+            )
+        asyncio.ensure_future(fire_group_reaffirm())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs80 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa80bb_dimmer", "select.aa80bb_smart_bulb_mode",
+             ["light.aa80bb_bulb_1", "light.aa80bb_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs80, setup80, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa80bb_bulb_1").state == "off"
+    assert world.hass.states.get("light.aa80bb_bulb_2").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post group reaffirm heard during grace does not excuse boot-on bulbs")
+
+    # 81. Q5: a mixed group reaffirm with an unavailable sibling leaves
+    # the sibling unexcused — it is turned off once it boots on.
+    async def setup81(hass, world):
+        register_vzw31(hass, "aa81bb")
+        hass.states.async_set("select.aa81bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa81bb_dimmer", "off")
+        hass.states.async_set("light.aa81bb_bulb_1", "on")
+        hass.states.async_set("light.aa81bb_bulb_2", "unavailable")
+        hass.states.async_set(
+            "light.test_grp_81", "on",
+            {"group_entities": ["light.aa81bb_bulb_1", "light.aa81bb_bulb_2"]},
+        )
+        async def fire_group_reaffirm():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.test_grp_81"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-81", id="auto-grp-81"))
+        asyncio.ensure_future(fire_group_reaffirm())
+        world.after(10, "light.aa81bb_bulb_2", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs81 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa81bb_dimmer", "select.aa81bb_smart_bulb_mode",
+             ["light.aa81bb_bulb_1", "light.aa81bb_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 20,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 10,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 30,
+    }
+    world, response = await run(text, inputs81, setup81, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa81bb_bulb_1").state == "off"
+    assert world.hass.states.get("light.aa81bb_bulb_2").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post mixed reaffirm leaves an unavailable sibling unexcused")
+
+    # 82. Q5: a reaffirm heard during a wave stagger is captured — the
+    # bulb is turned off, not excused by the later round-listen.
+    async def setup82(hass, world):
+        for tag, sw in (("aa82bb", "light.aa82bb_dimmer"),
+                        ("cc82dd", "light.cc82dd_dimmer")):
+            register_vzw31(hass, tag)
+            hass.states.async_set(f"select.{tag}_smart_bulb_mode", "Disable",
+                                  {"options": VZW31_OPTS})
+            hass.states.async_set(sw, "off")
+        for b in ("light.aa82bb_bulb_1", "light.aa82bb_bulb_2",
+                  "light.aa82bb_bulb_3",
+                  "light.cc82dd_bulb_1", "light.cc82dd_bulb_2",
+                  "light.cc82dd_bulb_3"):
+            hass.states.async_set(b, "on")
+        async def fire_during_stagger():
+            await asyncio.sleep(1.5)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.cc82dd_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-82", id="auto-reaffirm-82"))
+        asyncio.ensure_future(fire_during_stagger())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};000,000")
+
+    inputs82 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa82bb_dimmer", "select.aa82bb_smart_bulb_mode",
+             ["light.aa82bb_bulb_1", "light.aa82bb_bulb_2", "light.aa82bb_bulb_3"]),
+            ("light.cc82dd_dimmer", "select.cc82dd_smart_bulb_mode",
+             ["light.cc82dd_bulb_1", "light.cc82dd_bulb_2", "light.cc82dd_bulb_3"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 1,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 25,
+        "restore_stagger_seconds": 3,
+        "max_bulbs_per_wave": 4,
+    }
+    world, response = await run(text, inputs82, setup82, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.cc82dd_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post reaffirm heard during a wave stagger is still captured")
+
+    # 83. P6(e): a heard deliberate turn_on stays deliberate across
+    # round boundaries and timeout wakes — the bulb is never turned off.
+    async def setup83(hass, world):
+        register_vzw31(hass, "aa83bb")
+        hass.states.async_set("select.aa83bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa83bb_dimmer", "off")
+        hass.states.async_set("light.aa83bb_bulb_1", "off")
+        async def fire_once():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa83bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-83", id="auto-once-83"))
+        asyncio.ensure_future(fire_once())
+        world.after(2.5, "light.aa83bb_bulb_1", "on")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+
+    inputs83 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa83bb_dimmer", "select.aa83bb_smart_bulb_mode", ["light.aa83bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs83, setup83, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa83bb_bulb_1").state == "on"
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post heard deliberate turn_on stays deliberate across rounds")
+
+    # 84. P6(a): ZHA writes `on` BEFORE capture evaluates (last_changed >=
+    # time_fired) for both turn_on and toggle -> deliberate.
+    async def setup84(hass, world):
+        register_vzw31(hass, "aa84bb")
+        hass.states.async_set("select.aa84bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa84bb_dimmer", "off")
+        hass.states.async_set("light.aa84bb_bulb_1", "off")
+        hass.states.async_set("light.aa84bb_bulb_2", "off")
+
+        async def _instant_on(call):
+            world.calls.append((f"{call.domain}.{call.service}", dict(call.data)))
+            world.call_times.append((time.monotonic(), f"{call.domain}.{call.service}"))
+            for eid in as_list(call.data.get("entity_id")):
+                world.set(eid, "on", context=call.context)
+
+        hass.services.async_register("light", "turn_on", _instant_on)
+        hass.services.async_register("light", "toggle", _instant_on)
+
+        async def fire_both():
+            await asyncio.sleep(2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa84bb_bulb_1"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-84a", id="auto-84a"))
+            await hass.services.async_call(
+                "light", "toggle", {"entity_id": "light.aa84bb_bulb_2"},
+                blocking=True,
+                context=core.Context(
+                    user_id="auto-user", parent_id="auto-run-84b", id="auto-84b"))
+
+        asyncio.ensure_future(fire_both())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs84 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa84bb_dimmer", "select.aa84bb_smart_bulb_mode",
+             ["light.aa84bb_bulb_1", "light.aa84bb_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 8,
+        "bulb_boot_grace_seconds": 5,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs84, setup84, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa84bb_bulb_1").state == "on"
+    assert world.hass.states.get("light.aa84bb_bulb_2").state == "on"
+    assert not any(n == "light.turn_off" for n, _ in world.calls), world.calls
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post ZHA on-before-capture is deliberate for turn_on and toggle")
+
+    # 85. P6(b): deliberate group off-to-on + attribute write during boot
+    # grace AND during an own slow light.turn_off call stay deliberate.
+    async def setup85(hass, world):
+        register_vzw31(hass, "aa85bb")
+        hass.states.async_set("select.aa85bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa85bb_dimmer", "off")
+        hass.states.async_set("light.aa85bb_bulb_1", "off")
+        hass.states.async_set("light.aa85bb_bulb_2", "unavailable")
+        hass.states.async_set("light.aa85bb_bulb_3", "on")
+        world.slow["light.aa85bb_bulb_3"] = 3
+        hass.states.async_set(
+            "light.test_grp_85a", "off",
+            {"group_entities": ["light.aa85bb_bulb_1"]},
+        )
+        hass.states.async_set(
+            "light.test_grp_85b", "off",
+            {"group_entities": ["light.aa85bb_bulb_2"]},
+        )
+        ctx_a = core.Context(user_id="auto-user", parent_id="auto-run-85a", id="auto-grp-85a")
+        ctx_b = core.Context(user_id="auto-user", parent_id="auto-run-85b", id="auto-grp-85b")
+
+        async def fire_events():
+            # During boot grace (grace = 4 s):
+            await asyncio.sleep(1.5)
+            world.set("light.test_grp_85a", "on",
+                      {"group_entities": ["light.aa85bb_bulb_1"]}, context=ctx_a)
+            world.set("light.aa85bb_bulb_1", "on")
+            await asyncio.sleep(0.2)
+            world.set("light.test_grp_85a", "on",
+                      {"group_entities": ["light.aa85bb_bulb_1"], "brightness": 99},
+                      context=ctx_a)
+            # Wait until Round 1 is inside its 3 s light.turn_off call:
+            while not any(n == "light.turn_off" for n, _ in world.calls):
+                await asyncio.sleep(0.05)
+            await asyncio.sleep(0.5)
+            world.set("light.test_grp_85b", "on",
+                      {"group_entities": ["light.aa85bb_bulb_2"]}, context=ctx_b)
+            world.set("light.aa85bb_bulb_2", "on")
+            await asyncio.sleep(0.2)
+            world.set("light.test_grp_85b", "on",
+                      {"group_entities": ["light.aa85bb_bulb_2"], "brightness": 88},
+                      context=ctx_b)
+
+        asyncio.ensure_future(fire_events())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};000")
+
+    inputs85 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa85bb_dimmer", "select.aa85bb_smart_bulb_mode",
+             ["light.aa85bb_bulb_1", "light.aa85bb_bulb_2", "light.aa85bb_bulb_3"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 15,
+        "bulb_boot_grace_seconds": 4,
+        "bulb_min_window_seconds": 5,
+        "bulb_round_seconds": 5,
+        "post_deadline_seconds": 25,
+    }
+    world, response = await run(text, inputs85, setup85, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa85bb_bulb_1").state == "on"
+    assert world.hass.states.get("light.aa85bb_bulb_2").state == "on"
+    assert world.hass.states.get("light.aa85bb_bulb_3").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post group off-to-on plus attr write stays deliberate in grace and own call")
+
+    # 86. Q4 + watch-loop reaffirm_ctx: (a) homeassistant.turn_on forwarding
+    # light.turn_on with the same ctx.id is not deduped away, and (b) a
+    # reaffirm + attribute write during the watch loop still turns the
+    # late-booting bulb off.
+    async def setup86(hass, world):
+        register_vzw31(hass, "aa86bb")
+        hass.states.async_set("select.aa86bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa86bb_dimmer", "off")
+        hass.states.async_set("light.aa86bb_bulb_1", "off")
+        hass.states.async_set("light.aa86bb_bulb_2", "off")
+        fwd_ctx = core.Context(user_id="auto-user", parent_id="auto-run-86a", id="auto-fwd-86")
+        reaf_ctx = core.Context(user_id="auto-user", parent_id="auto-run-86b", id="auto-reaf-86")
+
+        async def _ha_on86(call):
+            world.calls.append(("homeassistant.turn_on", dict(call.data)))
+            world.call_times.append((time.monotonic(), "homeassistant.turn_on"))
+            for eid in as_list(call.data.get("entity_id")):
+                if eid == "light.aa86bb_dimmer":
+                    world.set(eid, "on", context=call.context)
+
+        hass.services.async_register("homeassistant", "turn_on", _ha_on86)
+
+        async def fire_seq():
+            # During grace (grace = 2 s): homeassistant.turn_on on bulb_1,
+            # forwarded to light.turn_on with the exact same context id.
+            await asyncio.sleep(1.2)
+            await hass.services.async_call(
+                "homeassistant", "turn_on", {"entity_id": "light.aa86bb_bulb_1"},
+                blocking=True, context=fwd_ctx)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa86bb_bulb_1"},
+                blocking=True, context=fwd_ctx)
+            world.set("light.aa86bb_bulb_1", "on")
+            # During watch loop (after active phase ~6.5 s): bulb_2 boots on
+            # without context, then gets a reaffirm turn_on + attr touch.
+            await asyncio.sleep(8.8)
+            world.set("light.aa86bb_bulb_2", "on")
+            await asyncio.sleep(0.2)
+            await hass.services.async_call(
+                "light", "turn_on", {"entity_id": "light.aa86bb_bulb_2"},
+                blocking=True, context=reaf_ctx)
+            await asyncio.sleep(0.2)
+            world.set("light.aa86bb_bulb_2", "on", {"brightness": 77}, context=reaf_ctx)
+
+        asyncio.ensure_future(fire_seq())
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};00")
+
+    inputs86 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa86bb_dimmer", "select.aa86bb_smart_bulb_mode",
+             ["light.aa86bb_bulb_1", "light.aa86bb_bulb_2"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 6,
+        "bulb_boot_grace_seconds": 2,
+        "bulb_min_window_seconds": 4,
+        "bulb_round_seconds": 4,
+        "post_deadline_seconds": 20,
+    }
+    world, response = await run(text, inputs86, setup86, timeout=50)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa86bb_bulb_1").state == "on"
+    assert world.hass.states.get("light.aa86bb_bulb_2").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    ok("post forwarded turn_on and watch-loop reaffirm attr touch work cleanly")
 
     print(f"DONE {count} checks", flush=True)
 
