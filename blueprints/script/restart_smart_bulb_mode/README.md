@@ -4,7 +4,7 @@ Restart Smart Bulb Mode script blueprint.
 
 ## Current version
 
-**v1 (1.0.1)** — see [`v1/README_restart_smart_bulb_mode_v1.md`](v1/README_restart_smart_bulb_mode_v1.md)
+**v1 (1.0.2)** — see [`v1/README_restart_smart_bulb_mode_v1.md`](v1/README_restart_smart_bulb_mode_v1.md)
 
 ## Summary
 

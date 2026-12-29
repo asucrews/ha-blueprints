@@ -75,11 +75,14 @@ blueprint:
         rounds post listens for `light`/`homeassistant` turn_on and toggle
         service calls instead of sleeping deaf: a heard call for a target
         joins deliberate_seen without restarting the round timer. Then a
-        watch runs to the deadline: each pass turns off remaining targets
-        that read `on` and are not in deliberate_seen, resends once up to
-        5 s later (wait computed after the send) to bulbs still `on`, then
-        waits for newly revealed bulbs; bulbs already sent to never re-wake
-        the wait on their own. A bulb
+        watch runs to the deadline: each pass with something new to send
+        for turns off remaining targets that read `on` and are not in
+        deliberate_seen, resends once up to 5 s later (wait computed after
+        the send) to bulbs still `on`, then waits for newly revealed
+        bulbs. Sent bulbs are remembered: one that later stops reading
+        `on` is pruned and watched again (so a reboot re-fires the wait),
+        while one that stays `on` never re-wakes the wait on its own. A
+        bulb
         reads deliberately turned on when its own state context, or the
         context of a containing light that reads `on` (via `group_entities`
         or the `entity_id` attribute), carries a parent run or any user id;
@@ -1342,6 +1345,13 @@ sequence:
                                 {% endif %}
                               {% endif %}
                               {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+                        # Drain only on the first pass or after a bulb_on
+                        # wake: timeout, event and fired_cleared wakes carry
+                        # nothing new to send for, so skipping the drain
+                        # keeps a dead bulb at drain + resend instead of
+                        # adding one more send at the deadline.
+                        - variables:
+                            do_drain: "{{ (watch_woke | default(false, true)) or (watch_wait_end is not defined) }}"
                         - variables:
                             drain_targets: >-
                               {% set seen = deliberate_seen | default([], true) %}
@@ -1354,7 +1364,7 @@ sequence:
                               {{ (ns.ids | to_json) | from_json }}
                         - if:
                             - condition: template
-                              value_template: "{{ (drain_targets | count) > 0 }}"
+                              value_template: "{{ do_drain and (drain_targets | count) > 0 }}"
                           then:
                             - action: light.turn_off
                               continue_on_error: true
@@ -1380,20 +1390,20 @@ sequence:
                         # 5 s later and capped by the time left.
                         - if:
                             - condition: template
-                              value_template: "{{ (drain_targets | count) > 0 }}"
+                              value_template: "{{ do_drain and (drain_targets | count) > 0 }}"
                           then:
                             # Compute the resend wait AFTER the send, so a
                             # slow call eats into the 5 s instead of adding
                             # past the deadline. The in-flight second send
                             # is the only allowed slack past the deadline.
                             - variables:
-                                resend_wait_s: "{{ [[5, (((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)) | int(0))] | min, 0] | max }}"
+                                resend_wait_s: "{{ [[5, ((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start))] | min, 0] | max }}"
                             - if:
                                 - condition: template
-                                  value_template: "{{ (resend_wait_s | int(0)) > 0 }}"
+                                  value_template: "{{ (resend_wait_s | float(0)) > 0.05 }}"
                               then:
                                 - variables:
-                                    resend_end: "{{ as_timestamp(now()) + (resend_wait_s | int(0)) }}"
+                                    resend_end: "{{ as_timestamp(now()) + (resend_wait_s | float(0)) }}"
                                 - repeat:
                                     while:
                                       - condition: template
@@ -1504,12 +1514,26 @@ sequence:
                                       continue_on_error: true
                                       target:
                                         entity_id: "{{ resend_targets }}"
+                        # Prune the fired list to bulbs still on: a bulb that
+                        # reported off (or only went off on the resend) is
+                        # watched again, so a later reboot re-fires the wait.
+                        - variables:
+                            watch_fired: >-
+                              {% set fired = watch_fired | default([], true) %}
+                              {% set ns = namespace(ids=[]) %}
+                              {% for b in fired %}
+                                {% if states(b) == 'on' and b not in ns.ids %}
+                                  {% set ns.ids = ns.ids + [b] %}
+                                {% endif %}
+                              {% endfor %}
+                              {{ (ns.ids | to_json) | from_json }}
                         # Wait for the next on-report (or the deadline),
                         # listening for service calls meanwhile: a heard
                         # turn_on/toggle for a target joins deliberate_seen
                         # and the wait continues for the remaining time. A
-                        # template wake means an unheard on-report; an event
-                        # wake only re-arms the wait.
+                        # bulb_on wake means an unheard on-report; an event
+                        # or fired_cleared wake only prunes and re-arms the
+                        # wait.
                         - variables:
                             watch_timeout_s: "{{ [((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)), 0] | max }}"
                             watch_wait_end: "{{ as_timestamp(now()) + (watch_timeout_s | float(0)) }}"
@@ -1523,12 +1547,24 @@ sequence:
                             sequence:
                               - wait_for_trigger:
                                 - platform: template
+                                  id: bulb_on
                                   value_template: >-
                                     {% set seen = deliberate_seen | default([], true) %}
                                     {% set fired = watch_fired | default([], true) %}
                                     {% set ns = namespace(fire=false) %}
                                     {% for b in target_off %}
                                       {% if states(b) == 'on' and b not in seen and b not in fired %}
+                                        {% set ns.fire = true %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {{ ns.fire }}
+                                - platform: template
+                                  id: fired_cleared
+                                  value_template: >-
+                                    {% set fired = watch_fired | default([], true) %}
+                                    {% set ns = namespace(fire=false) %}
+                                    {% for b in fired %}
+                                      {% if states(b) != 'on' %}
                                         {% set ns.fire = true %}
                                       {% endif %}
                                     {% endfor %}
@@ -1556,7 +1592,7 @@ sequence:
                                 timeout: "{{ [((watch_wait_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
                                 continue_on_timeout: true
                               - variables:
-                                  watch_woke: "{{ (wait.trigger is not none) and ((wait.trigger.platform | default('', true)) == 'template') }}"
+                                  watch_woke: "{{ (wait.trigger is not none) and ((wait.trigger.platform | default('', true)) == 'template') and ((wait.trigger.id | default('', true)) == 'bulb_on') }}"
                               - variables:
                                   deliberate_seen: >-
                                     {% set seen = deliberate_seen | default([], true) %}
@@ -1621,6 +1657,19 @@ sequence:
                                       {% endif %}
                                     {% endif %}
                                     {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
+                              # Prune after every wake (same filter as after
+                              # the resend): cleared bulbs are watched again,
+                              # still-on bulbs keep the wait quiet.
+                              - variables:
+                                  watch_fired: >-
+                                    {% set fired = watch_fired | default([], true) %}
+                                    {% set ns = namespace(ids=[]) %}
+                                    {% for b in fired %}
+                                      {% if states(b) == 'on' and b not in ns.ids %}
+                                        {% set ns.ids = ns.ids + [b] %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {{ (ns.ids | to_json) | from_json }}
               - variables:  # merge deliberately-seen before the final tally
                   deliberate_seen: >-
                     {% set seen = deliberate_seen | default([], true) %}
