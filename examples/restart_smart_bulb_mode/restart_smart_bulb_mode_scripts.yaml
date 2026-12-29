@@ -34,6 +34,9 @@ script:
         bulb_wait_seconds: 80
         bulb_round_seconds: 5
         post_deadline_seconds: 100
+        switch_start_delay_seconds: 0
+        switch_retry_seconds: 60
+        switch_retry_interval_seconds: 10
         switches:
           - switch: light.example_switch_a
             mode_select: select.example_switch_a_smart_bulb_mode
