@@ -75,13 +75,16 @@ blueprint:
         rounds post listens for `light`/`homeassistant` turn_on and toggle
         service calls instead of sleeping deaf: a heard call for a target
         joins deliberate_seen without restarting the round timer. Then a
-        watch runs to the deadline: each pass with something new to send
-        for turns off remaining targets that read `on` and are not in
-        deliberate_seen, resends once up to 5 s later (wait computed after
-        the send) to bulbs still `on`, then waits for newly revealed
-        bulbs. Sent bulbs are remembered: one that later stops reading
-        `on` is pruned and watched again (so a reboot re-fires the wait),
-        while one that stays `on` never re-wakes the wait on its own. A
+        level watch runs to the deadline: every pass checks every
+        non-deliberate target that reads `on`, and sends one batched
+        `light.turn_off` when any of them is eligible — fewer than 2 sends
+        since it last read `off` and no send to it in the last 5 s. An
+        `off` (or `unavailable`) reading resets a bulb's count but never
+        its last-send time, so a bulb at 2 sends that stays `on` is stuck
+        and stays quiet until it reads `off` once. Each pass then waits up
+        to 2 s (capped by the time left), woken early by a heard light
+        command, so a bulb that turns on mid-pass is caught by the next
+        check at most ~2 s later. A
         bulb
         reads deliberately turned on when its own state context, or the
         context of a containing light that reads `on` (via `group_entities`
@@ -148,6 +151,10 @@ blueprint:
       • The watch catches late on-reports up to the post deadline; a bulb
         that first reports `on` after the run has ended is not caught, and
         the run reports `ok`. Raise `post_deadline_seconds` to watch longer.
+      • A bulb that keeps reporting a stale `off` for longer than the boot
+        grace plus the minimum window, and only reports `on` once the bulb
+        window has ended, is not caught, and the run reports `ok`. Raise
+        `bulb_min_window_seconds` if your bulbs report state late.
       • Only the bulb window checks the post deadline. Very slow switch
         restores can reach the restart hook timeout mid-restore. The mask is
         then kept, and a manual re-run more than `rerun_window_minutes`
@@ -270,8 +277,8 @@ blueprint:
           name: Bulb round cadence (optional)
           description: >
             Post only: seconds between the starts of active bulb rounds.
-            The resend inside the watch phase waits at most 5 s (capped by
-            the time left to the deadline), not this.
+            The level watch afterwards checks every bulb at least every
+            2 s, not this.
           default: 5
           selector:
             number:
@@ -999,12 +1006,15 @@ sequence:
           # on. The active phase runs at least the (clamped) minimum window
           # and longer while targets are still unavailable or on, up to
           # bulb_wait_seconds; no round starts once the run plus one round
-          # would pass post_deadline_seconds. Then a watch runs to the
-          # deadline: each pass turns off remaining targets that read on
-          # and are not in deliberate_seen, resends once up to 5 s later
-          # (wait computed after the send) to bulbs still on, then waits
-          # for newly revealed bulbs; bulbs already sent to never re-wake
-          # the wait on their own.
+          # would pass post_deadline_seconds. Then a level watch runs to
+          # the deadline: every pass checks every non-deliberate target
+          # that reads on and sends one batched light.turn_off when any is
+          # eligible (fewer than 2 sends since it last read off and no send
+          # in the last 5 s; an off/unavailable reading resets the count
+          # but never the last-send time, so a bulb stuck on stays quiet).
+          # Each pass then waits up to 2 s, woken early by a heard light
+          # command, so a bulb that turns on mid-pass is caught at most
+          # ~2 s later.
           # Between rounds, and while waiting, post also listens for
           # light/homeassistant turn_on and toggle service calls: a heard
           # call from anyone but post joins deliberate_seen without
@@ -1042,10 +1052,10 @@ sequence:
                   # deliberate_seen is the sticky deliberate record: once a
                   # target reads deliberately turned on — by state context
                   # or by a heard service call — it stays excluded from
-                  # rounds, the drain, the trigger and the failed list for
-                  # the rest of the run, even if a later report carries no
-                  # context. It only grows; every site below merges first
-                  # and then only reads it.
+                  # rounds, the watch and the failed list for the rest of
+                  # the run, even if a later report carries no context. It
+                  # only grows; every site below merges first and then only
+                  # reads it.
                   prev_off: []
                   deliberate_seen: []
               - repeat:
@@ -1155,6 +1165,38 @@ sequence:
                           continue_on_error: true
                           target:
                             entity_id: "{{ round_targets }}"
+                        # Count the round send in the same per-bulb budget
+                        # the watch uses, so a bulb already sent to twice
+                        # stays quiet after the active phase too. The count
+                        # resets when the bulb reads off, but the last-send
+                        # time never does: the 5 s gap is absolute.
+                        - variables:
+                            bulb_send_state: >-
+                              {% set seen = deliberate_seen | default([], true) %}
+                              {% set st = bulb_send_state | default([], true) %}
+                              {% set sent = round_targets | default([], true) %}
+                              {% set now_ts = as_timestamp(now()) %}
+                              {% set ns = namespace(keep=[]) %}
+                              {% for b in target_off %}
+                                {% if b not in seen %}
+                                  {% set f = namespace(rec=[0, 0.0]) %}
+                                  {% for r in st %}
+                                    {% if r[0] == b %}{% set f.rec = [r[1], r[2]] %}{% endif %}
+                                  {% endfor %}
+                                  {% if b in sent %}
+                                    {% if states(b) == 'on' %}
+                                      {% set ns.keep = ns.keep + [[b, (f.rec[0] | int(0)) + 1, now_ts]] %}
+                                    {% else %}
+                                      {% set ns.keep = ns.keep + [[b, 0, now_ts]] %}
+                                    {% endif %}
+                                  {% elif states(b) == 'on' %}
+                                    {% set ns.keep = ns.keep + [[b, f.rec[0], f.rec[1]]] %}
+                                  {% else %}
+                                    {% set ns.keep = ns.keep + [[b, 0, f.rec[1]]] %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                              {{ (ns.keep | to_json) | from_json }}
                     # Listen between rounds instead of a deaf delay: a
                     # heard turn_on/toggle for a target joins
                     # deliberate_seen, and the round timer is not restarted
@@ -1276,11 +1318,6 @@ sequence:
                         - condition: template
                           value_template: "{{ ((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)) > 0.05 }}"
                       sequence:
-                        # Drain first, so the trigger arms from false: turn
-                        # off every on target not in deliberate_seen. A
-                        # bulb read deliberate earlier stays out even if a
-                        # later report carries no context, and is never
-                        # counted as failed.
                         - variables:
                             deliberate_seen: >-
                               {% set seen = deliberate_seen | default([], true) %}
@@ -1345,331 +1382,95 @@ sequence:
                                 {% endif %}
                               {% endif %}
                               {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
-                        # Drain only on the first pass or after a bulb_on
-                        # wake: timeout, event and fired_cleared wakes carry
-                        # nothing new to send for, so skipping the drain
-                        # keeps a dead bulb at drain + resend instead of
-                        # adding one more send at the deadline.
+                        # Level check: every remaining target that reads on
+                        # and is not deliberate is eligible unless it already
+                        # had two sends since it last read off, or one in the
+                        # last 5 s. Off (or unavailable) bulbs reset the
+                        # count but never the last-send time.
                         - variables:
-                            do_drain: "{{ (watch_woke | default(false, true)) or (watch_wait_end is not defined) }}"
-                        - variables:
-                            drain_targets: >-
+                            bulb_eligible: >-
                               {% set seen = deliberate_seen | default([], true) %}
+                              {% set st = bulb_send_state | default([], true) %}
                               {% set ns = namespace(ids=[]) %}
                               {% for b in target_off %}
-                                {% if states(b) == 'on' and b not in seen %}
-                                  {% set ns.ids = ns.ids + [b] %}
+                                {% if b not in seen and states(b) == 'on' %}
+                                  {% set f = namespace(rec=[0, 0.0]) %}
+                                  {% for r in st %}
+                                    {% if r[0] == b %}{% set f.rec = [r[1], r[2]] %}{% endif %}
+                                  {% endfor %}
+                                  {% if (f.rec[0] | int(0)) < 2 and (as_timestamp(now()) - (f.rec[1] | float(0))) >= 5 %}
+                                    {% set ns.ids = ns.ids + [b] %}
+                                  {% endif %}
                                 {% endif %}
                               {% endfor %}
                               {{ (ns.ids | to_json) | from_json }}
                         - if:
                             - condition: template
-                              value_template: "{{ do_drain and (drain_targets | count) > 0 }}"
+                              value_template: "{{ (bulb_eligible | count) > 0 }}"
                           then:
                             - action: light.turn_off
                               continue_on_error: true
                               target:
-                                entity_id: "{{ drain_targets }}"
-                        # Remember every bulb the drain just sent to (keeping
-                        # ones still on from before): the watch template only
-                        # fires for newly-on bulbs, so a bulb that stays on
-                        # never re-wakes the wait immediately.
+                                entity_id: "{{ bulb_eligible }}"
+                        # Record the send: sent bulbs count up from now, other
+                        # on bulbs keep their count, off bulbs reset the
+                        # count but keep the last-send time (the 5 s gap is
+                        # absolute). Count the pass.
                         - variables:
-                            watch_fired: >-
-                              {% set fired = watch_fired | default([], true) %}
-                              {% set ns = namespace(ids=[]) %}
-                              {% for b in ((fired + (drain_targets | default([], true))) | unique | list) %}
-                                {% if states(b) == 'on' and b not in ns.ids %}
-                                  {% set ns.ids = ns.ids + [b] %}
-                                {% endif %}
-                              {% endfor %}
-                              {{ (ns.ids | to_json) | from_json }}
-                        # One resend right after the drain (not after the
-                        # wait): the wait below only re-arms on something new,
-                        # so a bulb that is still on is retried here, at most
-                        # 5 s later and capped by the time left.
-                        - if:
-                            - condition: template
-                              value_template: "{{ do_drain and (drain_targets | count) > 0 }}"
-                          then:
-                            # Compute the resend wait AFTER the send, so a
-                            # slow call eats into the 5 s instead of adding
-                            # past the deadline. The in-flight second send
-                            # is the only allowed slack past the deadline.
-                            - variables:
-                                resend_wait_s: "{{ [[5, ((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start))] | min, 0] | max }}"
-                            - if:
-                                - condition: template
-                                  value_template: "{{ (resend_wait_s | float(0)) > 0.05 }}"
-                              then:
-                                - variables:
-                                    resend_end: "{{ as_timestamp(now()) + (resend_wait_s | float(0)) }}"
-                                - repeat:
-                                    while:
-                                      - condition: template
-                                        value_template: "{{ ((resend_end | float(0)) - as_timestamp(now())) > 0.05 }}"
-                                    sequence:
-                                      - wait_for_trigger:
-                                        - platform: event
-                                          event_type: call_service
-                                          event_data:
-                                            domain: light
-                                            service: turn_on
-                                        - platform: event
-                                          event_type: call_service
-                                          event_data:
-                                            domain: light
-                                            service: toggle
-                                        - platform: event
-                                          event_type: call_service
-                                          event_data:
-                                            domain: homeassistant
-                                            service: turn_on
-                                        - platform: event
-                                          event_type: call_service
-                                          event_data:
-                                            domain: homeassistant
-                                            service: toggle
-                                        timeout: "{{ [((resend_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
-                                        continue_on_timeout: true
-                                      - variables:
-                                          deliberate_seen: >-
-                                            {% set seen = deliberate_seen | default([], true) %}
-                                            {% set ns = namespace(add=[]) %}
-                                            {% for b in target_off %}
-                                              {% if b not in seen and states(b) == 'on' %}
-                                                {% set c = states[b].context %}
-                                                {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                                  {% if c.parent_id or c.user_id %}
-                                                    {% set ns.add = ns.add + [b] %}
-                                                  {% else %}
-                                                    {% for e in states.light %}
-                                                      {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                                      {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                                      {% if b in mem and e.state == 'on' %}
-                                                        {% set g = e.context %}
-                                                        {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
-                                                          {% set ns.add = ns.add + [b] %}
-                                                        {% endif %}
-                                                      {% endif %}
-                                                    {% endfor %}
-                                                  {% endif %}
-                                                {% endif %}
-                                              {% endif %}
-                                            {% endfor %}
-                                            {% set trig = wait.trigger | default(none, true) %}
-                                            {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
-                                              {% set ectx = trig.event.context %}
-                                              {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
-                                                {% set sd = trig.event.data.service_data | default({}, true) %}
-                                                {% set ents = sd.get('entity_id') or [] %}
-                                                {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                                                {% if 'all' in ents %}
-                                                  {% for b in target_off %}
-                                                    {% if b not in seen and b not in ns.add %}{% set ns.add = ns.add + [b] %}{% endif %}
-                                                  {% endfor %}
-                                                  {% set ents = [] %}
-                                                {% endif %}
-                                                {% set aids = sd.get('area_id') or [] %}
-                                                {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                                                {% set dids = sd.get('device_id') or [] %}
-                                                {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                                                {% set lids = sd.get('label_id') or [] %}
-                                                {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                                                {% set coll = namespace(ids=(ents | list)) %}
-                                                {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                                                {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                                                {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                                                {% for tgt in coll.ids %}
-                                                  {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
-                                                  {% if tgt is string and tgt.startswith('light.') %}
-                                                    {% set st = states[tgt] %}
-                                                    {% if st is not none %}
-                                                      {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                                                      {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                                      {% for m in mem %}
-                                                        {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
-                                                      {% endfor %}
-                                                    {% endif %}
-                                                  {% endif %}
-                                                {% endfor %}
-                                              {% endif %}
-                                            {% endif %}
-                                            {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
-                                - variables:
-                                    resend_targets: >-
-                                      {% set seen = deliberate_seen | default([], true) %}
-                                      {% set ns = namespace(ids=[]) %}
-                                      {% for b in target_off %}
-                                        {% if states(b) == 'on' and b not in seen %}
-                                          {% set ns.ids = ns.ids + [b] %}
-                                        {% endif %}
-                                      {% endfor %}
-                                      {{ (ns.ids | to_json) | from_json }}
-                                - if:
-                                    - condition: template
-                                      value_template: "{{ (resend_targets | count) > 0 }}"
-                                  then:
-                                    - action: light.turn_off
-                                      continue_on_error: true
-                                      target:
-                                        entity_id: "{{ resend_targets }}"
-                        # Prune the fired list to bulbs still on: a bulb that
-                        # reported off (or only went off on the resend) is
-                        # watched again, so a later reboot re-fires the wait.
-                        - variables:
-                            watch_fired: >-
-                              {% set fired = watch_fired | default([], true) %}
-                              {% set ns = namespace(ids=[]) %}
-                              {% for b in fired %}
-                                {% if states(b) == 'on' and b not in ns.ids %}
-                                  {% set ns.ids = ns.ids + [b] %}
-                                {% endif %}
-                              {% endfor %}
-                              {{ (ns.ids | to_json) | from_json }}
-                        # Wait for the next on-report (or the deadline),
-                        # listening for service calls meanwhile: a heard
-                        # turn_on/toggle for a target joins deliberate_seen
-                        # and the wait continues for the remaining time. A
-                        # bulb_on wake means an unheard on-report; an event
-                        # or fired_cleared wake only prunes and re-arms the
-                        # wait.
-                        - variables:
-                            watch_timeout_s: "{{ [((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start)), 0] | max }}"
-                            watch_wait_end: "{{ as_timestamp(now()) + (watch_timeout_s | float(0)) }}"
-                            watch_woke: false
-                        - repeat:
-                            while:
-                              - condition: template
-                                value_template: "{{ ((watch_wait_end | float(0)) - as_timestamp(now())) > 0.05 }}"
-                              - condition: template
-                                value_template: "{{ not watch_woke }}"
-                            sequence:
-                              - wait_for_trigger:
-                                - platform: template
-                                  id: bulb_on
-                                  value_template: >-
-                                    {% set seen = deliberate_seen | default([], true) %}
-                                    {% set fired = watch_fired | default([], true) %}
-                                    {% set ns = namespace(fire=false) %}
-                                    {% for b in target_off %}
-                                      {% if states(b) == 'on' and b not in seen and b not in fired %}
-                                        {% set ns.fire = true %}
-                                      {% endif %}
-                                    {% endfor %}
-                                    {{ ns.fire }}
-                                - platform: template
-                                  id: fired_cleared
-                                  value_template: >-
-                                    {% set fired = watch_fired | default([], true) %}
-                                    {% set ns = namespace(fire=false) %}
-                                    {% for b in fired %}
-                                      {% if states(b) != 'on' %}
-                                        {% set ns.fire = true %}
-                                      {% endif %}
-                                    {% endfor %}
-                                    {{ ns.fire }}
-                                - platform: event
-                                  event_type: call_service
-                                  event_data:
-                                    domain: light
-                                    service: turn_on
-                                - platform: event
-                                  event_type: call_service
-                                  event_data:
-                                    domain: light
-                                    service: toggle
-                                - platform: event
-                                  event_type: call_service
-                                  event_data:
-                                    domain: homeassistant
-                                    service: turn_on
-                                - platform: event
-                                  event_type: call_service
-                                  event_data:
-                                    domain: homeassistant
-                                    service: toggle
-                                timeout: "{{ [((watch_wait_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
-                                continue_on_timeout: true
-                              - variables:
-                                  watch_woke: "{{ (wait.trigger is not none) and ((wait.trigger.platform | default('', true)) == 'template') and ((wait.trigger.id | default('', true)) == 'bulb_on') }}"
-                              - variables:
-                                  deliberate_seen: >-
-                                    {% set seen = deliberate_seen | default([], true) %}
-                                    {% set ns = namespace(add=[]) %}
-                                    {% for b in target_off %}
-                                      {% if b not in seen and states(b) == 'on' %}
-                                        {% set c = states[b].context %}
-                                        {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                          {% if c.parent_id or c.user_id %}
-                                            {% set ns.add = ns.add + [b] %}
-                                          {% else %}
-                                              {% for e in states.light %}
-                                                {% set mem = (e.attributes.get('group_entities', []) or []) + (e.attributes.get('entity_id', []) or []) %}
-                                                {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                                {% if b in mem and e.state == 'on' %}
-                                                  {% set g = e.context %}
-                                                  {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.parent_id or g.user_id) %}
-                                                    {% set ns.add = ns.add + [b] %}
-                                                  {% endif %}
-                                                {% endif %}
-                                              {% endfor %}
-                                            {% endif %}
-                                          {% endif %}
-                                        {% endif %}
-                                      {% endfor %}
-                                      {% set trig = wait.trigger | default(none, true) %}
-                                      {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
-                                        {% set ectx = trig.event.context %}
-                                        {% if ectx is not none and ectx.id != context.id and ectx.parent_id != context.id %}
-                                          {% set sd = trig.event.data.service_data | default({}, true) %}
-                                          {% set ents = sd.get('entity_id') or [] %}
-                                          {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                                          {% if 'all' in ents %}
-                                            {% for b in target_off %}
-                                              {% if b not in seen and b not in ns.add %}{% set ns.add = ns.add + [b] %}{% endif %}
-                                            {% endfor %}
-                                            {% set ents = [] %}
-                                          {% endif %}
-                                          {% set aids = sd.get('area_id') or [] %}
-                                          {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                                          {% set dids = sd.get('device_id') or [] %}
-                                          {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                                        {% set lids = sd.get('label_id') or [] %}
-                                        {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                                        {% set coll = namespace(ids=(ents | list)) %}
-                                        {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                                        {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                                        {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                                        {% for tgt in coll.ids %}
-                                          {% if tgt in target_off and tgt not in seen and tgt not in ns.add %}{% set ns.add = ns.add + [tgt] %}{% endif %}
-                                          {% if tgt is string and tgt.startswith('light.') %}
-                                            {% set st = states[tgt] %}
-                                            {% if st is not none %}
-                                              {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                              {% for m in mem %}
-                                                {% if m in target_off and m not in seen and m not in ns.add %}{% set ns.add = ns.add + [m] %}{% endif %}
-                                              {% endfor %}
-                                            {% endif %}
-                                          {% endif %}
-                                        {% endfor %}
-                                      {% endif %}
+                            bulb_send_state: >-
+                              {% set seen = deliberate_seen | default([], true) %}
+                              {% set st = bulb_send_state | default([], true) %}
+                              {% set sent = bulb_eligible | default([], true) %}
+                              {% set now_ts = as_timestamp(now()) %}
+                              {% set ns = namespace(keep=[]) %}
+                              {% for b in target_off %}
+                                {% if b not in seen %}
+                                  {% set f = namespace(rec=[0, 0.0]) %}
+                                  {% for r in st %}
+                                    {% if r[0] == b %}{% set f.rec = [r[1], r[2]] %}{% endif %}
+                                  {% endfor %}
+                                  {% if b in sent %}
+                                    {% if states(b) == 'on' %}
+                                      {% set ns.keep = ns.keep + [[b, (f.rec[0] | int(0)) + 1, now_ts]] %}
+                                    {% else %}
+                                      {% set ns.keep = ns.keep + [[b, 0, now_ts]] %}
                                     {% endif %}
-                                    {{ (((seen + ns.add) | unique | list) | to_json) | from_json }}
-                              # Prune after every wake (same filter as after
-                              # the resend): cleared bulbs are watched again,
-                              # still-on bulbs keep the wait quiet.
-                              - variables:
-                                  watch_fired: >-
-                                    {% set fired = watch_fired | default([], true) %}
-                                    {% set ns = namespace(ids=[]) %}
-                                    {% for b in fired %}
-                                      {% if states(b) == 'on' and b not in ns.ids %}
-                                        {% set ns.ids = ns.ids + [b] %}
-                                      {% endif %}
-                                    {% endfor %}
-                                    {{ (ns.ids | to_json) | from_json }}
+                                  {% elif states(b) == 'on' %}
+                                    {% set ns.keep = ns.keep + [[b, f.rec[0], f.rec[1]]] %}
+                                  {% else %}
+                                    {% set ns.keep = ns.keep + [[b, 0, f.rec[1]]] %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                              {{ (ns.keep | to_json) | from_json }}
+                            watch_iters: "{{ (watch_iters | default(0, true) | int) + 1 }}"
+                        # Wait for a heard call (deliberate capture), or the
+                        # 2 s level cadence — whichever comes first. A bulb
+                        # that turns on mid-iteration is caught by the next
+                        # check at most 2 s later.
+                        - wait_for_trigger:
+                          - platform: event
+                            event_type: call_service
+                            event_data:
+                              domain: light
+                              service: turn_on
+                          - platform: event
+                            event_type: call_service
+                            event_data:
+                              domain: light
+                              service: toggle
+                          - platform: event
+                            event_type: call_service
+                            event_data:
+                              domain: homeassistant
+                              service: turn_on
+                          - platform: event
+                            event_type: call_service
+                            event_data:
+                              domain: homeassistant
+                              service: toggle
+                          timeout: "{{ [[2.0, ((cfg_post_deadline | int(100)) - (as_timestamp(now()) - run_start))] | min, 0.001] | max }}"
+                          continue_on_timeout: true
               - variables:  # merge deliberately-seen before the final tally
                   deliberate_seen: >-
                     {% set seen = deliberate_seen | default([], true) %}
