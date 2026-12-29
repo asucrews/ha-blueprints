@@ -4,13 +4,13 @@
 
 Script blueprints:
 
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.4.3)
-- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.4.3)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_on_hook_vzw31sn.yaml` (v2.5.0)
+- `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml` (v2.5.0)
 
 For Zooz ZEN71 switches in Smart Switch Mode, see the sibling ZEN71 profile docs:
 
-- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.0.4)
-- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.0.4)
+- [WITB Lights ON Hook (ZEN71)](./witb_lights_on_hook_zen71.md) (`witb_lights_on_hook_zen71.yaml`, v1.1.0)
+- [WITB Lights OFF Hook (ZEN71)](./witb_lights_off_hook_zen71.md) (`witb_lights_off_hook_zen71.yaml`, v1.1.0)
 
 Both are `domain: script` with minimum Home Assistant `2026.12.1` (`_had_wait` has been removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`).
 
@@ -91,6 +91,7 @@ omitted, the configured blueprint inputs and schedules are used unchanged.
 - `smart_bulb_mode_disabled_value` (default: `0`)
 - `smart_bulb_mode_enabled_value` (default: `1`)
 - `sbm_toggle_delay_ms` (default: `300`)
+- `sbm_pause_entities` (default `[]`, v2.5.0+): optional list of entities; while any is `on`, the hook skips every Smart Bulb Mode write (the "ensure" write and the whole reset toggle with its bookkeeping and event), checked at each write point. Light commands, pings and forced switch turn-on commands still run.
 - `sbm_last_reset_helper`, `sbm_reset_event_type` (default: `witb_switch_light_profile_sbm_reset`), `sbm_reset_cooldown_s` (default: `600`), `sbm_reset_cooldown_helper`
 - `sbm_skip_if_recovered` (default: `true`), `sbm_force_output_on_during_toggle` (default: `true`)
 
