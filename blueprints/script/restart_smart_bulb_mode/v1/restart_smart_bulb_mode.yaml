@@ -155,6 +155,10 @@ blueprint:
         grace plus the minimum window, and only reports `on` once the bulb
         window has ended, is not caught, and the run reports `ok`. Raise
         `bulb_min_window_seconds` if your bulbs report state late.
+      • A bulb that already used its 2 sends and flips `off` and back `on`
+        between two checks (under ~2 s apart) is never seen reading `off`,
+        so its count never resets and it stays on. The run still reports it
+        as failed and keeps the mask.
       • Only the bulb window checks the post deadline. Very slow switch
         restores can reach the restart hook timeout mid-restore. The mask is
         then kept, and a manual re-run more than `rerun_window_minutes`
@@ -1154,6 +1158,18 @@ sequence:
                           {% endfor %}
                           {{ (ns.ids | to_json) | from_json }}
                         round_send_ok: "{{ (as_timestamp(now()) - bulb_start) < (cfg_bulb_wait | int(80)) and ((as_timestamp(now()) - run_start) + (cfg_bulb_round | int(5)) < (cfg_post_deadline | int(100))) }}"
+                        # Pre-send snapshot: which targets read on right now.
+                        # A sent bulb that reads off afterwards was either a
+                        # blind (precautionary) send — no record — or a send
+                        # that took effect, which still anchors the 5 s gap.
+                        round_pre_on: >-
+                          {% set ns = namespace(ids=[]) %}
+                          {% for b in target_off %}
+                            {% if states(b) == 'on' %}
+                              {% set ns.ids = ns.ids + [b] %}
+                            {% endif %}
+                          {% endfor %}
+                          {{ (ns.ids | to_json) | from_json }}
                     # A round never starts after bulb_wait_seconds or past
                     # the post deadline (one round plus its delay is kept
                     # under it).
@@ -1167,14 +1183,17 @@ sequence:
                             entity_id: "{{ round_targets }}"
                         # Count the round send in the same per-bulb budget
                         # the watch uses, so a bulb already sent to twice
-                        # stays quiet after the active phase too. The count
-                        # resets when the bulb reads off, but the last-send
-                        # time never does: the 5 s gap is absolute.
+                        # stays quiet after the active phase too. A send to
+                        # a bulb that read off is precautionary and leaves
+                        # no record; a send that took effect still anchors
+                        # the 5 s gap. The count resets when the bulb reads
+                        # off, but the last-send time never does.
                         - variables:
                             bulb_send_state: >-
                               {% set seen = deliberate_seen | default([], true) %}
                               {% set st = bulb_send_state | default([], true) %}
                               {% set sent = round_targets | default([], true) %}
+                              {% set pre_on = round_pre_on | default([], true) %}
                               {% set now_ts = as_timestamp(now()) %}
                               {% set ns = namespace(keep=[]) %}
                               {% for b in target_off %}
@@ -1186,8 +1205,10 @@ sequence:
                                   {% if b in sent %}
                                     {% if states(b) == 'on' %}
                                       {% set ns.keep = ns.keep + [[b, (f.rec[0] | int(0)) + 1, now_ts]] %}
-                                    {% else %}
+                                    {% elif b in pre_on %}
                                       {% set ns.keep = ns.keep + [[b, 0, now_ts]] %}
+                                    {% else %}
+                                      {% set ns.keep = ns.keep + [[b, 0, f.rec[1]]] %}
                                     {% endif %}
                                   {% elif states(b) == 'on' %}
                                     {% set ns.keep = ns.keep + [[b, f.rec[0], f.rec[1]]] %}

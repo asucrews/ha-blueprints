@@ -2726,6 +2726,59 @@ async def main():
     assert 0 < world.script_steps < 150, world.script_steps
     ok("post quiet 20 s watch stays under the step budget")
 
+    # 65. D15: precautionary round sends to an off-reading bulb leave no
+    # record, so with bulb_round_seconds 2 a bulb that turns on just after
+    # the rounds go quiet is sent by the next watch pass, within 2.5 s —
+    # not held until 5 s after the last blind send.
+    async def setup65(hass, world):
+        register_vzw31(hass, "aa65bb")
+        hass.states.async_set("select.aa65bb_smart_bulb_mode", "Disable", {"options": VZW31_OPTS})
+        hass.states.async_set("light.aa65bb_dimmer", "off")
+        hass.states.async_set("light.aa65bb_bulb_1", "off")
+        import time as _t
+        hass.states.async_set("input_text.test_mask", f"{int(_t.time())};0")
+        world.flipped65 = {}
+
+        async def _flip_when_quiet():
+            while len([n for _, n in world.call_times if n == "light.turn_off"]) < 3:
+                await asyncio.sleep(0.05)
+            last = len([n for _, n in world.call_times if n == "light.turn_off"])
+            quiet_for = 0.0
+            while quiet_for < 2.5:
+                await asyncio.sleep(0.05)
+                now = len([n for _, n in world.call_times if n == "light.turn_off"])
+                quiet_for = quiet_for + 0.05 if now == last else 0.0
+                last = now
+            world.flipped65["t"] = time.monotonic() - started65
+            world.set("light.aa65bb_bulb_1", "on")
+            while world.hass.states.get("light.aa65bb_bulb_1").state != "off":
+                await asyncio.sleep(0.05)
+            world.flipped65["off"] = time.monotonic() - started65
+
+        world.scheduled.append(asyncio.ensure_future(_flip_when_quiet()))
+
+    inputs65 = {
+        "phase": "post",
+        "switches": switches_input([
+            ("light.aa65bb_dimmer", "select.aa65bb_smart_bulb_mode", ["light.aa65bb_bulb_1"]),
+        ]),
+        "state_helper": "input_text.test_mask",
+        "settle_ms": 100,
+        "bulb_wait_seconds": 10,
+        "bulb_boot_grace_seconds": 0,
+        "bulb_min_window_seconds": 10,
+        "bulb_round_seconds": 2,
+        "post_deadline_seconds": 30,
+    }
+    started65 = time.monotonic()
+    world, response = await run(text, inputs65, setup65, timeout=60)
+    assert response["ok"] is True, response
+    assert response["failed"] == [], response
+    assert world.hass.states.get("light.aa65bb_bulb_1").state == "off"
+    assert world.hass.states.get("input_text.test_mask").state == ""
+    assert world.flipped65["off"] - world.flipped65["t"] <= 2.5, world.flipped65
+    ok("post blind round sends do not hold a freshly-on bulb")
+
     print(f"DONE {count} checks", flush=True)
 
 
