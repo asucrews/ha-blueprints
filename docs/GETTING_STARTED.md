@@ -197,7 +197,7 @@ Now create the actual automations from the imported blueprints. The labels below
 ### 4a — WITB+ Occupancy automation
 
 1. Go to **Settings → Automations & Scenes → Create Automation**.
-2. Choose **Use Blueprint** → select **WITB+ (4.6.2)**.
+2. Choose **Use Blueprint** → select **WITB+ (4.6.4)**.
 3. Fill in the inputs:
 
 | Input | What to select |
@@ -222,7 +222,7 @@ Now create the actual automations from the imported blueprints. The labels below
 
 ### 4b — WITB+ Actions automation
 
-1. Create another automation → **Use Blueprint** → select **V3 WITB+ Actions - Lights + Fan (3.7.0)**.
+1. Create another automation → **Use Blueprint** → select **V3 WITB+ Actions - Lights + Fan (3.8.1)**.
 2. Fill in the inputs:
 
 | Input | What to select |
