@@ -298,7 +298,7 @@ This writes `packages/witb_transit/hallway.yaml` (package key `hallway_witb`). L
 https://raw.githubusercontent.com/asucrews/ha-blueprints/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
 ```
 
-Create an automation from **WITB Transit Room (2.0.3)** and bind `motion_sensor` (required: your PIR `binary_sensor`, no default), `occupancy_helper` and `last_motion_helper` to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`. See the [Transit Room setup flow](blueprints/witb_transit_room.md#setup-flow) for the full steps.
+Create an automation from **WITB Transit Room (2.0.4)** and bind `motion_sensor` (required: your PIR `binary_sensor`, no default), `occupancy_helper` and `last_motion_helper` to `input_boolean.hallway_occupied` and `input_datetime.hallway_last_motion`, and `failsafe_timer` to `timer.hallway_failsafe`. See the [Transit Room setup flow](blueprints/witb_transit_room.md#setup-flow) for the full steps.
 
 ### Bathroom fan from humidity
 
@@ -326,7 +326,7 @@ This writes `packages/humidity/master_bathroom.yaml` (package key `master_bathro
 
 Prevents WITB+ from clearing occupancy while someone is in bed. No separate helpers needed — reuses the WITB+ v4 helpers already generated for the bedroom.
 
-Import `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml` (**WITB+ Bed → Force Occupied (1.0.1)**) and bind:
+Import `blueprints/automation/witb_plus_bed_sensor/v1/witb_plus_bed_force_occupied.yaml` (**WITB+ Bed → Force Occupied (1.0.2)**) and bind:
 - `bed_sensor` → your bed presence sensor
 - `occupied_effective` → `binary_sensor.<slug>_occupied_effective`
 - `force_occupied` → `input_boolean.<slug>_force_occupied`

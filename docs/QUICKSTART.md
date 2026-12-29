@@ -95,7 +95,7 @@ Trigger motion — `input_boolean.office_occupied` should turn `on`. Leave with 
 
 | Blueprint | Template | Notes |
 |---|---|---|
-| WITB Transit Room (2.0.3) (hallway, stairs) | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | WITB+ minus doors; v1 template is legacy |
+| WITB Transit Room (2.0.4) (hallway, stairs) | `witb_transit_room/v2/witb_transit_room_package_template.yaml` | WITB+ minus doors; v1 template is legacy |
 | Bathroom Fan From Humidity Delta | `humidity_controled_fan/v1/humidity_controled_fan_package_template.yaml` | Needs `__HUMIDITY_SENSOR__` and `__FAN_ENTITY__` tokens in a rooms config; use `--key-suffix _humidity` |
 | Vacuum Job Manager | `vacuum_job_manager/v1/vacuum_job_manager_package_template.yaml` | Generate with `--rooms "Roomba" --key-suffix _vacuum` so the entities are `*.roomba_vacjob_*`; a direct copy keeps the literal `room_slug` in every entity ID |
 | WITB+ Bed → Force Occupied | none | Reuses WITB+ v4 helpers |
