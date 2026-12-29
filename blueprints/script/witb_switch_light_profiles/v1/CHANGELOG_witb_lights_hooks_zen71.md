@@ -1,8 +1,20 @@
 # Changelog — WITB Zooz ZEN71 Switch + Bulb Hook Profiles
 
 Covers both hook scripts:
-- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`) — turns smart bulbs **ON**
-- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`) — turns smart bulbs **OFF**
+- `witb_lights_on_hook_zen71.yaml` (`WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.1.0`) — turns smart bulbs **ON**
+- `witb_lights_off_hook_zen71.yaml` (`WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.1.0`) — turns smart bulbs **OFF**
+
+---
+
+## v1.1.0 — 2026-12-29 — Pause SBM writes while chosen entities are on
+
+- **Both hooks (`witb_lights_on_hook_zen71.yaml`, `witb_lights_off_hook_zen71.yaml`)**: new optional input
+  `sbm_pause_entities` (entity selector, multiple, default `[]`). While any listed entity is `on`, the hook
+  skips every Smart Switch Mode write: the "ensure locked" step (its `switch.turn_on` and
+  `select.select_option`) and, in the ON hook, the whole power-cycle reset (mode toggle, switch off/on,
+  reset bookkeeping and event). Light commands and pings still run. The check is evaluated at each write
+  point, not once at the start. With the default empty list nothing changes.
+- Versions: `witb_lights_on_hook_zen71.yaml` 1.0.4 → 1.1.0; `witb_lights_off_hook_zen71.yaml` 1.0.4 → 1.1.0.
 
 ---
 

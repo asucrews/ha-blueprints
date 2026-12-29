@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_zen71.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.4`
+- Blueprint name: `WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.1.0`
 - Domain: `script`
 - Home Assistant minimum: `2026.12.1`
 
@@ -40,6 +40,7 @@ All fields are optional (`required: false`). Passed values override the configur
 
 ### Smart Switch Mode
 
+- `sbm_pause_entities` (default `[]`, v1.1.0+): optional list of entities; while any is `on`, the hook skips every Smart Switch Mode write (the "ensure" write and the whole reset toggle with its bookkeeping and event), checked at each write point. Light commands, pings and forced switch turn-on commands still run.
 - `ensure_smart_switch_mode` (default `true`): runs `switch.turn_on` immediately before selecting the locked Smart Switch Mode option when reachable and not already set.
 - `smart_switch_mode_locked_option` (default `Local and Z-Wave control disabled`)
 

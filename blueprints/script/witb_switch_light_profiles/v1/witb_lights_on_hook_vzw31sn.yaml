@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.4.3'
+  name: 'WITB Lights ON Hook (Profile: VZW31-SN Switch + Bulb) v2.5.0'
   description: |
-    Version: 2.4.3 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
+    Version: 2.5.0 — see CHANGELOG_witb_lights_hooks_vzw31sn.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind an
     Inovelli VZW31-SN Z-Wave dimmer running in Smart Bulb Mode (Parameter 52). The switch passes
@@ -172,6 +172,17 @@ blueprint:
       name: Smart Bulb Mode
       icon: mdi:toggle-switch
       input:
+        sbm_pause_entities:
+          name: Pause SBM writes while on (optional)
+          description: >
+            Optional list of entities (for example scripts that restart or reconfigure the device). While any of
+            them is 'on', this hook skips every Smart Bulb Mode / Smart Switch Mode write: the "ensure enabled"
+            write and the whole reset toggle with its bookkeeping and event. Light commands, pings and forced
+            switch turn-on commands still run. Checked at each write point, not once at the start.
+          default: []
+          selector:
+            entity:
+              multiple: true
         reset_power_if_unavailable:
           name: Reset power if bulbs unavailable
           description: If enabled, toggles Smart Bulb Mode OFF->ON when any bulb is unavailable/unknown.
@@ -582,6 +593,7 @@ sequence:
       night_end_helper: !input night_end_helper
       reset_power_if_unavailable: !input reset_power_if_unavailable
       ensure_smart_bulb_mode_enabled: !input ensure_smart_bulb_mode_enabled
+      sbm_pause_entities: !input sbm_pause_entities
       sbm_last_reset_helper: !input sbm_last_reset_helper
       sbm_reset_event_type: !input sbm_reset_event_type
       sbm_reset_cooldown_s: !input sbm_reset_cooldown_s
@@ -632,6 +644,9 @@ sequence:
       _recheck_only_if_any_missing: '{{ recheck_only_if_any_missing | default(true) }}'
       _reset_if_unavailable: '{{ reset_power_if_unavailable | default(true) }}'
       _ensure_sbm: '{{ ensure_smart_bulb_mode_enabled | default(true) }}'
+      _sbm_pause_list: >-
+        {% set p = sbm_pause_entities | default([], true) %}
+        {{ ([p] if p is string else p) | list }}
       _param: '{{ smart_bulb_mode_param | default(52) | int(52) }}'
       _sbm_off: '{{ smart_bulb_mode_disabled_value | default(0) | int(0) }}'
       _sbm_on: '{{ smart_bulb_mode_enabled_value | default(1) | int(1) }}'
@@ -985,7 +1000,9 @@ sequence:
   - choose:
       - conditions:
           - condition: template
-            value_template: '{{ (_lights_bad_initial | length > 0) and _reset_if_unavailable and _vzw31_ok and _can_sbm_reset }}'
+            value_template: >-
+              {{ (_lights_bad_initial | length > 0) and _reset_if_unavailable and _vzw31_ok and _can_sbm_reset
+                 and not (_sbm_pause_list | select('is_state', 'on') | list | length > 0) }}
         sequence:
           - variables:
               _lights_bad_now: >-
@@ -1157,7 +1174,9 @@ sequence:
       - conditions:
           - condition: template
             value_template: >-
-              {{ _ensure_sbm and _vzw31_ok and not (
+              {{ _ensure_sbm and _vzw31_ok
+                 and not (_sbm_pause_list | select('is_state', 'on') | list | length > 0)
+                 and not (
                 (_lights_bad_initial | length > 0) and _reset_if_unavailable and _can_sbm_reset
               ) }}
         sequence:

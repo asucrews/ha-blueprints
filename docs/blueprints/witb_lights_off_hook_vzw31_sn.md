@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/script/witb_switch_light_profiles/v1/witb_lights_off_hook_vzw31sn.yaml`
-- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.4.3`
+- Blueprint name: `WITB Lights OFF Hook (Profile: VZW31-SN Switch + Bulb) v2.5.0`
 - Domain: `script`
 - Home Assistant minimum: `2026.12.1` (`_had_wait` was removed, eliminating the nested-variable scoping dependency; `min_version` is `2026.12.1`)
 
@@ -62,6 +62,7 @@ All fields are optional (`required: false`). Passed values override the configur
 - `smart_bulb_mode_disabled_value` (default: `0`)
 - `smart_bulb_mode_enabled_value` (default: `1`)
 - `sbm_toggle_delay_ms` (default: `300`)
+- `sbm_pause_entities` (default `[]`, v2.5.0+): optional list of entities; while any is `on`, the hook skips every Smart Bulb Mode write (the "ensure" write and the whole reset toggle with its bookkeeping and event), checked at each write point. Light commands, pings and forced switch turn-on commands still run.
 - `sbm_last_reset_helper` (optional): `input_datetime` (written directly) or timestamp sensor (updated through the `sbm_reset_event_type` event) that records the last reset; the cooldown is enforced only when it is set
 - `sbm_reset_event_type` (default: `witb_switch_light_profile_sbm_reset`)
 - `sbm_reset_cooldown_s` (default: `600`) and `sbm_reset_cooldown_helper` (optional `input_number` that overrides it)

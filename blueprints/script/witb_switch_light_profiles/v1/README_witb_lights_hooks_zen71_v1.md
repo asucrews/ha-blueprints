@@ -4,8 +4,8 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 
 ## Files
 
-- `witb_lights_on_hook_zen71.yaml` (`v1.0.4`, min HA `2026.12.1`)
-- `witb_lights_off_hook_zen71.yaml` (`v1.0.4`, min HA `2026.12.1`)
+- `witb_lights_on_hook_zen71.yaml` (`v1.1.0`, min HA `2026.12.1`)
+- `witb_lights_off_hook_zen71.yaml` (`v1.1.0`, min HA `2026.12.1`)
 - `CHANGELOG_witb_lights_hooks_zen71.md`
 - `witb_profile_package_template.yaml` (optional helper package template; its IDs are VZW31-named and must be adapted by hand for ZEN71 rooms — see [Cooldown Package Pattern](#cooldown-package-pattern))
 - Note: `rooms.yaml` in this directory lists VZW31 rooms only (generator input); ZEN71 rooms are configured by hand.
@@ -23,7 +23,7 @@ This folder includes script blueprints used as ON/OFF hook implementations for W
 
 Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3.3.0+ for OFF `occupancy_entity`) can pass per-call overrides via `fields:`. When a field is omitted (or `lights` is `[]`, `none`, or `''`), the script falls back to its configured blueprint inputs so the hooks also work stand-alone (for example from a paddle scene automation).
 
-- **ON hook (`witb_lights_on_hook_zen71.yaml`, v1.0.4):**
+- **ON hook (`witb_lights_on_hook_zen71.yaml`, v1.1.0):**
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `brightness_pct` (optional, integer percent `0`–`100`): skips `fixed` / `day_night` computation. Applies `| int(100)`, so fractions are truncated and non-numeric values fall back to `100`.
   - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
@@ -31,7 +31,7 @@ Automations such as WITB+ Actions v3.1.0+ (v3.2.0+ for ON `occupancy_entity`, v3
   - `reason` (optional, text): caller branch label included in power-event notifications.
   - `occupancy_entity` (optional, `binary_sensor` or `input_boolean`): when set, every bulb `light.turn_on` command (and starting a new power-cycle) is skipped and the script stops if the entity's state is not `'on'`. An in-progress power-cycle finishes re-locking Smart Switch Mode before stopping subsequent light commands.
 
-- **OFF hook (`witb_lights_off_hook_zen71.yaml`, v1.0.4):**
+- **OFF hook (`witb_lights_off_hook_zen71.yaml`, v1.1.0):**
   - `lights` (optional, list of `light` entities): a non-empty list wins over the configured `lights` input; an empty list (`[]`), `none`, or `''` counts as not supplied, so the hook uses its configured `lights`.
   - `transition` (optional, number seconds): replaces the configured `transition` input (including `0`).
   - `reason` (optional, text): caller branch label included in power-event notifications.
@@ -64,6 +64,7 @@ Used when the `brightness_pct` payload field is omitted:
 
 - Both hooks:
   - `ensure_smart_switch_mode` (default `true`): runs `switch.turn_on` immediately before selecting `smart_switch_mode_locked_option` when the ZEN71 node/entities are OK and the select entity is not already on that option.
+  - `sbm_pause_entities` (default `[]`, v1.1.0+): optional list of entities; while any is `on`, the hook skips every Smart Switch Mode write (the "ensure" write and the whole reset toggle with its bookkeeping and event), checked at each write point. Light commands, pings and forced switch turn-on commands still run.
   - `smart_switch_mode_locked_option` (default `'Local and Z-Wave control disabled'`)
 - ON hook only:
   - `smart_switch_mode_unlocked_option` (default `'Local and Z-Wave control enabled'`)

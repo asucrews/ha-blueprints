@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.0.4'
+  name: 'WITB Lights OFF Hook (Profile: ZEN71 Switch + Bulb) v1.1.0'
   description: |
-    Version: 1.0.4 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs OFF when they sit behind a
     Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
@@ -87,6 +87,17 @@ blueprint:
       name: Smart Switch Mode
       icon: mdi:toggle-switch
       input:
+        sbm_pause_entities:
+          name: Pause SBM writes while on (optional)
+          description: >
+            Optional list of entities (for example scripts that restart or reconfigure the device). While any of
+            them is 'on', this hook skips every Smart Bulb Mode / Smart Switch Mode write: the "ensure enabled"
+            write and the whole reset toggle with its bookkeeping and event. Light commands, pings and forced
+            switch turn-on commands still run. Checked at each write point, not once at the start.
+          default: []
+          selector:
+            entity:
+              multiple: true
         ensure_smart_switch_mode:
           name: Ensure Smart Switch Mode locked
           description: >
@@ -315,6 +326,7 @@ sequence:
       cfg_check_lights: !input check_lights
       cfg_transition: !input transition
       ensure_smart_switch_mode: !input ensure_smart_switch_mode
+      sbm_pause_entities: !input sbm_pause_entities
       smart_switch_mode_locked_option: !input smart_switch_mode_locked_option
       zen71_node_status: !input zen71_node_status
       zen71_ping_button: !input zen71_ping_button
@@ -346,6 +358,9 @@ sequence:
       _recheck_attempts: '{{ recheck_attempts | default(6) | int(6) }}'
       _recheck_only_if_any_missing: '{{ recheck_only_if_any_missing | default(true) }}'
       _ensure_ssm: '{{ ensure_smart_switch_mode | default(true) }}'
+      _sbm_pause_list: >-
+        {% set p = sbm_pause_entities | default([], true) %}
+        {{ ([p] if p is string else p) | list }}
       _ssm_locked_option: '{{ smart_switch_mode_locked_option | default(''Local and Z-Wave control disabled'', true) }}'
       _node_status_entity: '{{ zen71_node_status | default('''', true) }}'
       _ping_button: '{{ zen71_ping_button | default('''') }}'
@@ -609,6 +624,7 @@ sequence:
           - condition: template
             value_template: >-
               {{ _ensure_ssm
+                 and not (_sbm_pause_list | select('is_state', 'on') | list | length > 0)
                  and _zen71_ok
                  and (_ssm_locked_option | length > 0)
                  and (states(smart_switch_mode_select) != _ssm_locked_option) }}

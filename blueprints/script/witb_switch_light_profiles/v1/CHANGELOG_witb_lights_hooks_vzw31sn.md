@@ -6,6 +6,19 @@ Covers both hook scripts:
 
 ---
 
+## 2.5.0 — 2026-12-29 — Pause SBM writes while chosen entities are on
+
+- **Both hooks (`witb_lights_on_hook_vzw31sn.yaml`, `witb_lights_off_hook_vzw31sn.yaml`)**: new optional input
+  `sbm_pause_entities` (entity selector, multiple, default `[]`). While any listed entity is `on`, the hook
+  skips every Smart Bulb Mode write: the "ensure enabled" parameter write and the whole reset toggle (both
+  parameter writes, last-reset bookkeeping and the reset event). Light commands, pings and forced switch
+  turn-on commands still run. The check is evaluated at each write point, not once at the start, so a hook
+  that began before the entity turned on still skips the later writes. With the default empty list nothing
+  changes.
+- Versions: `witb_lights_off_hook_vzw31sn.yaml` 2.4.3 → 2.5.0; `witb_lights_on_hook_vzw31sn.yaml` 2.4.3 → 2.5.0.
+
+---
+
 ## 2.4.3 — 2026-12-28 — Per-switch persistent notification IDs
 
 - **Both hooks (`witb_lights_on_hook_vzw31sn.yaml`, `witb_lights_off_hook_vzw31sn.yaml`)**: the persistent

@@ -1,7 +1,7 @@
 blueprint:
-  name: 'WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.0.4'
+  name: 'WITB Lights ON Hook (Profile: ZEN71 Switch + Bulb) v1.1.0'
   description: |
-    Version: 1.0.4 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
+    Version: 1.1.0 — see CHANGELOG_witb_lights_hooks_zen71.md for full version history.
 
     Hook script called by WITB / WITB+ Actions to turn smart bulbs ON when they sit behind a
     Zooz ZEN71 Z-Wave switch running in Smart Switch Mode ("Local and Z-Wave control disabled",
@@ -183,6 +183,17 @@ blueprint:
       name: Smart Switch Mode & Power-Cycle
       icon: mdi:toggle-switch
       input:
+        sbm_pause_entities:
+          name: Pause SBM writes while on (optional)
+          description: >
+            Optional list of entities (for example scripts that restart or reconfigure the device). While any of
+            them is 'on', this hook skips every Smart Bulb Mode / Smart Switch Mode write: the "ensure enabled"
+            write and the whole reset toggle with its bookkeeping and event. Light commands, pings and forced
+            switch turn-on commands still run. Checked at each write point, not once at the start.
+          default: []
+          selector:
+            entity:
+              multiple: true
         ensure_smart_switch_mode:
           name: Ensure Smart Switch Mode locked
           description: >
@@ -552,6 +563,7 @@ sequence:
       night_start_helper: !input night_start_helper
       night_end_helper: !input night_end_helper
       ensure_smart_switch_mode: !input ensure_smart_switch_mode
+      sbm_pause_entities: !input sbm_pause_entities
       smart_switch_mode_locked_option: !input smart_switch_mode_locked_option
       smart_switch_mode_unlocked_option: !input smart_switch_mode_unlocked_option
       reset_power_if_unavailable: !input reset_power_if_unavailable
@@ -599,6 +611,9 @@ sequence:
       _recheck_only_if_any_missing: '{{ recheck_only_if_any_missing | default(true) }}'
       _reset_if_unavailable: '{{ reset_power_if_unavailable | default(true) }}'
       _ensure_ssm: '{{ ensure_smart_switch_mode | default(true) }}'
+      _sbm_pause_list: >-
+        {% set p = sbm_pause_entities | default([], true) %}
+        {{ ([p] if p is string else p) | list }}
       _ssm_locked_option: '{{ smart_switch_mode_locked_option | default(''Local and Z-Wave control disabled'', true) }}'
       _ssm_unlocked_option: '{{ smart_switch_mode_unlocked_option | default(''Local and Z-Wave control enabled'', true) }}'
       _sbm_toggle_delay_ms: '{{ sbm_toggle_delay_ms | default(300) | int(300) }}'
@@ -942,7 +957,9 @@ sequence:
   - choose:
       - conditions:
           - condition: template
-            value_template: '{{ (_lights_bad_initial | length > 0) and _reset_if_unavailable and _zen71_ok and _can_sbm_reset }}'
+            value_template: >-
+              {{ (_lights_bad_initial | length > 0) and _reset_if_unavailable and _zen71_ok and _can_sbm_reset
+                 and not (_sbm_pause_list | select('is_state', 'on') | list | length > 0) }}
         sequence:
           - variables:
               _lights_bad_now: >-
@@ -1105,6 +1122,7 @@ sequence:
           - condition: template
             value_template: >-
               {{ _ensure_ssm
+                 and not (_sbm_pause_list | select('is_state', 'on') | list | length > 0)
                  and _zen71_ok
                  and (_ssm_locked_option | length > 0)
                  and (states(smart_switch_mode_select) != _ssm_locked_option) }}
