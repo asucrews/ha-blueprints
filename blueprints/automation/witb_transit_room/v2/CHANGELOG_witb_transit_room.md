@@ -1,5 +1,9 @@
 # CHANGELOG — WITB Transit Room (v2)
 
+## v2.0.4 — 2026-12-29 — Remove no-op `max_exceeded` (#144)
+
+- Remove no-op `max_exceeded: silent`; it is ignored with `mode: restart`. No behaviour change.
+
 ## v2.0.3 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change. The description and a code comment for `manual_occupied` now say it holds occupancy while any manual helper is on and normal clearing resumes once all are off.

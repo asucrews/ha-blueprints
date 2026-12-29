@@ -11,9 +11,9 @@
 #   at least one entity to validate.
 
 blueprint:
-  name: WITB Transit Room Driver (1.0.1)
+  name: WITB Transit Room Driver (1.0.2)
   description: |
-    Version: 1.0.1 — see CHANGELOG_witb_transit_room.md for full version history.
+    Version: 1.0.2 — see CHANGELOG_witb_transit_room.md for full version history.
 
     Transit-area occupancy driver (hallways/stairs/open connectors) using
     PIR-only decay logic and WITB-compatible helper outputs.
@@ -224,7 +224,6 @@ blueprint:
         boolean: {}
 
 mode: restart
-max_exceeded: silent
 
 trigger:
   # Motion edge: this is the main "turn on and extend" driver

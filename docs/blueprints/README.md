@@ -6,13 +6,13 @@ This folder contains implementation-focused documentation for the active bluepri
 
 | Blueprint | Type | Version | Min HA | Docs |
 | --- | --- | --- | --- | --- |
-| `witb_plus.yaml` | automation | `v4.6.3` | `2026.12.1` | `witb_plus.md` |
-| `witb_plus_actions_lights_fan.yaml` | automation | `v3.8.0` | `2026.12.1` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (short page: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
+| `witb_plus.yaml` | automation | `v4.6.4` | `2026.12.1` | `witb_plus.md` |
+| `witb_plus_actions_lights_fan.yaml` | automation | `v3.8.1` | `2026.12.1` | [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md) (short page: [`witb_plus_actions_lights_fan.md`](./witb_plus_actions_lights_fan.md)) |
 | `humidity_controled_fan.yaml` | automation | `v1.2.0` | `2026.12.1` | `bathroom_fan_from_humidity_delta.md` |
 | `vacuum_job_manager.yaml` | automation | `v1.3.1` | `2026.12.1` | `vacuum_job_manager.md` |
-| `witb_transit_room.yaml` | automation | `v2.0.3` | `2026.12.1` | `witb_transit_room.md` |
-| [witb_transit_room v1](../../blueprints/automation/witb_transit_room/v1/witb_transit_room.yaml) (legacy) | automation | `v1.0.1` | `2026.12.1` | `witb_transit_room.md` |
-| `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.1` | `2026.12.1` | `witb_plus_bed_force_occupied.md` |
+| `witb_transit_room.yaml` | automation | `v2.0.4` | `2026.12.1` | `witb_transit_room.md` |
+| [witb_transit_room v1](../../blueprints/automation/witb_transit_room/v1/witb_transit_room.yaml) (legacy) | automation | `v1.0.2` | `2026.12.1` | `witb_transit_room.md` |
+| `witb_plus_bed_force_occupied.yaml` | automation | `v1.0.2` | `2026.12.1` | `witb_plus_bed_force_occupied.md` |
 | `smart_night_light.yaml` | automation | `v1.10.0` | `2026.12.1` | `smart_night_light.md` |
 | `light_flash_alert.yaml` | automation | `v1.2.2` | `2026.12.1` | `light_flash_alert.md` |
 | `device_offline_alert.yaml` | automation | `v1.0.2` | `2026.12.1` | `device_offline_alert.md` |
@@ -38,7 +38,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `ratgdo_25i.yaml` | automation | `v2.2.2` | `2026.12.1` | [`ratgdo.md`](./ratgdo.md) |
 | `proximity_garage_opener.yaml` | automation | `v1.1.0` | `2026.12.1` | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
 | `proximity_test.yaml` | automation | `v1.1.0` | `2026.12.1` | [`real_automatic_garage_door_opener.md`](./real_automatic_garage_door_opener.md) |
-| `witb_plus_actions_lights.yaml` | automation | `v3.0.5` | `2026.12.1` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
+| `witb_plus_actions_lights.yaml` | automation | `v3.0.6` | `2026.12.1` | [`witb_plus_actions_lights.md`](./witb_plus_actions_lights.md) (deprecated — use `witb_plus_actions_lights_fan.yaml` with empty fan targets/helpers and `fan_turn_on_on_occupy` / `fan_turn_off_on_vacant` set to `false` to prevent fan-related startup Config Warnings; see migration guide) |
 | `witb_plus_actions_cleanup.yaml` | automation | `v1.0.2` | `2026.12.1` | [`witb_plus_actions_cleanup.md`](./witb_plus_actions_cleanup.md) |
 | `zooz-all.yaml` | automation | `v1.0.1` | `2026.12.1` | [`zooz_all_light_switch_modified.md`](./zooz_all_light_switch_modified.md) |
 | `hair_ceiling_fan_remote_sync.yaml` | automation | `v1.2.0` | `2026.12.1` | [`hair_ceiling_fan_remote_sync.md`](./hair_ceiling_fan_remote_sync.md) |

@@ -1,8 +1,8 @@
 # WITB+ Actions - Lights (v3)
 
-> **Deprecated (v3.0.5):** This lights-only variant is deprecated and gets no further fixes. Use [`witb_plus_actions_lights_fan.yaml`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml) ([v3 README](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)) with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (setting them to `false` only prevents fan-related startup Config Warnings; see the migration steps below for cooldown and post-migration checks). The file stays at its current path so existing imports continue to work.
+> **Deprecated (v3.0.6):** This lights-only variant is deprecated and gets no further fixes. Use [`witb_plus_actions_lights_fan.yaml`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml) ([v3 README](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)) with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (setting them to `false` only prevents fan-related startup Config Warnings; see the migration steps below for cooldown and post-migration checks). The file stays at its current path so existing imports continue to work.
 
-Implementation documentation for `witb_plus_actions_lights.yaml` (`v3.0.5`).
+Implementation documentation for `witb_plus_actions_lights.yaml` (`v3.0.6`).
 
 ## Scope
 
@@ -42,13 +42,13 @@ Lights-only event-driven action orchestrator for a WITB+ room. Equivalent to `wi
 
 ## Behavior
 
-- **Mode:** `restart` (`max_exceeded: silent`) — all blocking delays are replaced with timers so runs complete immediately and cannot be killed mid-wait.
+- **Mode:** `restart` — all blocking delays are replaced with timers so runs complete immediately and cannot be killed mid-wait.
 - **Triggers:** `occupied_on` (`occupied_effective` → `on` for `on_debounce`), `lights_off` (`occupied_effective` → `off` for `lights_off_delay`), `soft_off_done` (`timer.finished` on `soft_off_timer`), `lights_verify_done` (`timer.finished` on `lights_verify_timer`), and `ha_start` (`homeassistant` `start`).
 - **Actions:** Evaluates `automation_override` and `blocking_entities`, then dispatches the matching branch to turn lights ON (via `light.turn_on` or `lights_on_script` with hook payload fields), start soft-off or turn OFF (via `light.turn_off` or `lights_off_script`), verify/retry OFF, or clean up stale tags after restart.
 
 ## Migration
 
-New setups should use `witb_plus_actions_lights_fan.yaml` with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (which only prevents fan-related startup Config Warnings; other startup validation checks still apply). To migrate an existing automation from `V3 WITB+ Actions - Lights [DEPRECATED] (3.0.5)` (`witb_plus_actions_lights.yaml`):
+New setups should use `witb_plus_actions_lights_fan.yaml` with fan targets and helpers left empty (`fan_entity`, `fan_switches`, `auto_tag_fan`, fan timers, etc.) and both `fan_turn_on_on_occupy` and `fan_turn_off_on_vacant` set to `false` (which only prevents fan-related startup Config Warnings; other startup validation checks still apply). To migrate an existing automation from `V3 WITB+ Actions - Lights [DEPRECATED] (3.0.6)` (`witb_plus_actions_lights.yaml`):
 
 1. Keep your existing WITB+ v4 (or Transit Room v2) occupancy sensor (`binary_sensor.<slug>_occupied_effective`) and helper package (`soft_off_timer`, `lights_verify_timer`, `lights_verify_attempts_helper`, `auto_tag_lights`, etc.).
 2. Install `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml` if it is not already installed.

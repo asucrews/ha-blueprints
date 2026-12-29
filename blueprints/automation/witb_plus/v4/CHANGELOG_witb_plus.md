@@ -5,6 +5,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [4.6.4] — 2026-12-29 — Remove no-op `max_exceeded` (#144)
+
+- Remove no-op `max_exceeded: silent`; it is ignored with `mode: restart`. No behaviour change.
+
+---
+
 ## [4.6.3] — 2026-12-23 — Failsafe respects presence (#121)
 
 - **Failsafe hard deadlock break (block 8 Condition B)** no longer clears while the presence

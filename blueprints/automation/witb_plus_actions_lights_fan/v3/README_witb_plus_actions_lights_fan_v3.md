@@ -10,7 +10,7 @@ safety tags, external gating, and fully event-driven execution.
 
 ## 1. Blueprints
 
-### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.8.0)
+### `witb_plus_actions_lights_fan.yaml` — main actions blueprint (v3.8.1)
 
 Controls lights and fan for a single room based on occupancy state changes from
 `binary_sensor.<slug>_occupied_effective`. Key behaviors:
@@ -330,7 +330,7 @@ Notes:
 - **WITB state tracking:** Users **must** list the room's lights in WITB's `lights` input even when hooks are used in order to start the normal vacancy shutoff, because the initial vacancy-off decision uses `any_light_on` from that list (otherwise `any_light_on` is `false` and the normal vacancy shutoff is skipped). Other paths can still call `lights_off_script`: the verify retry (`verify_retry`), including when a tracked light is `unknown` or `unavailable`, and startup cleanup (`startup_cleanup`), based on the `auto_tag_lights` auto-tag.
 - The 10% soft-off warning step still calls `light.turn_on` directly on `lights` when `lights` is non-empty; `lights_off_script` is called at full off (`reason: soft_off`).
 
-### `witb_plus_actions_lights.yaml` — lights-only variant (deprecated, v3.0.5)
+### `witb_plus_actions_lights.yaml` — lights-only variant (deprecated, v3.0.6)
 
 > **Deprecated:** This lights-only variant is deprecated and gets no further fixes.
 > Use `witb_plus_actions_lights_fan.yaml` (in this same folder) with fan targets

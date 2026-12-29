@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus/v4/witb_plus.yaml`
-- Blueprint name: `WITB+ (4.6.3)`
+- Blueprint name: `WITB+ (4.6.4)`
 - Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 

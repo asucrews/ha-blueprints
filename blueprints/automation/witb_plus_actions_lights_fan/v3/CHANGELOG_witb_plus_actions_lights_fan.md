@@ -5,6 +5,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## [3.8.1] — 2026-12-29 — Remove no-op `max_exceeded` (#144)
+
+- Remove no-op `max_exceeded: silent` from `witb_plus_actions_lights_fan.yaml`; it is ignored with `mode: restart`. No behaviour change.
+
+---
+
 ## [3.8.0] — 2026-12-23 — Keep a manually switched-off fan off until vacancy (#104)
 
 ### Fixed
@@ -75,6 +81,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
   `input_boolean`. The gate already evaluated `is_state(<entity>, 'on')`, which works for both, so no
   logic change. `witb_plus_actions_lights.yaml` (deprecated) gets no feature and stays `binary_sensor` only.
 - Versions: `witb_plus_actions_lights.yaml` 3.0.4 → 3.0.5; `witb_plus_actions_lights_fan.yaml` 3.6.2 → 3.7.0.
+
+---
+
+## [3.0.6] — 2026-12-29 — Remove no-op `max_exceeded` (#144)
+
+- Remove no-op `max_exceeded: silent` from `witb_plus_actions_lights.yaml` (lights-only variant); it is ignored with `mode: restart`. No behaviour change.
 
 ---
 

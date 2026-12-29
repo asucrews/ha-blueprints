@@ -3,7 +3,7 @@
 ## Scope
 
 - Source blueprint: `blueprints/automation/witb_plus_actions_lights_fan/v3/witb_plus_actions_lights_fan.yaml`
-- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.8.0)`
+- Blueprint name: `V3 WITB+ Actions - Lights + Fan (3.8.1)`
 - Home Assistant minimum: `2026.12.1`
 - Domain: `automation`
 - Full behaviour, hook payload contract and helper list: [`README_witb_plus_actions_lights_fan_v3.md`](../../blueprints/automation/witb_plus_actions_lights_fan/v3/README_witb_plus_actions_lights_fan_v3.md)
