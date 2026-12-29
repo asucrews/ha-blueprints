@@ -5,6 +5,12 @@ Format: `[version] — date — summary`, followed by itemized changes.
 
 ---
 
+## 1.0.2 — 2026-12-29 — Remove no-op `max_exceeded` (#144)
+
+- Remove no-op `max_exceeded: silent`; it is ignored with `mode: restart`. No behaviour change.
+
+---
+
 ## 1.0.1 — 2026-12-10 — Minimum Home Assistant 2026.12.1 (#56)
 
 - Minimum Home Assistant version raised to 2026.12.1 (`min_version`). No behaviour change.

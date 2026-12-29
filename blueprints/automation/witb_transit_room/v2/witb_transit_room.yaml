@@ -3,9 +3,9 @@ blueprint:
     min_version: 2026.12.1
   domain: automation
   source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/witb_transit_room/v2/witb_transit_room.yaml
-  name: WITB Transit Room (2.0.3)
+  name: WITB Transit Room (2.0.4)
   description: |
-    Version: 2.0.3 — see CHANGELOG_witb_transit_room.md for full version history.
+    Version: 2.0.4 — see CHANGELOG_witb_transit_room.md for full version history.
 
     WITB+ 4.4.0 minus doors, for transit rooms (stairs, hallways, open
     connectors) that have no door to anchor state. Uses PIR motion and optional
@@ -246,7 +246,6 @@ blueprint:
 # is an immediate check or a timer start, no run ever sleeps, so a new trigger
 # can safely replace an in-flight run.
 mode: restart
-max_exceeded: silent
 
 variables:
   motion: !input motion_sensor
