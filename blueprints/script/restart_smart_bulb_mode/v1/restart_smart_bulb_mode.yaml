@@ -37,23 +37,28 @@ blueprint:
         and switches to be available again, then holds until
         `switch_start_delay_seconds` (default 0) after the run started, so
         Z-Wave JS can finish settling before the first switch command. Then
-        it restores every known-model switch that is out of SBM in waves
-        packed by bulb count: every restored switch counts all its bulbs,
-        whatever the mask or switch state, because restoring the mode can
-        briefly cut power and reboot bulbs that stayed on. At most
-        `max_bulbs_per_wave` (default 4) bulbs per wave (an over-cap switch
-        restores alone), with `restore_stagger_seconds` (default 3) between
-        waves, so at most one wave's worth of bulbs rejoins Zigbee at a
-        time. Every delay after the first wave's sends — staggers, settles
-        and the boot grace below — listens for light commands instead of
-        sleeping deaf (see below). The pre-only `dimmer_mode` check does
-        not gate post. After the waves it reads every switch back: a switch
-        whose select still does not read its SBM option is stuck (a `dead`
-        node only decides whether to ping first), and each stuck switch is
-        pinged through its device's ping button when the node reads `dead`
-        and re-sent (power, then SBM) on a short interval, until it reads
-        SBM, the retry budget (`switch_retry_seconds`, default 60) runs
-        out, or the remaining time would cut the bulb minimum window. Then,
+        it restores every known-model switch that is out of SBM and whose
+        Z-Wave node does not read `dead` in waves packed by bulb count: every
+        restored switch counts all its bulbs, whatever the mask or switch
+        state, because restoring the mode can briefly cut power and reboot
+        bulbs that stayed on. At most `max_bulbs_per_wave` (default 4) bulbs
+        per wave (an over-cap switch restores alone), with
+        `restore_stagger_seconds` (default 3) between waves, so at most one
+        wave's worth of bulbs rejoins Zigbee at a time. Every delay after the
+        first wave's sends — staggers, settles, retry waits and the boot
+        grace below — listens for light commands instead of sleeping deaf
+        (see below). The pre-only `dimmer_mode` check does not gate post.
+        After the waves it reads every switch back: a switch whose select
+        still does not read its SBM option is stuck (switches whose node
+        reads `dead` are skipped during the waves and handled here). Each
+        stuck switch is pinged through its device's ping button when the
+        node reads `dead` (waiting, while still listening for light
+        commands, until the node is no longer `dead` and the select is
+        readable), then re-sent power (when not already on) and SBM (skipped
+        if the select already reads SBM after settling), on a short interval,
+        until it reads SBM, the retry budget (`switch_retry_seconds`,
+        default 60) runs out, or the remaining time would cut the bulb
+        minimum window. Then,
         whenever the mask is
         fresh (under 24 h old, and not more than 300 s in the future) and
         names bulbs to restore, it restores those bulbs: when switches were
@@ -96,18 +101,21 @@ blueprint:
         and stays quiet until it reads `off` once. Each pass then waits up
         to 2 s (capped by the time left), woken early by a heard light
         command, so a bulb that turns on mid-pass is caught by the next
-        check at most ~2 s later. A
-        bulb
+        check at most ~2 s later. A bulb
         reads deliberately turned on when a heard `light`/`homeassistant`
-        turn_on or toggle call turned it on — a turn_on counts only when
-        the bulb reads `off`, or `on` with `last_changed` at or after the
-        call; a toggle counts only when it flipped the bulb on — or when
+        turn_on or toggle call turned it on — classified per called entity
+        before group expansion: if the called entity already read `on` with
+        `last_changed` before the call, the call counts as a reaffirm for
+        that entity and all its members; otherwise a turn_on counts only when
+        a member reads `off`, or `on` with `last_changed` at or after the
+        call, and a toggle only when it flipped the member on — or when
         its own state context, or the context of a containing light that
         reads `on` (via `group_entities` or the `entity_id` attribute),
         carries a parent run or any user id that is not one of those
-        heard-but-not-deliberate calls. A turn_on that only reaffirms an
-        already-on bulb (and a toggle that changes nothing) never counts,
-        and neither does an `unavailable`/`unknown` bulb; post's own run
+        reaffirmed calls (matched per call or per `ctx|bulb` pair on mixed
+        calls). A turn_on that only reaffirms an already-on entity or bulb
+        (and a toggle that changes nothing) never counts, and neither does an
+        `unavailable`/`unknown` bulb; post's own run
         matches only by context id or parent id. Once in
         deliberate_seen a bulb stays out for the rest of the run, even if a
         later report carries no context, and never counts as failed. If the
@@ -196,6 +204,14 @@ blueprint:
         reaffirms an already-on bulb, so it does not count as deliberate
         and the bulb may be turned off. Only a call that turns the bulb on
         counts.
+      • A turn_on to a group that is already on (because one member booted
+        on) counts as a touch-up for every member, so a tap or automation
+        targeting the group will not count as deliberate and its members
+        may be turned off.
+      • Two service calls in the same event-loop tick: only the last one is
+        captured (HA wait_for_trigger behaviour).
+      • A call naming exactly the members of an HA light group is treated as
+        a call to that group.
   input:
     hook_phase:
       name: Hook phase
@@ -383,7 +399,7 @@ blueprint:
           description: >
             Post only: seconds between retry passes, and how long a pinged
             node gets to come back before its switch is re-sent. The retry
-            phase assumes one slow no-ack Z-Wave call takes 45 s when it
+            phase assumes one slow no-ack Z-Wave call takes 60 s when it
             checks the post deadline.
           default: 10
           selector:
@@ -480,7 +496,7 @@ sequence:
       cfg_retry_interval: !input switch_retry_interval_seconds
       # One slow no-ack Z-Wave call is assumed to take this long when the
       # retry phase checks the post deadline (internal constant).
-      zw_call_margin_s: 45
+      zw_call_margin_s: 60
       cfg_max_bulbs: !input max_bulbs_per_wave
       cfg_rerun_window: !input rerun_window_minutes
       cfg_stagger: !input restore_stagger_seconds
@@ -522,15 +538,21 @@ sequence:
                     {% set sbm_option = '' %}
                     {% set out_option = '' %}
                   {% endif %}
+                  {% set dev = device_id(mode_select) if mode_select != '' else none %}
+                  {% set ents = device_entities(dev) if dev else [] %}
+                  {% set dm = namespace(id='') %}
+                  {% set ns_id = namespace(id='') %}
+                  {% set ping_id = namespace(id='') %}
+                  {% for e in ents %}
+                    {% if e.endswith('_dimmer_mode') %}
+                      {% set dm.id = e %}
+                    {% elif e.startswith('sensor.') and e.endswith('_node_status') %}
+                      {% set ns_id.id = e %}
+                    {% elif e.startswith('button.') and e.endswith('_ping') %}
+                      {% set ping_id.id = e %}
+                    {% endif %}
+                  {% endfor %}
                   {% if model == 'vzw31' %}
-                    {% set dev = device_id(mode_select) %}
-                    {% set ents = device_entities(dev) if dev else [] %}
-                    {% set dm = namespace(id='') %}
-                    {% for e in ents %}
-                      {% if e.endswith('_dimmer_mode') %}
-                        {% set dm.id = e %}
-                      {% endif %}
-                    {% endfor %}
                     {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
                   {% else %}
                     {% set dimmer_ok = model == 'zen71' %}
@@ -543,7 +565,8 @@ sequence:
                   {% endfor %}
                   {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
                     bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
-                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on,
+                    node_status=ns_id.id, ping_button=ping_id.id)] %}
                 {% endfor %}
                 {{ (ns.items | to_json) | from_json }}
           # 1. Snapshot the bulbs into the helper BEFORE touching any switch:
@@ -804,7 +827,7 @@ sequence:
               {{ not ns.waiting }}
             timeout: "00:00:30"
             continue_on_timeout: true
-          # D16 start delay: hold until switch_start_delay_seconds after
+          # Start delay: hold until switch_start_delay_seconds after
           # the run started, so Z-Wave JS can finish settling before the
           # first switch command. The entity wait above runs first, and
           # the switch states below are read after this, so a paddle used
@@ -842,15 +865,21 @@ sequence:
                     {% set sbm_option = '' %}
                     {% set out_option = '' %}
                   {% endif %}
+                  {% set dev = device_id(mode_select) if mode_select != '' else none %}
+                  {% set ents = device_entities(dev) if dev else [] %}
+                  {% set dm = namespace(id='') %}
+                  {% set ns_id = namespace(id='') %}
+                  {% set ping_id = namespace(id='') %}
+                  {% for e in ents %}
+                    {% if e.endswith('_dimmer_mode') %}
+                      {% set dm.id = e %}
+                    {% elif e.startswith('sensor.') and e.endswith('_node_status') %}
+                      {% set ns_id.id = e %}
+                    {% elif e.startswith('button.') and e.endswith('_ping') %}
+                      {% set ping_id.id = e %}
+                    {% endif %}
+                  {% endfor %}
                   {% if model == 'vzw31' %}
-                    {% set dev = device_id(mode_select) %}
-                    {% set ents = device_entities(dev) if dev else [] %}
-                    {% set dm = namespace(id='') %}
-                    {% for e in ents %}
-                      {% if e.endswith('_dimmer_mode') %}
-                        {% set dm.id = e %}
-                      {% endif %}
-                    {% endfor %}
                     {% set dimmer_ok = dm.id != '' and states(dm.id) == 'On/Off mode' %}
                   {% else %}
                     {% set dimmer_ok = model == 'zen71' %}
@@ -863,7 +892,8 @@ sequence:
                   {% endfor %}
                   {% set ns.items = ns.items + [dict(switch=switch_id, mode_select=mode_select,
                     bulbs=bulbs, model=model, sbm_option=sbm_option, out_option=out_option,
-                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on)] %}
+                    dimmer_ok=dimmer_ok, bulbs_on=any_on.on,
+                    node_status=ns_id.id, ping_button=ping_id.id)] %}
                 {% endfor %}
                 {{ (ns.items | to_json) | from_json }}
               mask_parsed: >-
@@ -972,7 +1002,8 @@ sequence:
                 {% set ns = namespace(waves=[], cur=[], total=0) %}
                 {% set cap = [cfg_max_bulbs | int(4), 1] | max %}
                 {% for i in range(sw_info | count) %}
-                  {% if sw_info[i].switch in need_restore %}
+                  {% set node_dead = sw_info[i].node_status != '' and is_state(sw_info[i].node_status, 'dead') %}
+                  {% if sw_info[i].switch in need_restore and not node_dead %}
                     {% set contrib = sw_info[i].bulbs | count %}
                     {% if contrib > cap or (ns.cur | count) == 0 or ns.total + contrib > cap %}
                       {% if (ns.cur | count) > 0 %}{% set ns.waves = ns.waves + [ns.cur] %}{% endif %}
@@ -999,20 +1030,18 @@ sequence:
                   {% set groups.list = groups.list + [dict(switches=ch.switches, vzw31=ch.vzw31, zen71=ch.zen71)] %}
                 {% endfor %}
                 {{ (groups.list | to_json) | from_json }}
-              restore_any_sbm: >-
-                {% set ns = namespace(any=false) %}
-                {% for c in restore_chunks %}
-                  {% if ((c.vzw31 | count) + (c.zen71 | count)) > 0 %}{% set ns.any = true %}{% endif %}
-                {% endfor %}
-                {{ ns.any }}
+              any_wave_sbm_sent: false
               # Call capture for the listening sleeps: every heard non-own
               # light/homeassistant turn_on/toggle lands here with a
               # capture-time snapshot, classified before the bulb rounds.
               early_calls: []
               # Contexts of captured calls that reaffirmed (or changed
               # nothing on) an already-on/off target: the state-context
-              # deliberate paths below ignore them (D18).
+              # deliberate paths below ignore them.
               reaffirm_ctx: []
+              # ctxid|bulb pairs for reaffirmed members of mixed calls:
+              # the state-context paths skip those bulbs for that ctx.
+              reaffirm_pairs: []
               # [ctx id, domain, service, time_fired] keys of captured
               # calls, so a re-armed wait never classifies one twice.
               processed_ctx: []
@@ -1107,33 +1136,60 @@ sequence:
                                     {% set coll.ids = coll.ids + [b] %}
                                     {% endfor %}
                                     {% endif %}
-                                    {% set seen_ids = namespace(done=[]) %}
+                                    {% set raw_named = namespace(ids=[]) %}
                                     {% for tgt in coll.ids %}
-                                    {% if tgt in target_off and tgt not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [tgt] %}
-                                    {% set st = states[tgt] %}
-                                    {% if st is not none %}
-                                    {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                    {% set raw_named.ids = raw_named.ids + [tgt] %}
                                     {% endif %}
-                                    {% endif %}
-                                    {% if tgt is string and tgt.startswith('light.') %}
-                                    {% set gst = states[tgt] %}
-                                    {% if gst is not none %}
-                                    {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                    {% for m in mem %}
-                                    {% if m in target_off and m not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [m] %}
-                                    {% set mst = states[m] %}
-                                    {% if mst is not none %}
-                                    {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                                    {% endfor %}
+                                    {% set raw_sorted = raw_named.ids | sort | list %}
+                                    {% set matched = namespace(id='') %}
+                                    {% if (raw_sorted | count) > 0 %}
+                                    {% for e in states.light %}
+                                    {% if matched.id == '' %}
+                                    {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                    {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                    {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                    {% set matched.id = e.entity_id %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
+                                    {% endif %}
+                                    {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                    {% set done_named = namespace(ids=[]) %}
+                                    {% for tgt in named_ids %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                    {% set done_named.ids = done_named.ids + [tgt] %}
+                                    {% set mems = namespace(ids=[]) %}
+                                    {% if tgt in target_off %}
+                                    {% set mems.ids = mems.ids + [tgt] %}
+                                    {% endif %}
+                                    {% if tgt.startswith('light.') %}
+                                    {% set gst = states[tgt] %}
+                                    {% if gst is not none %}
+                                    {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                    {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                    {% for m in gmem %}
+                                    {% if m in target_off and m not in mems.ids %}
+                                    {% set mems.ids = mems.ids + [m] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% endif %}
+                                    {% endif %}
+                                    {% if (mems.ids | count) > 0 %}
+                                    {% set tst = states[tgt] %}
+                                    {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                    {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                    {% set msnaps = namespace(list=[]) %}
+                                    {% for m in mems.ids %}
+                                    {% set mst = states[m] %}
+                                    {% if mst is not none %}
+                                    {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                    {% else %}
+                                    {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
@@ -1157,9 +1213,21 @@ sequence:
                         wave_switches: "{{ repeat.item.switches }}"
                         wave_vzw31: "{{ repeat.item.vzw31 }}"
                         wave_zen71: "{{ repeat.item.zen71 }}"
-                    # Power first, one switch at a time.
+                        wave_live_switches: >-
+                          {% set ns = namespace(ids=[]) %}
+                          {% for sw in wave_switches %}
+                            {% set dead = namespace(is=false) %}
+                            {% for item in sw_info %}
+                              {% if item.switch == sw and item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% set dead.is = true %}
+                              {% endif %}
+                            {% endfor %}
+                            {% if not dead.is %}{% set ns.ids = ns.ids + [sw] %}{% endif %}
+                          {% endfor %}
+                          {{ (ns.ids | to_json) | from_json }}
+                    # Power first, one switch at a time (skipping dead nodes).
                     - repeat:
-                        for_each: "{{ wave_switches }}"
+                        for_each: "{{ wave_live_switches }}"
                         sequence:
                           - action: homeassistant.turn_on
                             continue_on_error: true
@@ -1167,7 +1235,7 @@ sequence:
                               entity_id: "{{ repeat.item }}"
                     - if:
                         - condition: template
-                          value_template: "{{ (wave_switches | count) > 0 }}"
+                          value_template: "{{ (wave_live_switches | count) > 0 }}"
                       then:
                         # Settle only when the wave before it sent anything.
                         - variables:
@@ -1239,33 +1307,60 @@ sequence:
                                     {% set coll.ids = coll.ids + [b] %}
                                     {% endfor %}
                                     {% endif %}
-                                    {% set seen_ids = namespace(done=[]) %}
+                                    {% set raw_named = namespace(ids=[]) %}
                                     {% for tgt in coll.ids %}
-                                    {% if tgt in target_off and tgt not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [tgt] %}
-                                    {% set st = states[tgt] %}
-                                    {% if st is not none %}
-                                    {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                    {% set raw_named.ids = raw_named.ids + [tgt] %}
                                     {% endif %}
-                                    {% endif %}
-                                    {% if tgt is string and tgt.startswith('light.') %}
-                                    {% set gst = states[tgt] %}
-                                    {% if gst is not none %}
-                                    {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                    {% for m in mem %}
-                                    {% if m in target_off and m not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [m] %}
-                                    {% set mst = states[m] %}
-                                    {% if mst is not none %}
-                                    {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                                    {% endfor %}
+                                    {% set raw_sorted = raw_named.ids | sort | list %}
+                                    {% set matched = namespace(id='') %}
+                                    {% if (raw_sorted | count) > 0 %}
+                                    {% for e in states.light %}
+                                    {% if matched.id == '' %}
+                                    {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                    {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                    {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                    {% set matched.id = e.entity_id %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
+                                    {% endif %}
+                                    {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                    {% set done_named = namespace(ids=[]) %}
+                                    {% for tgt in named_ids %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                    {% set done_named.ids = done_named.ids + [tgt] %}
+                                    {% set mems = namespace(ids=[]) %}
+                                    {% if tgt in target_off %}
+                                    {% set mems.ids = mems.ids + [tgt] %}
+                                    {% endif %}
+                                    {% if tgt.startswith('light.') %}
+                                    {% set gst = states[tgt] %}
+                                    {% if gst is not none %}
+                                    {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                    {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                    {% for m in gmem %}
+                                    {% if m in target_off and m not in mems.ids %}
+                                    {% set mems.ids = mems.ids + [m] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% endif %}
+                                    {% endif %}
+                                    {% if (mems.ids | count) > 0 %}
+                                    {% set tst = states[tgt] %}
+                                    {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                    {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                    {% set msnaps = namespace(list=[]) %}
+                                    {% for m in mems.ids %}
+                                    {% set mst = states[m] %}
+                                    {% if mst is not none %}
+                                    {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                    {% else %}
+                                    {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
@@ -1287,9 +1382,35 @@ sequence:
                                     {% endif %}
                     # Then the SBM selects, one switch at a time, so a
                     # VZW31 and a ZEN71 in the same wave do not wait on each
-                    # other.
+                    # other (re-checking node_status before sending).
+                    - variables:
+                        wave_live_vzw31: >-
+                          {% set ns = namespace(ids=[]) %}
+                          {% for ms in wave_vzw31 %}
+                            {% set dead = namespace(is=false) %}
+                            {% for item in sw_info %}
+                              {% if item.mode_select == ms and item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% set dead.is = true %}
+                              {% endif %}
+                            {% endfor %}
+                            {% if not dead.is %}{% set ns.ids = ns.ids + [ms] %}{% endif %}
+                          {% endfor %}
+                          {{ (ns.ids | to_json) | from_json }}
+                        wave_live_zen71: >-
+                          {% set ns = namespace(ids=[]) %}
+                          {% for ms in wave_zen71 %}
+                            {% set dead = namespace(is=false) %}
+                            {% for item in sw_info %}
+                              {% if item.mode_select == ms and item.node_status != '' and is_state(item.node_status, 'dead') %}
+                                {% set dead.is = true %}
+                              {% endif %}
+                            {% endfor %}
+                            {% if not dead.is %}{% set ns.ids = ns.ids + [ms] %}{% endif %}
+                          {% endfor %}
+                          {{ (ns.ids | to_json) | from_json }}
+                        any_wave_sbm_sent: "{{ (any_wave_sbm_sent | default(false, true)) or (((wave_live_vzw31 | count) + (wave_live_zen71 | count)) > 0) }}"
                     - repeat:
-                        for_each: "{{ wave_vzw31 }}"
+                        for_each: "{{ wave_live_vzw31 }}"
                         sequence:
                           - action: select.select_option
                             continue_on_error: true
@@ -1298,7 +1419,7 @@ sequence:
                             data:
                               option: Enable
                     - repeat:
-                        for_each: "{{ wave_zen71 }}"
+                        for_each: "{{ wave_live_zen71 }}"
                         sequence:
                           - action: select.select_option
                             continue_on_error: true
@@ -1308,7 +1429,7 @@ sequence:
                               option: Local and Z-Wave control disabled
               - if:
                   - condition: template
-                    value_template: "{{ restore_any_sbm }}"
+                    value_template: "{{ any_wave_sbm_sent | default(false, true) }}"
                 then:
                   # Settle once after the last mode change before verifying.
                   - variables:
@@ -1380,33 +1501,60 @@ sequence:
                               {% set coll.ids = coll.ids + [b] %}
                               {% endfor %}
                               {% endif %}
-                              {% set seen_ids = namespace(done=[]) %}
+                              {% set raw_named = namespace(ids=[]) %}
                               {% for tgt in coll.ids %}
-                              {% if tgt in target_off and tgt not in seen_ids.done %}
-                              {% set seen_ids.done = seen_ids.done + [tgt] %}
-                              {% set st = states[tgt] %}
-                              {% if st is not none %}
-                              {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                              {% else %}
-                              {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                              {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                              {% set raw_named.ids = raw_named.ids + [tgt] %}
                               {% endif %}
-                              {% endif %}
-                              {% if tgt is string and tgt.startswith('light.') %}
-                              {% set gst = states[tgt] %}
-                              {% if gst is not none %}
-                              {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                              {% for m in mem %}
-                              {% if m in target_off and m not in seen_ids.done %}
-                              {% set seen_ids.done = seen_ids.done + [m] %}
-                              {% set mst = states[m] %}
-                              {% if mst is not none %}
-                              {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                              {% else %}
-                              {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                              {% endfor %}
+                              {% set raw_sorted = raw_named.ids | sort | list %}
+                              {% set matched = namespace(id='') %}
+                              {% if (raw_sorted | count) > 0 %}
+                              {% for e in states.light %}
+                              {% if matched.id == '' %}
+                              {% set emem = e.attributes.get('entity_id', []) or [] %}
+                              {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                              {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                              {% set matched.id = e.entity_id %}
                               {% endif %}
                               {% endif %}
                               {% endfor %}
+                              {% endif %}
+                              {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                              {% set done_named = namespace(ids=[]) %}
+                              {% for tgt in named_ids %}
+                              {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                              {% set done_named.ids = done_named.ids + [tgt] %}
+                              {% set mems = namespace(ids=[]) %}
+                              {% if tgt in target_off %}
+                              {% set mems.ids = mems.ids + [tgt] %}
+                              {% endif %}
+                              {% if tgt.startswith('light.') %}
+                              {% set gst = states[tgt] %}
+                              {% if gst is not none %}
+                              {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                              {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                              {% for m in gmem %}
+                              {% if m in target_off and m not in mems.ids %}
+                              {% set mems.ids = mems.ids + [m] %}
+                              {% endif %}
+                              {% endfor %}
+                              {% endif %}
+                              {% endif %}
+                              {% if (mems.ids | count) > 0 %}
+                              {% set tst = states[tgt] %}
+                              {% set tstate = tst.state if tst is not none else 'unknown' %}
+                              {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                              {% set msnaps = namespace(list=[]) %}
+                              {% for m in mems.ids %}
+                              {% set mst = states[m] %}
+                              {% if mst is not none %}
+                              {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                              {% else %}
+                              {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                              {% endif %}
+                              {% endfor %}
+                              {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                               {% endif %}
                               {% endif %}
                               {% endfor %}
@@ -1426,16 +1574,17 @@ sequence:
                               {% else %}
                               {{ (calls | to_json) | from_json }}
                               {% endif %}
-              # D17 retry: read every switch back. A switch whose select
-              # still does not read its SBM option is stuck (a dead node
-              # only decides whether to ping first). Each stuck switch is
-              # pinged through its device's ping button when the node reads
-              # dead, then re-sent (power when not already on, then SBM),
-              # one entity per call, with a settle between the two sends.
+              # Switch retry: read every switch back. A switch whose select
+              # still does not read its SBM option is stuck (switches whose
+              # node reads dead were skipped in the waves and are handled
+              # here). Each stuck switch is pinged through its device's ping
+              # button when the node reads dead, then re-sent (power when not
+              # already on, then SBM if still not SBM after settle), one
+              # entity per call, with a settle between the two sends.
               # Passes repeat on the retry interval until nothing is stuck,
               # the retry budget runs out, or the remaining time would cut
               # the bulb minimum window. Never re-sends a switch that reads
-              # SBM, and never cuts the N1 minimum bulb window.
+              # SBM, and never cuts the minimum bulb window.
               - variables:
                   retry_start: "{{ as_timestamp(now()) }}"
                   retry_pass: 0
@@ -1445,12 +1594,12 @@ sequence:
                     - condition: template
                       value_template: >-
                         {% set stuck = namespace(n=0, min_res=999999.0) %}
-                        {% set base_res = (cfg_retry_interval | int(10)) + (2 * (cfg_settle_ms | int(1000)) / 1000) + (cfg_boot_grace | int(8)) + (bulb_min_eff | int(60)) + (cfg_bulb_round | int(5)) %}
+                        {% set base_res = 2 + (cfg_retry_interval | int(10)) + (2 * (cfg_settle_ms | int(1000)) / 1000) + (cfg_boot_grace | int(8)) + (bulb_min_eff | int(60)) + (cfg_bulb_round | int(5)) %}
                         {% for item in sw_info %}
                           {% if item.model != 'unknown' and not is_state(item.mode_select, item.sbm_option) %}
                             {% set stuck.n = stuck.n + 1 %}
                             {% set c = 1 if states(item.switch) == 'on' else 2 %}
-                            {% set r = base_res + ((zw_call_margin_s | int(45)) * c) %}
+                            {% set r = base_res + ((zw_call_margin_s | int(60)) * c) %}
                             {% if r < stuck.min_res %}{% set stuck.min_res = r %}{% endif %}
                           {% endif %}
                         {% endfor %}
@@ -1533,33 +1682,60 @@ sequence:
                                     {% set coll.ids = coll.ids + [b] %}
                                     {% endfor %}
                                     {% endif %}
-                                    {% set seen_ids = namespace(done=[]) %}
+                                    {% set raw_named = namespace(ids=[]) %}
                                     {% for tgt in coll.ids %}
-                                    {% if tgt in target_off and tgt not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [tgt] %}
-                                    {% set st = states[tgt] %}
-                                    {% if st is not none %}
-                                    {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                    {% set raw_named.ids = raw_named.ids + [tgt] %}
                                     {% endif %}
-                                    {% endif %}
-                                    {% if tgt is string and tgt.startswith('light.') %}
-                                    {% set gst = states[tgt] %}
-                                    {% if gst is not none %}
-                                    {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                    {% for m in mem %}
-                                    {% if m in target_off and m not in seen_ids.done %}
-                                    {% set seen_ids.done = seen_ids.done + [m] %}
-                                    {% set mst = states[m] %}
-                                    {% if mst is not none %}
-                                    {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                                    {% else %}
-                                    {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                                    {% endfor %}
+                                    {% set raw_sorted = raw_named.ids | sort | list %}
+                                    {% set matched = namespace(id='') %}
+                                    {% if (raw_sorted | count) > 0 %}
+                                    {% for e in states.light %}
+                                    {% if matched.id == '' %}
+                                    {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                    {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                    {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                    {% set matched.id = e.entity_id %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
+                                    {% endif %}
+                                    {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                    {% set done_named = namespace(ids=[]) %}
+                                    {% for tgt in named_ids %}
+                                    {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                    {% set done_named.ids = done_named.ids + [tgt] %}
+                                    {% set mems = namespace(ids=[]) %}
+                                    {% if tgt in target_off %}
+                                    {% set mems.ids = mems.ids + [tgt] %}
+                                    {% endif %}
+                                    {% if tgt.startswith('light.') %}
+                                    {% set gst = states[tgt] %}
+                                    {% if gst is not none %}
+                                    {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                    {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                    {% for m in gmem %}
+                                    {% if m in target_off and m not in mems.ids %}
+                                    {% set mems.ids = mems.ids + [m] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% endif %}
+                                    {% endif %}
+                                    {% if (mems.ids | count) > 0 %}
+                                    {% set tst = states[tgt] %}
+                                    {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                    {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                    {% set msnaps = namespace(list=[]) %}
+                                    {% for m in mems.ids %}
+                                    {% set mst = states[m] %}
+                                    {% if mst is not none %}
+                                    {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                    {% else %}
+                                    {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                    {% endif %}
+                                    {% endfor %}
+                                    {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                                     {% endif %}
                                     {% endif %}
                                     {% endfor %}
@@ -1610,30 +1786,25 @@ sequence:
                                   {% endif %}
                                 {% endfor %}
                                 {{ out.v }}
-                              rs_dev: "{% set d = device_id(rs_select) if rs_select != '' else '' %}{{ d if d else '' }}"
                               rs_node: >-
                                 {% set out = namespace(v='') %}
-                                {% if rs_dev != '' %}
-                                  {% for e in device_entities(rs_dev) %}
-                                    {% if e.startswith('sensor.') and e.endswith('_node_status') %}
-                                      {% set out.v = e %}
-                                    {% endif %}
-                                  {% endfor %}
-                                {% endif %}
+                                {% for item in sw_info %}
+                                  {% if item.switch == rs_switch %}
+                                    {% set out.v = item.node_status %}
+                                  {% endif %}
+                                {% endfor %}
                                 {{ out.v }}
                               rs_ping: >-
                                 {% set out = namespace(v='') %}
-                                {% if rs_dev != '' %}
-                                  {% for e in device_entities(rs_dev) %}
-                                    {% if e.startswith('button.') and e.endswith('_ping') %}
-                                      {% set out.v = e %}
-                                    {% endif %}
-                                  {% endfor %}
-                                {% endif %}
+                                {% for item in sw_info %}
+                                  {% if item.switch == rs_switch %}
+                                    {% set out.v = item.ping_button %}
+                                  {% endif %}
+                                {% endfor %}
                                 {{ out.v }}
                               rs_need_ping: "{{ rs_ping != '' and rs_node != '' and states(rs_node) == 'dead' }}"
                               rs_calls: "{{ 1 if states(rs_switch) == 'on' else 2 }}"
-                              rs_reserve: "{{ ((cfg_retry_interval | int(10)) + ((zw_call_margin_s | int(45)) * (rs_calls | int(2))) + (2 * (cfg_settle_ms | int(1000)) / 1000) + (cfg_boot_grace | int(8)) + (bulb_min_eff | int(60)) + (cfg_bulb_round | int(5))) }}"
+                              rs_reserve: "{{ (2 + (cfg_retry_interval | int(10)) + ((zw_call_margin_s | int(60)) * (rs_calls | int(2))) + (2 * (cfg_settle_ms | int(1000)) / 1000) + (cfg_boot_grace | int(8)) + (bulb_min_eff | int(60)) + (cfg_bulb_round | int(5))) }}"
                           - if:
                               - condition: template
                                 value_template: "{{ ((retry_stop | int(0)) == 0) and (((as_timestamp(now()) - run_start) + (rs_reserve | float(0))) < (cfg_post_deadline | int(100))) }}"
@@ -1646,11 +1817,154 @@ sequence:
                                     continue_on_error: true
                                     target:
                                       entity_id: "{{ rs_ping }}"
-                                  # P6(d): the ping wait also waits for the
-                                  # select to leave unavailable/unknown.
-                                  - wait_template: "{{ states(rs_node) != 'dead' and states(rs_select) not in ['unavailable', 'unknown'] }}"
-                                    timeout: "{{ (cfg_retry_interval | int(10)) | float }}"
-                                    continue_on_timeout: true
+                                  # Listening ping wait: exits as soon as
+                                  # node_status leaves dead and select leaves
+                                  # unavailable/unknown, or on timeout.
+                                  - variables:
+                                      listen_end: "{{ as_timestamp(now()) + (cfg_retry_interval | int(10)) }}"
+                                  - repeat:
+                                      while:
+                                        - condition: template
+                                          value_template: >-
+                                            {{ (states(rs_node) == 'dead' or states(rs_select) in ['unavailable', 'unknown']) and (((listen_end | float(0)) - as_timestamp(now())) > 0.05) }}
+                                      sequence:
+                                        - wait_for_trigger:
+                                            - platform: template
+                                              value_template: "{{ states(rs_node) != 'dead' and states(rs_select) not in ['unavailable', 'unknown'] }}"
+                                            - platform: event
+                                              event_type: call_service
+                                              event_data:
+                                                domain: light
+                                                service: turn_on
+                                            - platform: event
+                                              event_type: call_service
+                                              event_data:
+                                                domain: light
+                                                service: toggle
+                                            - platform: event
+                                              event_type: call_service
+                                              event_data:
+                                                domain: homeassistant
+                                                service: turn_on
+                                            - platform: event
+                                              event_type: call_service
+                                              event_data:
+                                                domain: homeassistant
+                                                service: toggle
+                                          timeout: "{{ [((listen_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
+                                          continue_on_timeout: true
+                                        - variables:
+                                            early_calls: >-
+                                              {% set calls = early_calls | default([], true) %}
+                                              {% set trig = wait.trigger | default(none, true) %}
+                                              {% set out = namespace(snaps=[], ctx='', domain='', service='', fired=0.0, key='') %}
+                                              {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                              {% set ectx = trig.event.context %}
+                                              {% if ectx is not none and (ectx.id | default('', true) | string) != '' and ectx.id != context.id and ectx.parent_id != context.id %}
+                                              {% set edata = trig.event.data %}
+                                              {% set ed = edata.domain | default('', true) %}
+                                              {% set es = edata.service | default('', true) %}
+                                              {% if ed in ['light', 'homeassistant'] and es in ['turn_on', 'toggle'] %}
+                                              {% set fired = as_timestamp(trig.event.time_fired) | float(0) %}
+                                              {% set ekey = (ectx.id | string) ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
+                                              {% set dup = namespace(found=false) %}
+                                              {% for e in calls %}
+                                              {% if ((e.ctx | string) ~ '|' ~ (e.domain | string) ~ '|' ~ (e.service | string) ~ '|' ~ ((e.fired | float(0)) | string)) == ekey %}
+                                              {% set dup.found = true %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% if not dup.found and ekey not in (processed_ctx | default([], true)) %}
+                                              {% set sd = edata.service_data | default({}, true) %}
+                                              {% set ents = sd.get('entity_id') or [] %}
+                                              {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                              {% set aids = sd.get('area_id') or [] %}
+                                              {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                              {% set dids = sd.get('device_id') or [] %}
+                                              {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                              {% set lids = sd.get('label_id') or [] %}
+                                              {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                              {% set coll = namespace(ids=(ents | list)) %}
+                                              {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                              {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                              {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                              {% if 'all' in ents %}
+                                              {% for b in target_off %}
+                                              {% set coll.ids = coll.ids + [b] %}
+                                              {% endfor %}
+                                              {% endif %}
+                                              {% set raw_named = namespace(ids=[]) %}
+                                              {% for tgt in coll.ids %}
+                                              {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                              {% set raw_named.ids = raw_named.ids + [tgt] %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% set raw_sorted = raw_named.ids | sort | list %}
+                                              {% set matched = namespace(id='') %}
+                                              {% if (raw_sorted | count) > 0 %}
+                                              {% for e in states.light %}
+                                              {% if matched.id == '' %}
+                                              {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                              {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                              {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                              {% set matched.id = e.entity_id %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% endif %}
+                                              {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                              {% set done_named = namespace(ids=[]) %}
+                                              {% for tgt in named_ids %}
+                                              {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                              {% set done_named.ids = done_named.ids + [tgt] %}
+                                              {% set mems = namespace(ids=[]) %}
+                                              {% if tgt in target_off %}
+                                              {% set mems.ids = mems.ids + [tgt] %}
+                                              {% endif %}
+                                              {% if tgt.startswith('light.') %}
+                                              {% set gst = states[tgt] %}
+                                              {% if gst is not none %}
+                                              {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                              {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                              {% for m in gmem %}
+                                              {% if m in target_off and m not in mems.ids %}
+                                              {% set mems.ids = mems.ids + [m] %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% if (mems.ids | count) > 0 %}
+                                              {% set tst = states[tgt] %}
+                                              {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                              {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                              {% set msnaps = namespace(list=[]) %}
+                                              {% for m in mems.ids %}
+                                              {% set mst = states[m] %}
+                                              {% if mst is not none %}
+                                              {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                              {% else %}
+                                              {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% if (out.snaps | count) > 0 %}
+                                              {% set out.ctx = ectx.id | string %}
+                                              {% set out.domain = ed | string %}
+                                              {% set out.service = es | string %}
+                                              {% set out.fired = fired %}
+                                              {% set out.key = ekey %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% if out.key != '' %}
+                                              {{ ((calls + [dict(ctx=out.ctx, domain=out.domain, service=out.service, fired=out.fired, snaps=out.snaps)]) | to_json) | from_json }}
+                                              {% else %}
+                                              {{ (calls | to_json) | from_json }}
+                                              {% endif %}
                               - variables:
                                   rs_send_ok: "{{ (not is_state(rs_select, rs_sbm)) and not (rs_node != '' and states(rs_node) == 'dead') }}"
                               - if:
@@ -1735,33 +2049,60 @@ sequence:
                                               {% set coll.ids = coll.ids + [b] %}
                                               {% endfor %}
                                               {% endif %}
-                                              {% set seen_ids = namespace(done=[]) %}
+                                              {% set raw_named = namespace(ids=[]) %}
                                               {% for tgt in coll.ids %}
-                                              {% if tgt in target_off and tgt not in seen_ids.done %}
-                                              {% set seen_ids.done = seen_ids.done + [tgt] %}
-                                              {% set st = states[tgt] %}
-                                              {% if st is not none %}
-                                              {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                                              {% else %}
-                                              {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                                              {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                              {% set raw_named.ids = raw_named.ids + [tgt] %}
                                               {% endif %}
-                                              {% endif %}
-                                              {% if tgt is string and tgt.startswith('light.') %}
-                                              {% set gst = states[tgt] %}
-                                              {% if gst is not none %}
-                                              {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                              {% for m in mem %}
-                                              {% if m in target_off and m not in seen_ids.done %}
-                                              {% set seen_ids.done = seen_ids.done + [m] %}
-                                              {% set mst = states[m] %}
-                                              {% if mst is not none %}
-                                              {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                                              {% else %}
-                                              {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                                              {% endfor %}
+                                              {% set raw_sorted = raw_named.ids | sort | list %}
+                                              {% set matched = namespace(id='') %}
+                                              {% if (raw_sorted | count) > 0 %}
+                                              {% for e in states.light %}
+                                              {% if matched.id == '' %}
+                                              {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                              {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                              {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                              {% set matched.id = e.entity_id %}
                                               {% endif %}
                                               {% endif %}
                                               {% endfor %}
+                                              {% endif %}
+                                              {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                              {% set done_named = namespace(ids=[]) %}
+                                              {% for tgt in named_ids %}
+                                              {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                              {% set done_named.ids = done_named.ids + [tgt] %}
+                                              {% set mems = namespace(ids=[]) %}
+                                              {% if tgt in target_off %}
+                                              {% set mems.ids = mems.ids + [tgt] %}
+                                              {% endif %}
+                                              {% if tgt.startswith('light.') %}
+                                              {% set gst = states[tgt] %}
+                                              {% if gst is not none %}
+                                              {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                              {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                              {% for m in gmem %}
+                                              {% if m in target_off and m not in mems.ids %}
+                                              {% set mems.ids = mems.ids + [m] %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% endif %}
+                                              {% endif %}
+                                              {% if (mems.ids | count) > 0 %}
+                                              {% set tst = states[tgt] %}
+                                              {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                              {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                              {% set msnaps = namespace(list=[]) %}
+                                              {% for m in mems.ids %}
+                                              {% set mst = states[m] %}
+                                              {% if mst is not none %}
+                                              {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                              {% else %}
+                                              {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                              {% endif %}
+                                              {% endfor %}
+                                              {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                                               {% endif %}
                                               {% endif %}
                                               {% endfor %}
@@ -1781,128 +2122,159 @@ sequence:
                                               {% else %}
                                               {{ (calls | to_json) | from_json }}
                                               {% endif %}
-                                  - action: select.select_option
-                                    continue_on_error: true
-                                    target:
-                                      entity_id: "{{ rs_select }}"
-                                    data:
-                                      option: "{{ rs_sbm }}"
-                                  # RS-SETTLE-B: listening settle after select.
-                                  - variables:
-                                      listen_end: "{{ as_timestamp(now()) + ((cfg_settle_ms | int(1000)) / 1000) }}"
-                                  - repeat:
-                                      while:
-                                        - condition: template
-                                          value_template: "{{ ((listen_end | float(0)) - as_timestamp(now())) > 0.05 }}"
-                                      sequence:
-                                        - wait_for_trigger:
-                                            - platform: event
-                                              event_type: call_service
-                                              event_data:
-                                                domain: light
-                                                service: turn_on
-                                            - platform: event
-                                              event_type: call_service
-                                              event_data:
-                                                domain: light
-                                                service: toggle
-                                            - platform: event
-                                              event_type: call_service
-                                              event_data:
-                                                domain: homeassistant
-                                                service: turn_on
-                                            - platform: event
-                                              event_type: call_service
-                                              event_data:
-                                                domain: homeassistant
-                                                service: toggle
-                                          timeout: "{{ [((listen_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
-                                          continue_on_timeout: true
-                                        - variables:
-                                            early_calls: >-
-                                              {% set calls = early_calls | default([], true) %}
-                                              {% set trig = wait.trigger | default(none, true) %}
-                                              {% set out = namespace(snaps=[], ctx='', domain='', service='', fired=0.0, key='') %}
-                                              {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
-                                              {% set ectx = trig.event.context %}
-                                              {% if ectx is not none and (ectx.id | default('', true) | string) != '' and ectx.id != context.id and ectx.parent_id != context.id %}
-                                              {% set edata = trig.event.data %}
-                                              {% set ed = edata.domain | default('', true) %}
-                                              {% set es = edata.service | default('', true) %}
-                                              {% if ed in ['light', 'homeassistant'] and es in ['turn_on', 'toggle'] %}
-                                              {% set fired = as_timestamp(trig.event.time_fired) | float(0) %}
-                                              {% set ekey = (ectx.id | string) ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
-                                              {% set dup = namespace(found=false) %}
-                                              {% for e in calls %}
-                                              {% if ((e.ctx | string) ~ '|' ~ (e.domain | string) ~ '|' ~ (e.service | string) ~ '|' ~ ((e.fired | float(0)) | string)) == ekey %}
-                                              {% set dup.found = true %}
-                                              {% endif %}
-                                              {% endfor %}
-                                              {% if not dup.found and ekey not in (processed_ctx | default([], true)) %}
-                                              {% set sd = edata.service_data | default({}, true) %}
-                                              {% set ents = sd.get('entity_id') or [] %}
-                                              {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                                              {% set aids = sd.get('area_id') or [] %}
-                                              {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                                              {% set dids = sd.get('device_id') or [] %}
-                                              {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                                              {% set lids = sd.get('label_id') or [] %}
-                                              {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                                              {% set coll = namespace(ids=(ents | list)) %}
-                                              {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                                              {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                                              {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                                              {% if 'all' in ents %}
-                                              {% for b in target_off %}
-                                              {% set coll.ids = coll.ids + [b] %}
-                                              {% endfor %}
-                                              {% endif %}
-                                              {% set seen_ids = namespace(done=[]) %}
-                                              {% for tgt in coll.ids %}
-                                              {% if tgt in target_off and tgt not in seen_ids.done %}
-                                              {% set seen_ids.done = seen_ids.done + [tgt] %}
-                                              {% set st = states[tgt] %}
-                                              {% if st is not none %}
-                                              {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                                              {% else %}
-                                              {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% if tgt is string and tgt.startswith('light.') %}
-                                              {% set gst = states[tgt] %}
-                                              {% if gst is not none %}
-                                              {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                              {% for m in mem %}
-                                              {% if m in target_off and m not in seen_ids.done %}
-                                              {% set seen_ids.done = seen_ids.done + [m] %}
-                                              {% set mst = states[m] %}
-                                              {% if mst is not none %}
-                                              {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                                              {% else %}
-                                              {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% endfor %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% endfor %}
-                                              {% if (out.snaps | count) > 0 %}
-                                              {% set out.ctx = ectx.id | string %}
-                                              {% set out.domain = ed | string %}
-                                              {% set out.service = es | string %}
-                                              {% set out.fired = fired %}
-                                              {% set out.key = ekey %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% endif %}
-                                              {% if out.key != '' %}
-                                              {{ ((calls + [dict(ctx=out.ctx, domain=out.domain, service=out.service, fired=out.fired, snaps=out.snaps)]) | to_json) | from_json }}
-                                              {% else %}
-                                              {{ (calls | to_json) | from_json }}
-                                              {% endif %}
+                                  - if:
+                                      - condition: template
+                                        value_template: "{{ not is_state(rs_select, rs_sbm) }}"
+                                    then:
+                                      - action: select.select_option
+                                        continue_on_error: true
+                                        target:
+                                          entity_id: "{{ rs_select }}"
+                                        data:
+                                          option: "{{ rs_sbm }}"
+                                      # RS-SETTLE-B: listening settle after select.
+                                      - variables:
+                                          listen_end: "{{ as_timestamp(now()) + ((cfg_settle_ms | int(1000)) / 1000) }}"
+                                      - repeat:
+                                          while:
+                                            - condition: template
+                                              value_template: "{{ ((listen_end | float(0)) - as_timestamp(now())) > 0.05 }}"
+                                          sequence:
+                                            - wait_for_trigger:
+                                                - platform: event
+                                                  event_type: call_service
+                                                  event_data:
+                                                    domain: light
+                                                    service: turn_on
+                                                - platform: event
+                                                  event_type: call_service
+                                                  event_data:
+                                                    domain: light
+                                                    service: toggle
+                                                - platform: event
+                                                  event_type: call_service
+                                                  event_data:
+                                                    domain: homeassistant
+                                                    service: turn_on
+                                                - platform: event
+                                                  event_type: call_service
+                                                  event_data:
+                                                    domain: homeassistant
+                                                    service: toggle
+                                              timeout: "{{ [((listen_end | float(0)) - as_timestamp(now())), 0.001] | max }}"
+                                              continue_on_timeout: true
+                                            - variables:
+                                                early_calls: >-
+                                                  {% set calls = early_calls | default([], true) %}
+                                                  {% set trig = wait.trigger | default(none, true) %}
+                                                  {% set out = namespace(snaps=[], ctx='', domain='', service='', fired=0.0, key='') %}
+                                                  {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
+                                                  {% set ectx = trig.event.context %}
+                                                  {% if ectx is not none and (ectx.id | default('', true) | string) != '' and ectx.id != context.id and ectx.parent_id != context.id %}
+                                                  {% set edata = trig.event.data %}
+                                                  {% set ed = edata.domain | default('', true) %}
+                                                  {% set es = edata.service | default('', true) %}
+                                                  {% if ed in ['light', 'homeassistant'] and es in ['turn_on', 'toggle'] %}
+                                                  {% set fired = as_timestamp(trig.event.time_fired) | float(0) %}
+                                                  {% set ekey = (ectx.id | string) ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
+                                                  {% set dup = namespace(found=false) %}
+                                                  {% for e in calls %}
+                                                  {% if ((e.ctx | string) ~ '|' ~ (e.domain | string) ~ '|' ~ (e.service | string) ~ '|' ~ ((e.fired | float(0)) | string)) == ekey %}
+                                                  {% set dup.found = true %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% if not dup.found and ekey not in (processed_ctx | default([], true)) %}
+                                                  {% set sd = edata.service_data | default({}, true) %}
+                                                  {% set ents = sd.get('entity_id') or [] %}
+                                                  {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                                  {% set aids = sd.get('area_id') or [] %}
+                                                  {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                                  {% set dids = sd.get('device_id') or [] %}
+                                                  {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                                  {% set lids = sd.get('label_id') or [] %}
+                                                  {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                                  {% set coll = namespace(ids=(ents | list)) %}
+                                                  {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                                  {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                                  {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                                  {% if 'all' in ents %}
+                                                  {% for b in target_off %}
+                                                  {% set coll.ids = coll.ids + [b] %}
+                                                  {% endfor %}
+                                                  {% endif %}
+                                                  {% set raw_named = namespace(ids=[]) %}
+                                                  {% for tgt in coll.ids %}
+                                                  {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                                  {% set raw_named.ids = raw_named.ids + [tgt] %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% set raw_sorted = raw_named.ids | sort | list %}
+                                                  {% set matched = namespace(id='') %}
+                                                  {% if (raw_sorted | count) > 0 %}
+                                                  {% for e in states.light %}
+                                                  {% if matched.id == '' %}
+                                                  {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                                  {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                                  {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                                  {% set matched.id = e.entity_id %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% endif %}
+                                                  {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                                  {% set done_named = namespace(ids=[]) %}
+                                                  {% for tgt in named_ids %}
+                                                  {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                                  {% set done_named.ids = done_named.ids + [tgt] %}
+                                                  {% set mems = namespace(ids=[]) %}
+                                                  {% if tgt in target_off %}
+                                                  {% set mems.ids = mems.ids + [tgt] %}
+                                                  {% endif %}
+                                                  {% if tgt.startswith('light.') %}
+                                                  {% set gst = states[tgt] %}
+                                                  {% if gst is not none %}
+                                                  {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                                                  {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                                  {% for m in gmem %}
+                                                  {% if m in target_off and m not in mems.ids %}
+                                                  {% set mems.ids = mems.ids + [m] %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% if (mems.ids | count) > 0 %}
+                                                  {% set tst = states[tgt] %}
+                                                  {% set tstate = tst.state if tst is not none else 'unknown' %}
+                                                  {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                                  {% set msnaps = namespace(list=[]) %}
+                                                  {% for m in mems.ids %}
+                                                  {% set mst = states[m] %}
+                                                  {% if mst is not none %}
+                                                  {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                                                  {% else %}
+                                                  {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% endfor %}
+                                                  {% if (out.snaps | count) > 0 %}
+                                                  {% set out.ctx = ectx.id | string %}
+                                                  {% set out.domain = ed | string %}
+                                                  {% set out.service = es | string %}
+                                                  {% set out.fired = fired %}
+                                                  {% set out.key = ekey %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% endif %}
+                                                  {% if out.key != '' %}
+                                                  {{ ((calls + [dict(ctx=out.ctx, domain=out.domain, service=out.service, fired=out.fired, snaps=out.snaps)]) | to_json) | from_json }}
+                                                  {% else %}
+                                                  {{ (calls | to_json) | from_json }}
+                                                  {% endif %}
                             else:
                               - variables:
                                   retry_stop: 1
@@ -2032,33 +2404,60 @@ sequence:
                               {% set coll.ids = coll.ids + [b] %}
                               {% endfor %}
                               {% endif %}
-                              {% set seen_ids = namespace(done=[]) %}
+                              {% set raw_named = namespace(ids=[]) %}
                               {% for tgt in coll.ids %}
-                              {% if tgt in target_off and tgt not in seen_ids.done %}
-                              {% set seen_ids.done = seen_ids.done + [tgt] %}
-                              {% set st = states[tgt] %}
-                              {% if st is not none %}
-                              {% set out.snaps = out.snaps + [[tgt, st.state, as_timestamp(st.last_changed) | float(0)]] %}
-                              {% else %}
-                              {% set out.snaps = out.snaps + [[tgt, 'unknown', 0.0]] %}
+                              {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                              {% set raw_named.ids = raw_named.ids + [tgt] %}
                               {% endif %}
-                              {% endif %}
-                              {% if tgt is string and tgt.startswith('light.') %}
-                              {% set gst = states[tgt] %}
-                              {% if gst is not none %}
-                              {% set mem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
-                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                              {% for m in mem %}
-                              {% if m in target_off and m not in seen_ids.done %}
-                              {% set seen_ids.done = seen_ids.done + [m] %}
-                              {% set mst = states[m] %}
-                              {% if mst is not none %}
-                              {% set out.snaps = out.snaps + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
-                              {% else %}
-                              {% set out.snaps = out.snaps + [[m, 'unknown', 0.0]] %}
+                              {% endfor %}
+                              {% set raw_sorted = raw_named.ids | sort | list %}
+                              {% set matched = namespace(id='') %}
+                              {% if (raw_sorted | count) > 0 %}
+                              {% for e in states.light %}
+                              {% if matched.id == '' %}
+                              {% set emem = e.attributes.get('entity_id', []) or [] %}
+                              {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                              {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                              {% set matched.id = e.entity_id %}
                               {% endif %}
                               {% endif %}
                               {% endfor %}
+                              {% endif %}
+                              {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                              {% set done_named = namespace(ids=[]) %}
+                              {% for tgt in named_ids %}
+                              {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                              {% set done_named.ids = done_named.ids + [tgt] %}
+                              {% set mems = namespace(ids=[]) %}
+                              {% if tgt in target_off %}
+                              {% set mems.ids = mems.ids + [tgt] %}
+                              {% endif %}
+                              {% if tgt.startswith('light.') %}
+                              {% set gst = states[tgt] %}
+                              {% if gst is not none %}
+                              {% set gmem = (gst.attributes.get('group_entities', []) or []) + (gst.attributes.get('entity_id', []) or []) %}
+                              {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                              {% for m in gmem %}
+                              {% if m in target_off and m not in mems.ids %}
+                              {% set mems.ids = mems.ids + [m] %}
+                              {% endif %}
+                              {% endfor %}
+                              {% endif %}
+                              {% endif %}
+                              {% if (mems.ids | count) > 0 %}
+                              {% set tst = states[tgt] %}
+                              {% set tstate = tst.state if tst is not none else 'unknown' %}
+                              {% set tlct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                              {% set msnaps = namespace(list=[]) %}
+                              {% for m in mems.ids %}
+                              {% set mst = states[m] %}
+                              {% if mst is not none %}
+                              {% set msnaps.list = msnaps.list + [[m, mst.state, as_timestamp(mst.last_changed) | float(0)]] %}
+                              {% else %}
+                              {% set msnaps.list = msnaps.list + [[m, 'unknown', 0.0]] %}
+                              {% endif %}
+                              {% endfor %}
+                              {% set out.snaps = out.snaps + [dict(entity=tgt, state=tstate, lct=tlct, members=msnaps.list)] %}
                               {% endif %}
                               {% endif %}
                               {% endfor %}
@@ -2099,49 +2498,100 @@ sequence:
                   deliberate_seen: []
               # Classify the calls heard during the waves, the retry and
               # the grace (early_calls, with capture-time snapshots) with
-              # the D18(a) rules before the first round, and seed
+              # the deliberate-turn-on rules before the first round, and seed
               # processed_ctx from them so the round merges never classify
               # one twice. A call that turned a bulb on marks it
-              # deliberate; a call that only reaffirmed an already-on bulb
-              # (or changed nothing on it) lands its context in
-              # reaffirm_ctx, which the state-context paths ignore.
+              # deliberate; a call that only reaffirmed an already-on entity
+              # or bulb lands its context in reaffirm_ctx (or ctx|bulb pairs
+              # in reaffirm_pairs for mixed calls), which the state-context
+              # paths ignore.
               - variables:
                   early_fold: >-
                     {% set seen = deliberate_seen | default([], true) %}
                     {% set reaf = reaffirm_ctx | default([], true) %}
+                    {% set rpairs = reaffirm_pairs | default([], true) %}
                     {% set proc = processed_ctx | default([], true) %}
-                    {% set ns = namespace(add=[], rc=[], pc=[]) %}
+                    {% set ns = namespace(add=[], rc=[], rp=[], pc=[]) %}
                     {% for ev in (early_calls | default([], true)) %}
-                      {% set ekey = (ev.ctx | string) ~ '|' ~ (ev.domain | string) ~ '|' ~ (ev.service | string) ~ '|' ~ (((ev.fired | float(0))) | string) %}
+                      {% set cid = ev.ctx | string %}
+                      {% set ekey = cid ~ '|' ~ (ev.domain | string) ~ '|' ~ (ev.service | string) ~ '|' ~ (((ev.fired | float(0))) | string) %}
                       {% if ekey not in proc and ekey not in ns.pc %}
-                        {% set found = namespace(any=false) %}
-                        {% for snap in (ev.snaps | default([], true)) %}
-                          {% set m = snap[0] %}
-                          {% set stt = snap[1] | default('unknown', true) %}
-                          {% set lct = snap[2] | float(0) %}
+                        {% set skip_ctx = (ev.service == 'turn_on') and ((cid in reaf) or (cid in ns.rc)) %}
+                        {% if not skip_ctx %}
                           {% set fired = ev.fired | float(0) %}
-                          {% if m in target_off and m not in seen and m not in ns.add %}
-                            {% if ev.service == 'toggle' %}
-                              {% if (stt == 'on' and lct >= fired) or (stt == 'off' and lct < fired) %}
-                                {% set ns.add = ns.add + [m] %}
-                                {% set found.any = true %}
+                          {% set hits = namespace(any=false) %}
+                          {% set reaf_mems = namespace(ids=[]) %}
+                          {% set ctx_has_pair = namespace(found=false) %}
+                          {% set prefix = cid ~ '|' %}
+                          {% for p in (rpairs + ns.rp) %}
+                            {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
+                          {% endfor %}
+                          {% for item in (ev.snaps | default([], true)) %}
+                            {% set est = item.state | default('unknown', true) %}
+                            {% set elct = item.lct | float(0) %}
+                            {% if est == 'on' and elct < fired %}
+                              {% if ev.service == 'turn_on' %}
+                                {% for ms in (item.members | default([], true)) %}
+                                  {% set m = ms[0] %}
+                                  {% if m in target_off and m not in reaf_mems.ids %}
+                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                  {% endif %}
+                                {% endfor %}
                               {% endif %}
-                            {% elif ev.service == 'turn_on' %}
-                              {% if stt == 'off' or (stt == 'on' and lct >= fired) %}
-                                {% set ns.add = ns.add + [m] %}
-                                {% set found.any = true %}
+                            {% else %}
+                              {% for ms in (item.members | default([], true)) %}
+                                {% set m = ms[0] %}
+                                {% set stt = ms[1] | default('unknown', true) %}
+                                {% set lct = ms[2] | float(0) %}
+                                {% if m in target_off %}
+                                  {% set pair = cid ~ '|' ~ m %}
+                                  {% set is_reaf_pair = (ev.service == 'turn_on') and ((pair in rpairs) or (pair in ns.rp)) %}
+                                  {% if ev.service == 'toggle' %}
+                                    {% if (stt == 'on' and lct >= fired) or (stt == 'off' and lct < fired) %}
+                                      {% if m not in seen and m not in ns.add %}
+                                        {% set ns.add = ns.add + [m] %}
+                                      {% endif %}
+                                      {% set hits.any = true %}
+                                    {% endif %}
+                                  {% elif ev.service == 'turn_on' and not is_reaf_pair %}
+                                    {% if stt == 'off' or (stt == 'on' and lct >= fired) %}
+                                      {% if m not in seen and m not in ns.add %}
+                                        {% set ns.add = ns.add + [m] %}
+                                      {% endif %}
+                                      {% set hits.any = true %}
+                                    {% elif stt == 'on' and lct < fired %}
+                                      {% if m not in reaf_mems.ids %}
+                                        {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
+                            {% endif %}
+                          {% endfor %}
+                          {% if ev.service == 'turn_on' %}
+                            {% if not hits.any and not ctx_has_pair.found %}
+                              {% if cid not in reaf and cid not in ns.rc %}
+                                {% set ns.rc = ns.rc + [cid] %}
                               {% endif %}
+                            {% else %}
+                              {% for rm in reaf_mems.ids %}
+                                {% if rm not in seen and rm not in ns.add %}
+                                  {% set pair = cid ~ '|' ~ rm %}
+                                  {% if pair not in rpairs and pair not in ns.rp %}
+                                    {% set ns.rp = ns.rp + [pair] %}
+                                  {% endif %}
+                                {% endif %}
+                              {% endfor %}
                             {% endif %}
                           {% endif %}
-                        {% endfor %}
-                        {% if ev.service == 'turn_on' and not found.any and (ev.ctx | string) not in reaf and (ev.ctx | string) not in ns.rc %}
-                          {% set ns.rc = ns.rc + [ev.ctx | string] %}
                         {% endif %}
                         {% set ns.pc = ns.pc + [ekey] %}
                       {% endif %}
                     {% endfor %}
-                    {{ (dict(add=ns.add, rc=ns.rc, pc=ns.pc) | to_json) | from_json }}
+                    {{ (dict(add=ns.add, rc=ns.rc, rp=ns.rp, pc=ns.pc) | to_json) | from_json }}
                   reaffirm_ctx: "{{ (((reaffirm_ctx | default([], true)) + (early_fold.rc | default([], true))) | unique | list | to_json) | from_json }}"
+                  reaffirm_pairs: "{{ (((reaffirm_pairs | default([], true)) + (early_fold.rp | default([], true))) | unique | list | to_json) | from_json }}"
                   processed_ctx: "{{ (((processed_ctx | default([], true)) + (early_fold.pc | default([], true))) | unique | list | to_json) | from_json }}"
                   deliberate_seen: "{{ (((deliberate_seen | default([], true)) + (early_fold.add | default([], true))) | unique | list | to_json) | from_json }}"
               - repeat:
@@ -2169,8 +2619,9 @@ sequence:
                         heard: >-
                           {% set seen = deliberate_seen | default([], true) %}
                           {% set reaf = reaffirm_ctx | default([], true) %}
+                          {% set rpairs = reaffirm_pairs | default([], true) %}
                           {% set proc = processed_ctx | default([], true) %}
-                          {% set ns = namespace(add=[], rc=[], pc=[]) %}
+                          {% set ns = namespace(add=[], rc=[], rp=[], pc=[]) %}
                           {% set trig = wait.trigger | default(none, true) %}
                           {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
                             {% set ectx = trig.event.context %}
@@ -2181,79 +2632,147 @@ sequence:
                             {% set cid = (ectx.id | default('', true) | string) if ectx is not none else '' %}
                             {% set ekey = cid ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
                             {% if ectx is not none and cid != '' and ectx.id != context.id and ectx.parent_id != context.id and ekey not in proc %}
-                              {% set sd = edata.service_data | default({}, true) %}
-                              {% set ents = sd.get('entity_id') or [] %}
-                              {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                              {% set aids = sd.get('area_id') or [] %}
-                              {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                              {% set dids = sd.get('device_id') or [] %}
-                              {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                              {% set lids = sd.get('label_id') or [] %}
-                              {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                              {% set coll = namespace(ids=(ents | list)) %}
-                              {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                              {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                              {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                              {% if 'all' in ents %}
-                                {% for b in target_off %}
-                                  {% set coll.ids = coll.ids + [b] %}
-                                {% endfor %}
-                              {% endif %}
-                              {% set hits = namespace(any=false) %}
-                              {% set done = namespace(ids=[]) %}
-                              {% for tgt in coll.ids %}
-                                {% if tgt in target_off and tgt not in seen and tgt not in ns.add and tgt not in done.ids %}
-                                  {% set done.ids = done.ids + [tgt] %}
-                                  {% set so = states[tgt] %}
-                                  {% set sst = so.state if so is not none else 'unknown' %}
-                                  {% set sct = as_timestamp(so.last_changed) | float(0) if so is not none else 0.0 %}
-                                  {% if es == 'toggle' and ((sst == 'on' and sct >= fired) or (sst == 'off' and sct < fired)) %}
-                                    {% set ns.add = ns.add + [tgt] %}
-                                    {% set hits.any = true %}
-                                  {% elif es == 'turn_on' and (sst == 'off' or (sst == 'on' and sct >= fired)) %}
-                                    {% set ns.add = ns.add + [tgt] %}
-                                    {% set hits.any = true %}
-                                  {% endif %}
+                              {% if not (es == 'turn_on' and cid in reaf) %}
+                                {% set sd = edata.service_data | default({}, true) %}
+                                {% set ents = sd.get('entity_id') or [] %}
+                                {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                {% set aids = sd.get('area_id') or [] %}
+                                {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                {% set dids = sd.get('device_id') or [] %}
+                                {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                {% set lids = sd.get('label_id') or [] %}
+                                {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                {% set coll = namespace(ids=(ents | list)) %}
+                                {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                {% if 'all' in ents %}
+                                  {% for b in target_off %}
+                                    {% set coll.ids = coll.ids + [b] %}
+                                  {% endfor %}
                                 {% endif %}
-                                {% if tgt is string and tgt.startswith('light.') %}
-                                  {% set st = states[tgt] %}
-                                  {% if st is not none %}
-                                    {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                                    {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                    {% for m in mem %}
-                                      {% if m in target_off and m not in seen and m not in ns.add and m not in done.ids %}
-                                        {% set done.ids = done.ids + [m] %}
-                                        {% set mo = states[m] %}
-                                        {% set mst = mo.state if mo is not none else 'unknown' %}
-                                        {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                        {% if es == 'toggle' and ((mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired)) %}
-                                          {% set ns.add = ns.add + [m] %}
-                                          {% set hits.any = true %}
-                                        {% elif es == 'turn_on' and (mst == 'off' or (mst == 'on' and mct >= fired)) %}
-                                          {% set ns.add = ns.add + [m] %}
-                                          {% set hits.any = true %}
+                                {% set hits = namespace(any=false) %}
+                                {% set reaf_mems = namespace(ids=[]) %}
+                                {% set ctx_has_pair = namespace(found=false) %}
+                                {% set prefix = cid ~ '|' %}
+                                {% for p in rpairs %}
+                                  {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
+                                {% endfor %}
+                                {% set raw_named = namespace(ids=[]) %}
+                                {% for tgt in coll.ids %}
+                                  {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                    {% set raw_named.ids = raw_named.ids + [tgt] %}
+                                  {% endif %}
+                                {% endfor %}
+                                {% set raw_sorted = raw_named.ids | sort | list %}
+                                {% set matched = namespace(id='') %}
+                                {% if (raw_sorted | count) > 0 %}
+                                  {% for e in states.light %}
+                                    {% if matched.id == '' %}
+                                      {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                      {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                      {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                        {% set matched.id = e.entity_id %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endfor %}
+                                {% endif %}
+                                {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                {% set done_named = namespace(ids=[]) %}
+                                {% for tgt in named_ids %}
+                                  {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                    {% set done_named.ids = done_named.ids + [tgt] %}
+                                    {% set mems = namespace(ids=[]) %}
+                                    {% if tgt in target_off %}
+                                      {% set mems.ids = mems.ids + [tgt] %}
+                                    {% endif %}
+                                    {% if tgt.startswith('light.') %}
+                                      {% set st = states[tgt] %}
+                                      {% if st is not none %}
+                                        {% set gmem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                        {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                        {% for m in gmem %}
+                                          {% if m in target_off and m not in mems.ids %}
+                                            {% set mems.ids = mems.ids + [m] %}
+                                          {% endif %}
+                                        {% endfor %}
+                                      {% endif %}
+                                    {% endif %}
+                                    {% if (mems.ids | count) > 0 %}
+                                      {% set tst = states[tgt] %}
+                                      {% set est = tst.state if tst is not none else 'unknown' %}
+                                      {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                      {% if est == 'on' and elct < fired %}
+                                        {% if es == 'turn_on' %}
+                                          {% for m in mems.ids %}
+                                            {% if m not in reaf_mems.ids %}
+                                              {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                            {% endif %}
+                                          {% endfor %}
+                                        {% endif %}
+                                      {% else %}
+                                        {% for m in mems.ids %}
+                                          {% set pair = cid ~ '|' ~ m %}
+                                          {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                          {% set mo = states[m] %}
+                                          {% set mst = mo.state if mo is not none else 'unknown' %}
+                                          {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                          {% if es == 'toggle' %}
+                                            {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                              {% if m not in seen and m not in ns.add %}
+                                                {% set ns.add = ns.add + [m] %}
+                                              {% endif %}
+                                              {% set hits.any = true %}
+                                            {% endif %}
+                                          {% elif es == 'turn_on' and not is_reaf_pair %}
+                                            {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                              {% if m not in seen and m not in ns.add %}
+                                                {% set ns.add = ns.add + [m] %}
+                                              {% endif %}
+                                              {% set hits.any = true %}
+                                            {% elif mst == 'on' and mct < fired %}
+                                              {% if m not in reaf_mems.ids %}
+                                                {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                              {% endif %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endfor %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endif %}
+                                {% endfor %}
+                                {% if es == 'turn_on' %}
+                                  {% if not hits.any and not ctx_has_pair.found %}
+                                    {% if cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                                  {% else %}
+                                    {% for rm in reaf_mems.ids %}
+                                      {% if rm not in seen and rm not in ns.add %}
+                                        {% set pair = cid ~ '|' ~ rm %}
+                                        {% if pair not in rpairs and pair not in ns.rp %}
+                                          {% set ns.rp = ns.rp + [pair] %}
                                         {% endif %}
                                       {% endif %}
                                     {% endfor %}
                                   {% endif %}
                                 {% endif %}
-                              {% endfor %}
-                              {% if es == 'turn_on' and not hits.any and cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                              {% endif %}
                               {% set ns.pc = ns.pc + [ekey] %}
                             {% endif %}
                           {% endif %}
-                          {{ (dict(add=ns.add, rc=ns.rc, pc=ns.pc) | to_json) | from_json }}
+                          {{ (dict(add=ns.add, rc=ns.rc, rp=ns.rp, pc=ns.pc) | to_json) | from_json }}
                         reaffirm_ctx: "{{ (((reaffirm_ctx | default([], true)) + (heard.rc | default([], true))) | unique | list | to_json) | from_json }}"
+                        reaffirm_pairs: "{{ (((reaffirm_pairs | default([], true)) + (heard.rp | default([], true))) | unique | list | to_json) | from_json }}"
                         processed_ctx: "{{ (((processed_ctx | default([], true)) + (heard.pc | default([], true))) | unique | list | to_json) | from_json }}"
                         deliberate_seen: >-
                           {% set seen = (deliberate_seen | default([], true)) + (heard.add | default([], true)) %}
                           {% set reaf = reaffirm_ctx | default([], true) %}
+                          {% set rpairs = reaffirm_pairs | default([], true) %}
                           {% set ns = namespace(add=[]) %}
                           {% for b in target_off %}
                             {% if b not in seen and states(b) == 'on' %}
                               {% set c = states[b].context %}
                               {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                {% if (c.id | string) not in reaf and (c.parent_id or c.user_id) %}
+                                {% if (c.id | string) not in reaf and ((c.id | string) ~ '|' ~ b) not in rpairs and (c.parent_id or c.user_id) %}
                                   {% set ns.add = ns.add + [b] %}
                                 {% else %}
                                   {% for e in states.light %}
@@ -2261,7 +2780,7 @@ sequence:
                                     {% if mem is string %}{% set mem = [mem] %}{% endif %}
                                     {% if b in mem and e.state == 'on' %}
                                       {% set g = e.context %}
-                                      {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and (g.parent_id or g.user_id) %}
+                                      {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and ((g.id | string) ~ '|' ~ b) not in rpairs and (g.parent_id or g.user_id) %}
                                         {% set ns.add = ns.add + [b] %}
                                       {% endif %}
                                     {% endif %}
@@ -2380,8 +2899,9 @@ sequence:
                               heard: >-
                                 {% set seen = deliberate_seen | default([], true) %}
                                 {% set reaf = reaffirm_ctx | default([], true) %}
+                                {% set rpairs = reaffirm_pairs | default([], true) %}
                                 {% set proc = processed_ctx | default([], true) %}
-                                {% set ns = namespace(add=[], rc=[], pc=[]) %}
+                                {% set ns = namespace(add=[], rc=[], rp=[], pc=[]) %}
                                 {% set trig = wait.trigger | default(none, true) %}
                                 {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
                                   {% set ectx = trig.event.context %}
@@ -2392,79 +2912,147 @@ sequence:
                                   {% set cid = (ectx.id | default('', true) | string) if ectx is not none else '' %}
                                   {% set ekey = cid ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
                                   {% if ectx is not none and cid != '' and ectx.id != context.id and ectx.parent_id != context.id and ekey not in proc %}
-                                    {% set sd = edata.service_data | default({}, true) %}
-                                    {% set ents = sd.get('entity_id') or [] %}
-                                    {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                                    {% set aids = sd.get('area_id') or [] %}
-                                    {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                                    {% set dids = sd.get('device_id') or [] %}
-                                    {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                                    {% set lids = sd.get('label_id') or [] %}
-                                    {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                                    {% set coll = namespace(ids=(ents | list)) %}
-                                    {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                                    {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                                    {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                                    {% if 'all' in ents %}
-                                      {% for b in target_off %}
-                                        {% set coll.ids = coll.ids + [b] %}
-                                      {% endfor %}
-                                    {% endif %}
-                                    {% set hits = namespace(any=false) %}
-                                    {% set done = namespace(ids=[]) %}
-                                    {% for tgt in coll.ids %}
-                                      {% if tgt in target_off and tgt not in seen and tgt not in ns.add and tgt not in done.ids %}
-                                        {% set done.ids = done.ids + [tgt] %}
-                                        {% set so = states[tgt] %}
-                                        {% set sst = so.state if so is not none else 'unknown' %}
-                                        {% set sct = as_timestamp(so.last_changed) | float(0) if so is not none else 0.0 %}
-                                        {% if es == 'toggle' and ((sst == 'on' and sct >= fired) or (sst == 'off' and sct < fired)) %}
-                                          {% set ns.add = ns.add + [tgt] %}
-                                          {% set hits.any = true %}
-                                        {% elif es == 'turn_on' and (sst == 'off' or (sst == 'on' and sct >= fired)) %}
-                                          {% set ns.add = ns.add + [tgt] %}
-                                          {% set hits.any = true %}
-                                        {% endif %}
+                                    {% if not (es == 'turn_on' and cid in reaf) %}
+                                      {% set sd = edata.service_data | default({}, true) %}
+                                      {% set ents = sd.get('entity_id') or [] %}
+                                      {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                      {% set aids = sd.get('area_id') or [] %}
+                                      {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                      {% set dids = sd.get('device_id') or [] %}
+                                      {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                      {% set lids = sd.get('label_id') or [] %}
+                                      {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                      {% set coll = namespace(ids=(ents | list)) %}
+                                      {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                      {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                      {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                      {% if 'all' in ents %}
+                                        {% for b in target_off %}
+                                          {% set coll.ids = coll.ids + [b] %}
+                                        {% endfor %}
                                       {% endif %}
-                                      {% if tgt is string and tgt.startswith('light.') %}
-                                        {% set st = states[tgt] %}
-                                        {% if st is not none %}
-                                          {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                                          {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                          {% for m in mem %}
-                                            {% if m in target_off and m not in seen and m not in ns.add and m not in done.ids %}
-                                              {% set done.ids = done.ids + [m] %}
-                                              {% set mo = states[m] %}
-                                              {% set mst = mo.state if mo is not none else 'unknown' %}
-                                              {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                              {% if es == 'toggle' and ((mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired)) %}
-                                                {% set ns.add = ns.add + [m] %}
-                                                {% set hits.any = true %}
-                                              {% elif es == 'turn_on' and (mst == 'off' or (mst == 'on' and mct >= fired)) %}
-                                                {% set ns.add = ns.add + [m] %}
-                                                {% set hits.any = true %}
+                                      {% set hits = namespace(any=false) %}
+                                      {% set reaf_mems = namespace(ids=[]) %}
+                                      {% set ctx_has_pair = namespace(found=false) %}
+                                      {% set prefix = cid ~ '|' %}
+                                      {% for p in rpairs %}
+                                        {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
+                                      {% endfor %}
+                                      {% set raw_named = namespace(ids=[]) %}
+                                      {% for tgt in coll.ids %}
+                                        {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                          {% set raw_named.ids = raw_named.ids + [tgt] %}
+                                        {% endif %}
+                                      {% endfor %}
+                                      {% set raw_sorted = raw_named.ids | sort | list %}
+                                      {% set matched = namespace(id='') %}
+                                      {% if (raw_sorted | count) > 0 %}
+                                        {% for e in states.light %}
+                                          {% if matched.id == '' %}
+                                            {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                            {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                            {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                              {% set matched.id = e.entity_id %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endfor %}
+                                      {% endif %}
+                                      {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                      {% set done_named = namespace(ids=[]) %}
+                                      {% for tgt in named_ids %}
+                                        {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                          {% set done_named.ids = done_named.ids + [tgt] %}
+                                          {% set mems = namespace(ids=[]) %}
+                                          {% if tgt in target_off %}
+                                            {% set mems.ids = mems.ids + [tgt] %}
+                                          {% endif %}
+                                          {% if tgt.startswith('light.') %}
+                                            {% set st = states[tgt] %}
+                                            {% if st is not none %}
+                                              {% set gmem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                              {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                              {% for m in gmem %}
+                                                {% if m in target_off and m not in mems.ids %}
+                                                  {% set mems.ids = mems.ids + [m] %}
+                                                {% endif %}
+                                              {% endfor %}
+                                            {% endif %}
+                                          {% endif %}
+                                          {% if (mems.ids | count) > 0 %}
+                                            {% set tst = states[tgt] %}
+                                            {% set est = tst.state if tst is not none else 'unknown' %}
+                                            {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                            {% if est == 'on' and elct < fired %}
+                                              {% if es == 'turn_on' %}
+                                                {% for m in mems.ids %}
+                                                  {% if m not in reaf_mems.ids %}
+                                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                  {% endif %}
+                                                {% endfor %}
+                                              {% endif %}
+                                            {% else %}
+                                              {% for m in mems.ids %}
+                                                {% set pair = cid ~ '|' ~ m %}
+                                                {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                                {% set mo = states[m] %}
+                                                {% set mst = mo.state if mo is not none else 'unknown' %}
+                                                {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                                {% if es == 'toggle' %}
+                                                  {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                                    {% if m not in seen and m not in ns.add %}
+                                                      {% set ns.add = ns.add + [m] %}
+                                                    {% endif %}
+                                                    {% set hits.any = true %}
+                                                  {% endif %}
+                                                {% elif es == 'turn_on' and not is_reaf_pair %}
+                                                  {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                                    {% if m not in seen and m not in ns.add %}
+                                                      {% set ns.add = ns.add + [m] %}
+                                                    {% endif %}
+                                                    {% set hits.any = true %}
+                                                  {% elif mst == 'on' and mct < fired %}
+                                                    {% if m not in reaf_mems.ids %}
+                                                      {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                    {% endif %}
+                                                  {% endif %}
+                                                {% endif %}
+                                              {% endfor %}
+                                            {% endif %}
+                                          {% endif %}
+                                        {% endif %}
+                                      {% endfor %}
+                                      {% if es == 'turn_on' %}
+                                        {% if not hits.any and not ctx_has_pair.found %}
+                                          {% if cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                                        {% else %}
+                                          {% for rm in reaf_mems.ids %}
+                                            {% if rm not in seen and rm not in ns.add %}
+                                              {% set pair = cid ~ '|' ~ rm %}
+                                              {% if pair not in rpairs and pair not in ns.rp %}
+                                                {% set ns.rp = ns.rp + [pair] %}
                                               {% endif %}
                                             {% endif %}
                                           {% endfor %}
                                         {% endif %}
                                       {% endif %}
-                                    {% endfor %}
-                                    {% if es == 'turn_on' and not hits.any and cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                                    {% endif %}
                                     {% set ns.pc = ns.pc + [ekey] %}
                                   {% endif %}
                                 {% endif %}
-                                {{ (dict(add=ns.add, rc=ns.rc, pc=ns.pc) | to_json) | from_json }}
+                                {{ (dict(add=ns.add, rc=ns.rc, rp=ns.rp, pc=ns.pc) | to_json) | from_json }}
                               reaffirm_ctx: "{{ (((reaffirm_ctx | default([], true)) + (heard.rc | default([], true))) | unique | list | to_json) | from_json }}"
+                              reaffirm_pairs: "{{ (((reaffirm_pairs | default([], true)) + (heard.rp | default([], true))) | unique | list | to_json) | from_json }}"
                               processed_ctx: "{{ (((processed_ctx | default([], true)) + (heard.pc | default([], true))) | unique | list | to_json) | from_json }}"
                               deliberate_seen: >-
                                 {% set seen = (deliberate_seen | default([], true)) + (heard.add | default([], true)) %}
                                 {% set reaf = reaffirm_ctx | default([], true) %}
+                                {% set rpairs = reaffirm_pairs | default([], true) %}
                                 {% set ns = namespace(add=[]) %}
                                 {% for b in target_off %}
                                   {% if b not in seen and states(b) == 'on' %}
                                     {% set c = states[b].context %}
                                     {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                      {% if (c.id | string) not in reaf and (c.parent_id or c.user_id) %}
+                                      {% if (c.id | string) not in reaf and ((c.id | string) ~ '|' ~ b) not in rpairs and (c.parent_id or c.user_id) %}
                                         {% set ns.add = ns.add + [b] %}
                                       {% else %}
                                         {% for e in states.light %}
@@ -2472,7 +3060,7 @@ sequence:
                                           {% if mem is string %}{% set mem = [mem] %}{% endif %}
                                           {% if b in mem and e.state == 'on' %}
                                             {% set g = e.context %}
-                                            {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and (g.parent_id or g.user_id) %}
+                                            {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and ((g.id | string) ~ '|' ~ b) not in rpairs and (g.parent_id or g.user_id) %}
                                               {% set ns.add = ns.add + [b] %}
                                             {% endif %}
                                           {% endif %}
@@ -2509,8 +3097,9 @@ sequence:
                             heard: >-
                               {% set seen = deliberate_seen | default([], true) %}
                               {% set reaf = reaffirm_ctx | default([], true) %}
+                              {% set rpairs = reaffirm_pairs | default([], true) %}
                               {% set proc = processed_ctx | default([], true) %}
-                              {% set ns = namespace(add=[], rc=[], pc=[]) %}
+                              {% set ns = namespace(add=[], rc=[], rp=[], pc=[]) %}
                               {% set trig = wait.trigger | default(none, true) %}
                               {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
                                 {% set ectx = trig.event.context %}
@@ -2521,79 +3110,147 @@ sequence:
                                 {% set cid = (ectx.id | default('', true) | string) if ectx is not none else '' %}
                                 {% set ekey = cid ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
                                 {% if ectx is not none and cid != '' and ectx.id != context.id and ectx.parent_id != context.id and ekey not in proc %}
-                                  {% set sd = edata.service_data | default({}, true) %}
-                                  {% set ents = sd.get('entity_id') or [] %}
-                                  {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                                  {% set aids = sd.get('area_id') or [] %}
-                                  {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                                  {% set dids = sd.get('device_id') or [] %}
-                                  {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                                  {% set lids = sd.get('label_id') or [] %}
-                                  {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                                  {% set coll = namespace(ids=(ents | list)) %}
-                                  {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                                  {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                                  {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                                  {% if 'all' in ents %}
-                                    {% for b in target_off %}
-                                      {% set coll.ids = coll.ids + [b] %}
-                                    {% endfor %}
-                                  {% endif %}
-                                  {% set hits = namespace(any=false) %}
-                                  {% set done = namespace(ids=[]) %}
-                                  {% for tgt in coll.ids %}
-                                    {% if tgt in target_off and tgt not in seen and tgt not in ns.add and tgt not in done.ids %}
-                                      {% set done.ids = done.ids + [tgt] %}
-                                      {% set so = states[tgt] %}
-                                      {% set sst = so.state if so is not none else 'unknown' %}
-                                      {% set sct = as_timestamp(so.last_changed) | float(0) if so is not none else 0.0 %}
-                                      {% if es == 'toggle' and ((sst == 'on' and sct >= fired) or (sst == 'off' and sct < fired)) %}
-                                        {% set ns.add = ns.add + [tgt] %}
-                                        {% set hits.any = true %}
-                                      {% elif es == 'turn_on' and (sst == 'off' or (sst == 'on' and sct >= fired)) %}
-                                        {% set ns.add = ns.add + [tgt] %}
-                                        {% set hits.any = true %}
-                                      {% endif %}
+                                  {% if not (es == 'turn_on' and cid in reaf) %}
+                                    {% set sd = edata.service_data | default({}, true) %}
+                                    {% set ents = sd.get('entity_id') or [] %}
+                                    {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                                    {% set aids = sd.get('area_id') or [] %}
+                                    {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                                    {% set dids = sd.get('device_id') or [] %}
+                                    {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                                    {% set lids = sd.get('label_id') or [] %}
+                                    {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                                    {% set coll = namespace(ids=(ents | list)) %}
+                                    {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                                    {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                                    {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                                    {% if 'all' in ents %}
+                                      {% for b in target_off %}
+                                        {% set coll.ids = coll.ids + [b] %}
+                                      {% endfor %}
                                     {% endif %}
-                                    {% if tgt is string and tgt.startswith('light.') %}
-                                      {% set st = states[tgt] %}
-                                      {% if st is not none %}
-                                        {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                                        {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                                        {% for m in mem %}
-                                          {% if m in target_off and m not in seen and m not in ns.add and m not in done.ids %}
-                                            {% set done.ids = done.ids + [m] %}
-                                            {% set mo = states[m] %}
-                                            {% set mst = mo.state if mo is not none else 'unknown' %}
-                                            {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                            {% if es == 'toggle' and ((mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired)) %}
-                                              {% set ns.add = ns.add + [m] %}
-                                              {% set hits.any = true %}
-                                            {% elif es == 'turn_on' and (mst == 'off' or (mst == 'on' and mct >= fired)) %}
-                                              {% set ns.add = ns.add + [m] %}
-                                              {% set hits.any = true %}
+                                    {% set hits = namespace(any=false) %}
+                                    {% set reaf_mems = namespace(ids=[]) %}
+                                    {% set ctx_has_pair = namespace(found=false) %}
+                                    {% set prefix = cid ~ '|' %}
+                                    {% for p in rpairs %}
+                                      {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
+                                    {% endfor %}
+                                    {% set raw_named = namespace(ids=[]) %}
+                                    {% for tgt in coll.ids %}
+                                      {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                                        {% set raw_named.ids = raw_named.ids + [tgt] %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {% set raw_sorted = raw_named.ids | sort | list %}
+                                    {% set matched = namespace(id='') %}
+                                    {% if (raw_sorted | count) > 0 %}
+                                      {% for e in states.light %}
+                                        {% if matched.id == '' %}
+                                          {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                          {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                          {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                            {% set matched.id = e.entity_id %}
+                                          {% endif %}
+                                        {% endif %}
+                                      {% endfor %}
+                                    {% endif %}
+                                    {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                                    {% set done_named = namespace(ids=[]) %}
+                                    {% for tgt in named_ids %}
+                                      {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                                        {% set done_named.ids = done_named.ids + [tgt] %}
+                                        {% set mems = namespace(ids=[]) %}
+                                        {% if tgt in target_off %}
+                                          {% set mems.ids = mems.ids + [tgt] %}
+                                        {% endif %}
+                                        {% if tgt.startswith('light.') %}
+                                          {% set st = states[tgt] %}
+                                          {% if st is not none %}
+                                            {% set gmem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                            {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                            {% for m in gmem %}
+                                              {% if m in target_off and m not in mems.ids %}
+                                                {% set mems.ids = mems.ids + [m] %}
+                                              {% endif %}
+                                            {% endfor %}
+                                          {% endif %}
+                                        {% endif %}
+                                        {% if (mems.ids | count) > 0 %}
+                                          {% set tst = states[tgt] %}
+                                          {% set est = tst.state if tst is not none else 'unknown' %}
+                                          {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                          {% if est == 'on' and elct < fired %}
+                                            {% if es == 'turn_on' %}
+                                              {% for m in mems.ids %}
+                                                {% if m not in reaf_mems.ids %}
+                                                  {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                {% endif %}
+                                              {% endfor %}
+                                            {% endif %}
+                                          {% else %}
+                                            {% for m in mems.ids %}
+                                              {% set pair = cid ~ '|' ~ m %}
+                                              {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                              {% set mo = states[m] %}
+                                              {% set mst = mo.state if mo is not none else 'unknown' %}
+                                              {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                              {% if es == 'toggle' %}
+                                                {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                                  {% if m not in seen and m not in ns.add %}
+                                                    {% set ns.add = ns.add + [m] %}
+                                                  {% endif %}
+                                                  {% set hits.any = true %}
+                                                {% endif %}
+                                              {% elif es == 'turn_on' and not is_reaf_pair %}
+                                                {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                                  {% if m not in seen and m not in ns.add %}
+                                                    {% set ns.add = ns.add + [m] %}
+                                                  {% endif %}
+                                                  {% set hits.any = true %}
+                                                {% elif mst == 'on' and mct < fired %}
+                                                  {% if m not in reaf_mems.ids %}
+                                                    {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                                  {% endif %}
+                                                {% endif %}
+                                              {% endif %}
+                                            {% endfor %}
+                                          {% endif %}
+                                        {% endif %}
+                                      {% endif %}
+                                    {% endfor %}
+                                    {% if es == 'turn_on' %}
+                                      {% if not hits.any and not ctx_has_pair.found %}
+                                        {% if cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                                      {% else %}
+                                        {% for rm in reaf_mems.ids %}
+                                          {% if rm not in seen and rm not in ns.add %}
+                                            {% set pair = cid ~ '|' ~ rm %}
+                                            {% if pair not in rpairs and pair not in ns.rp %}
+                                              {% set ns.rp = ns.rp + [pair] %}
                                             {% endif %}
                                           {% endif %}
                                         {% endfor %}
                                       {% endif %}
                                     {% endif %}
-                                  {% endfor %}
-                                  {% if es == 'turn_on' and not hits.any and cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                                  {% endif %}
                                   {% set ns.pc = ns.pc + [ekey] %}
                                 {% endif %}
                               {% endif %}
-                              {{ (dict(add=ns.add, rc=ns.rc, pc=ns.pc) | to_json) | from_json }}
+                              {{ (dict(add=ns.add, rc=ns.rc, rp=ns.rp, pc=ns.pc) | to_json) | from_json }}
                             reaffirm_ctx: "{{ (((reaffirm_ctx | default([], true)) + (heard.rc | default([], true))) | unique | list | to_json) | from_json }}"
+                            reaffirm_pairs: "{{ (((reaffirm_pairs | default([], true)) + (heard.rp | default([], true))) | unique | list | to_json) | from_json }}"
                             processed_ctx: "{{ (((processed_ctx | default([], true)) + (heard.pc | default([], true))) | unique | list | to_json) | from_json }}"
                             deliberate_seen: >-
                               {% set seen = (deliberate_seen | default([], true)) + (heard.add | default([], true)) %}
                               {% set reaf = reaffirm_ctx | default([], true) %}
+                              {% set rpairs = reaffirm_pairs | default([], true) %}
                               {% set ns = namespace(add=[]) %}
                               {% for b in target_off %}
                                 {% if b not in seen and states(b) == 'on' %}
                                   {% set c = states[b].context %}
                                   {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                                    {% if (c.id | string) not in reaf and (c.parent_id or c.user_id) %}
+                                    {% if (c.id | string) not in reaf and ((c.id | string) ~ '|' ~ b) not in rpairs and (c.parent_id or c.user_id) %}
                                       {% set ns.add = ns.add + [b] %}
                                     {% else %}
                                       {% for e in states.light %}
@@ -2601,7 +3258,7 @@ sequence:
                                         {% if mem is string %}{% set mem = [mem] %}{% endif %}
                                         {% if b in mem and e.state == 'on' %}
                                           {% set g = e.context %}
-                                          {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and (g.parent_id or g.user_id) %}
+                                          {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and ((g.id | string) ~ '|' ~ b) not in rpairs and (g.parent_id or g.user_id) %}
                                             {% set ns.add = ns.add + [b] %}
                                           {% endif %}
                                         {% endif %}
@@ -2704,8 +3361,9 @@ sequence:
                   heard: >-
                     {% set seen = deliberate_seen | default([], true) %}
                     {% set reaf = reaffirm_ctx | default([], true) %}
+                    {% set rpairs = reaffirm_pairs | default([], true) %}
                     {% set proc = processed_ctx | default([], true) %}
-                    {% set ns = namespace(add=[], rc=[], pc=[]) %}
+                    {% set ns = namespace(add=[], rc=[], rp=[], pc=[]) %}
                     {% set trig = wait.trigger | default(none, true) %}
                     {% if trig is not none and (trig.platform | default('', true)) == 'event' and trig.event is defined and trig.event is not none %}
                       {% set ectx = trig.event.context %}
@@ -2716,79 +3374,147 @@ sequence:
                       {% set cid = (ectx.id | default('', true) | string) if ectx is not none else '' %}
                       {% set ekey = cid ~ '|' ~ (ed | string) ~ '|' ~ (es | string) ~ '|' ~ (fired | string) %}
                       {% if ectx is not none and cid != '' and ectx.id != context.id and ectx.parent_id != context.id and ekey not in proc %}
-                        {% set sd = edata.service_data | default({}, true) %}
-                        {% set ents = sd.get('entity_id') or [] %}
-                        {% if ents is string %}{% set ents = [ents] %}{% endif %}
-                        {% set aids = sd.get('area_id') or [] %}
-                        {% if aids is string %}{% set aids = [aids] %}{% endif %}
-                        {% set dids = sd.get('device_id') or [] %}
-                        {% if dids is string %}{% set dids = [dids] %}{% endif %}
-                        {% set lids = sd.get('label_id') or [] %}
-                        {% if lids is string %}{% set lids = [lids] %}{% endif %}
-                        {% set coll = namespace(ids=(ents | list)) %}
-                        {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
-                        {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
-                        {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
-                        {% if 'all' in ents %}
-                          {% for b in target_off %}
-                            {% set coll.ids = coll.ids + [b] %}
-                          {% endfor %}
-                        {% endif %}
-                        {% set hits = namespace(any=false) %}
-                        {% set done = namespace(ids=[]) %}
-                        {% for tgt in coll.ids %}
-                          {% if tgt in target_off and tgt not in seen and tgt not in ns.add and tgt not in done.ids %}
-                            {% set done.ids = done.ids + [tgt] %}
-                            {% set so = states[tgt] %}
-                            {% set sst = so.state if so is not none else 'unknown' %}
-                            {% set sct = as_timestamp(so.last_changed) | float(0) if so is not none else 0.0 %}
-                            {% if es == 'toggle' and ((sst == 'on' and sct >= fired) or (sst == 'off' and sct < fired)) %}
-                              {% set ns.add = ns.add + [tgt] %}
-                              {% set hits.any = true %}
-                            {% elif es == 'turn_on' and (sst == 'off' or (sst == 'on' and sct >= fired)) %}
-                              {% set ns.add = ns.add + [tgt] %}
-                              {% set hits.any = true %}
-                            {% endif %}
+                        {% if not (es == 'turn_on' and cid in reaf) %}
+                          {% set sd = edata.service_data | default({}, true) %}
+                          {% set ents = sd.get('entity_id') or [] %}
+                          {% if ents is string %}{% set ents = [ents] %}{% endif %}
+                          {% set aids = sd.get('area_id') or [] %}
+                          {% if aids is string %}{% set aids = [aids] %}{% endif %}
+                          {% set dids = sd.get('device_id') or [] %}
+                          {% if dids is string %}{% set dids = [dids] %}{% endif %}
+                          {% set lids = sd.get('label_id') or [] %}
+                          {% if lids is string %}{% set lids = [lids] %}{% endif %}
+                          {% set coll = namespace(ids=(ents | list)) %}
+                          {% for a in aids %}{% set coll.ids = coll.ids + (area_entities(a) | list) %}{% endfor %}
+                          {% for d in dids %}{% set coll.ids = coll.ids + (device_entities(d) | list) %}{% endfor %}
+                          {% for l in lids %}{% set coll.ids = coll.ids + (label_entities(l) | list) %}{% endfor %}
+                          {% if 'all' in ents %}
+                            {% for b in target_off %}
+                              {% set coll.ids = coll.ids + [b] %}
+                            {% endfor %}
                           {% endif %}
-                          {% if tgt is string and tgt.startswith('light.') %}
-                            {% set st = states[tgt] %}
-                            {% if st is not none %}
-                              {% set mem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
-                              {% if mem is string %}{% set mem = [mem] %}{% endif %}
-                              {% for m in mem %}
-                                {% if m in target_off and m not in seen and m not in ns.add and m not in done.ids %}
-                                  {% set done.ids = done.ids + [m] %}
-                                  {% set mo = states[m] %}
-                                  {% set mst = mo.state if mo is not none else 'unknown' %}
-                                  {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
-                                  {% if es == 'toggle' and ((mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired)) %}
-                                    {% set ns.add = ns.add + [m] %}
-                                    {% set hits.any = true %}
-                                  {% elif es == 'turn_on' and (mst == 'off' or (mst == 'on' and mct >= fired)) %}
-                                    {% set ns.add = ns.add + [m] %}
-                                    {% set hits.any = true %}
+                          {% set hits = namespace(any=false) %}
+                          {% set reaf_mems = namespace(ids=[]) %}
+                          {% set ctx_has_pair = namespace(found=false) %}
+                          {% set prefix = cid ~ '|' %}
+                          {% for p in rpairs %}
+                            {% if p.startswith(prefix) %}{% set ctx_has_pair.found = true %}{% endif %}
+                          {% endfor %}
+                          {% set raw_named = namespace(ids=[]) %}
+                          {% for tgt in coll.ids %}
+                            {% if tgt is string and tgt != 'all' and tgt not in raw_named.ids %}
+                              {% set raw_named.ids = raw_named.ids + [tgt] %}
+                            {% endif %}
+                          {% endfor %}
+                          {% set raw_sorted = raw_named.ids | sort | list %}
+                          {% set matched = namespace(id='') %}
+                          {% if (raw_sorted | count) > 0 %}
+                            {% for e in states.light %}
+                              {% if matched.id == '' %}
+                                {% set emem = e.attributes.get('entity_id', []) or [] %}
+                                {% if emem is string %}{% set emem = [emem] %}{% endif %}
+                                {% if (emem | count) > 0 and ((emem | unique | sort | list) == raw_sorted) %}
+                                  {% set matched.id = e.entity_id %}
+                                {% endif %}
+                              {% endif %}
+                            {% endfor %}
+                          {% endif %}
+                          {% set named_ids = [matched.id] if matched.id != '' else raw_named.ids %}
+                          {% set done_named = namespace(ids=[]) %}
+                          {% for tgt in named_ids %}
+                            {% if tgt is string and tgt != 'all' and tgt not in done_named.ids %}
+                              {% set done_named.ids = done_named.ids + [tgt] %}
+                              {% set mems = namespace(ids=[]) %}
+                              {% if tgt in target_off %}
+                                {% set mems.ids = mems.ids + [tgt] %}
+                              {% endif %}
+                              {% if tgt.startswith('light.') %}
+                                {% set st = states[tgt] %}
+                                {% if st is not none %}
+                                  {% set gmem = (st.attributes.get('group_entities', []) or []) + (st.attributes.get('entity_id', []) or []) %}
+                                  {% if gmem is string %}{% set gmem = [gmem] %}{% endif %}
+                                  {% for m in gmem %}
+                                    {% if m in target_off and m not in mems.ids %}
+                                      {% set mems.ids = mems.ids + [m] %}
+                                    {% endif %}
+                                  {% endfor %}
+                                {% endif %}
+                              {% endif %}
+                              {% if (mems.ids | count) > 0 %}
+                                {% set tst = states[tgt] %}
+                                {% set est = tst.state if tst is not none else 'unknown' %}
+                                {% set elct = as_timestamp(tst.last_changed) | float(0) if tst is not none else 0.0 %}
+                                {% if est == 'on' and elct < fired %}
+                                  {% if es == 'turn_on' %}
+                                    {% for m in mems.ids %}
+                                      {% if m not in reaf_mems.ids %}
+                                        {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                      {% endif %}
+                                    {% endfor %}
+                                  {% endif %}
+                                {% else %}
+                                  {% for m in mems.ids %}
+                                    {% set pair = cid ~ '|' ~ m %}
+                                    {% set is_reaf_pair = (es == 'turn_on') and (pair in rpairs) %}
+                                    {% set mo = states[m] %}
+                                    {% set mst = mo.state if mo is not none else 'unknown' %}
+                                    {% set mct = as_timestamp(mo.last_changed) | float(0) if mo is not none else 0.0 %}
+                                    {% if es == 'toggle' %}
+                                      {% if (mst == 'on' and mct >= fired) or (mst == 'off' and mct < fired) %}
+                                        {% if m not in seen and m not in ns.add %}
+                                          {% set ns.add = ns.add + [m] %}
+                                        {% endif %}
+                                        {% set hits.any = true %}
+                                      {% endif %}
+                                    {% elif es == 'turn_on' and not is_reaf_pair %}
+                                      {% if mst == 'off' or (mst == 'on' and mct >= fired) %}
+                                        {% if m not in seen and m not in ns.add %}
+                                          {% set ns.add = ns.add + [m] %}
+                                        {% endif %}
+                                        {% set hits.any = true %}
+                                      {% elif mst == 'on' and mct < fired %}
+                                        {% if m not in reaf_mems.ids %}
+                                          {% set reaf_mems.ids = reaf_mems.ids + [m] %}
+                                        {% endif %}
+                                      {% endif %}
+                                    {% endif %}
+                                  {% endfor %}
+                                {% endif %}
+                              {% endif %}
+                            {% endif %}
+                          {% endfor %}
+                          {% if es == 'turn_on' %}
+                            {% if not hits.any and not ctx_has_pair.found %}
+                              {% if cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                            {% else %}
+                              {% for rm in reaf_mems.ids %}
+                                {% if rm not in seen and rm not in ns.add %}
+                                  {% set pair = cid ~ '|' ~ rm %}
+                                  {% if pair not in rpairs and pair not in ns.rp %}
+                                    {% set ns.rp = ns.rp + [pair] %}
                                   {% endif %}
                                 {% endif %}
                               {% endfor %}
                             {% endif %}
                           {% endif %}
-                        {% endfor %}
-                        {% if es == 'turn_on' and not hits.any and cid not in reaf %}{% set ns.rc = ns.rc + [cid] %}{% endif %}
+                        {% endif %}
                         {% set ns.pc = ns.pc + [ekey] %}
                       {% endif %}
                     {% endif %}
-                    {{ (dict(add=ns.add, rc=ns.rc, pc=ns.pc) | to_json) | from_json }}
+                    {{ (dict(add=ns.add, rc=ns.rc, rp=ns.rp, pc=ns.pc) | to_json) | from_json }}
                   reaffirm_ctx: "{{ (((reaffirm_ctx | default([], true)) + (heard.rc | default([], true))) | unique | list | to_json) | from_json }}"
+                  reaffirm_pairs: "{{ (((reaffirm_pairs | default([], true)) + (heard.rp | default([], true))) | unique | list | to_json) | from_json }}"
                   processed_ctx: "{{ (((processed_ctx | default([], true)) + (heard.pc | default([], true))) | unique | list | to_json) | from_json }}"
                   deliberate_seen: >-
                     {% set seen = (deliberate_seen | default([], true)) + (heard.add | default([], true)) %}
                     {% set reaf = reaffirm_ctx | default([], true) %}
+                    {% set rpairs = reaffirm_pairs | default([], true) %}
                     {% set ns = namespace(add=[]) %}
                     {% for b in target_off %}
                       {% if b not in seen and states(b) == 'on' %}
                         {% set c = states[b].context %}
                         {% if c is not none and c.id != context.id and c.parent_id != context.id %}
-                          {% if (c.id | string) not in reaf and (c.parent_id or c.user_id) %}
+                          {% if (c.id | string) not in reaf and ((c.id | string) ~ '|' ~ b) not in rpairs and (c.parent_id or c.user_id) %}
                             {% set ns.add = ns.add + [b] %}
                           {% else %}
                             {% for e in states.light %}
@@ -2796,7 +3522,7 @@ sequence:
                               {% if mem is string %}{% set mem = [mem] %}{% endif %}
                               {% if b in mem and e.state == 'on' %}
                                 {% set g = e.context %}
-                                {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and (g.parent_id or g.user_id) %}
+                                {% if g is not none and g.id != context.id and g.parent_id != context.id and (g.id | string) not in reaf and ((g.id | string) ~ '|' ~ b) not in rpairs and (g.parent_id or g.user_id) %}
                                   {% set ns.add = ns.add + [b] %}
                                 {% endif %}
                               {% endif %}
