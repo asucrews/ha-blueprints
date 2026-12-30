@@ -44,6 +44,7 @@ versions, minimum Home Assistant versions and per-blueprint doc pages are in the
 
 - [`smart_dimmer/`](smart_dimmer/README.md) — Inovelli Smart Dimmer VZW31-SN button events (v1)
 - [`zwave_scene_switch/`](zwave_scene_switch/README.md) — Z-Wave Scene Switch (v1)
+- [`smart_bulb_mode_keeper/`](smart_bulb_mode_keeper/README.md) — Smart Bulb Mode Keeper (v1)
 - [`zooz_zen37_remote/`](zooz_zen37_remote/README.md) — Zooz ZEN37 Wall Remote (v1)
 - [`zooz_all_light_switch_modified/`](zooz_all_light_switch_modified/README.md) — Zooz ZEN71/72/76/77 button mapper (v1, deprecated)
 - [`6_speed_fan/`](6_speed_fan/README.md) — 6 Speed Ceiling Fan Remote (v1)
