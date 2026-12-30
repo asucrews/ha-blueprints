@@ -1,0 +1,779 @@
+blueprint:
+  homeassistant:
+    min_version: 2026.12.1
+  domain: automation
+  source_url: https://github.com/asucrews/ha-blueprints/blob/main/blueprints/automation/smart_bulb_mode_keeper/v1/smart_bulb_mode_keeper.yaml
+  author: asucrews
+  name: Smart Bulb Mode Keeper (1.0.0)
+  description: |
+    Version: 1.0.0 — see CHANGELOG_smart_bulb_mode_keeper.md for full version history.
+
+    Keeps one Z-Wave wall switch (Inovelli VZW31-SN or Zooz ZEN71) in smart
+    bulb mode (SBM) without anyone stepping in. If the switch's mode select
+    stays out of SBM, the automation writes SBM back through the select, then
+    puts each bulb back in the on/off state it had when the run started. Add
+    one automation per switch.
+
+    HOW IT WORKS
+      • Triggers: (1) the mode select reads something other than SBM (not
+        `unavailable`/`unknown`) for `out_of_sbm_for_s` (default 120 s);
+        (2) the switch's Z-Wave node status goes `dead` → `alive` and stays
+        `alive` for 10 s; (3) Home Assistant starts (the run first waits
+        `start_delay_s`, default 480 s, so the restart hooks can finish).
+        Every path runs the same checks, so a trigger that finds the switch
+        already in SBM does nothing. A manual Run does the same.
+      • Model: read from the select's options. `Enable` means VZW31-SN (SBM
+        `Enable`, out `Disable`); `Local and Z-Wave control disabled` means
+        ZEN71 (SBM that option). Anything else is not touched: the run
+        notifies "unsupported" and stops.
+      • Busy entities: if any `busy_entities` entity is `on` (for example the
+        restart pre/post scripts), the run waits until all are off (up to
+        `busy_wait_timeout_s`, default 900 s), then `busy_settle_s` more
+        seconds (default 30), then re-reads the select. This is checked at
+        the start and again right before every write. Still busy at the
+        timeout: the run stops quietly.
+      • Reachability: when the node reads `dead` or the switch or select is
+        `unavailable`/`unknown`, and a ping button is set, the run pings
+        (`ping_attempts` times, waiting up to `ping_timeout_s` each for the
+        entities to answer and the node to leave `dead`) and checks again.
+        Still unreachable: no write, a notification, stop. The next `alive`
+        trigger tries again. Without a node status sensor the node counts as
+        not dead, but the switch and select still must be available.
+      • Write: bulb states are recorded first (`on` stays on; `off`,
+        `unavailable` and `unknown` count as off). Then `select.select_option`
+        sets the SBM option, up to `write_attempts` times (default 3), waiting
+        `write_verify_timeout_s` for the select to read it back and
+        `write_retry_s` between attempts. A bulb that the select cut power to
+        is not touched until SBM is back.
+      • Bulbs: after SBM reads back, the run waits up to `bulb_wait_s` for
+        each bulb to come back from `unavailable`/`unknown`, then turns on the
+        bulbs that were on and turns off the bulbs that were off (only those
+        that differ), checks, and retries once. While waiting it listens for
+        `light.turn_on`/`turn_off`/`toggle` calls: a bulb named in such a
+        call, or any bulb when a listed group light is named, is left alone.
+      • Notifications: a persistent notification with an id per switch says
+        what failed (unsupported model, still unreachable, still out of SBM,
+        bulb not restored). A successful run, or one that finds the switch
+        already in SBM, dismisses it. `notify_service` adds a push message.
+      • `mode: single`, `max_exceeded: silent`: a trigger during a run is
+        dropped; the run re-reads the state at its end, and the first
+        trigger fires again if the switch is still out 2 min later.
+
+    CONTROLS
+      1. Busy entities (any `on`) → no write; the run waits, then settles.
+      2. Node `dead` after the pings → no write.
+      3. A deliberate light command during the bulb wait → that bulb is left
+         alone.
+      To keep a switch out of SBM on purpose, turn this automation off.
+
+    KNOWN LIMITS (v1.0.0)
+      • A manual change that leaves SBM for `out_of_sbm_for_s` seconds is
+        undone; there is no separate manual-change skip.
+      • The `for:` timer and a run in progress are lost on a restart or an
+        automation reload. The start trigger covers a restart; a switch that
+        is already out of SBM at a reload is fixed by the next trigger.
+      • A bulb that is still unavailable after `bulb_wait_s`, or that does not
+        reach its recorded state after one retry, is reported and left as is.
+        Bulbs that reboot into their own power-on state after the select
+        write are corrected only if they reach `on`/`off` before the checks.
+      • Two light calls in the same event-loop tick: only the last is heard
+        (Home Assistant `wait_for_trigger` behaviour).
+      • Light calls heard are `light` `turn_on`, `turn_off` and `toggle`;
+        scenes and other services are not.
+  input:
+    switch_section:
+      name: Switch
+      icon: mdi:light-switch
+      collapsed: false
+      description: The Z-Wave wall switch and its entities.
+      input:
+        switch_entity:
+          name: Switch light
+          description: The switch's light entity. Must not be `unavailable`/`unknown` for a write.
+          selector:
+            entity:
+              domain: light
+              multiple: false
+        sbm_select:
+          name: Smart bulb mode select
+          description: >
+            The switch's smart bulb mode select (VZW31-SN Smart Bulb Mode, or ZEN71 Smart Switch Mode).
+            The model is read from its options.
+          selector:
+            entity:
+              domain: select
+              multiple: false
+        node_status:
+          name: Node status sensor (optional)
+          description: >
+            The switch's Z-Wave node status sensor. Used for the `dead` → `alive` trigger and to skip the write
+            while the node reads `dead`. Leave empty to skip both (the node then counts as not dead).
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              multiple: false
+        ping_button:
+          name: Ping button (optional)
+          description: >
+            The switch's Z-Wave ping button. Pressed when the node reads `dead` or the switch is unreachable.
+            Leave empty to skip the ping.
+          default: ''
+          selector:
+            entity:
+              domain: button
+              multiple: false
+    bulbs_section:
+      name: Bulbs
+      icon: mdi:lightbulb-group
+      collapsed: false
+      description: The bulbs behind the switch, restored after SBM is back.
+      input:
+        bulbs:
+          name: Bulbs (optional)
+          description: >
+            Bulbs behind this switch. Their on/off state is recorded before the write and restored after SBM is
+            back. Leave empty to only restore SBM.
+          default: []
+          selector:
+            entity:
+              domain: light
+              multiple: true
+        bulb_groups:
+          name: Bulb groups (optional)
+          description: >
+            Group lights that contain the bulbs. A `light` turn_on, turn_off or toggle call naming one of them
+            during the bulb wait counts as deliberate for every listed bulb. Leave empty to listen for the
+            bulbs only.
+          default: []
+          selector:
+            entity:
+              domain: light
+              multiple: true
+    safety_section:
+      name: Busy entities (optional)
+      icon: mdi:shield-lock
+      collapsed: true
+      description: Entities that mean "someone else is changing this switch right now".
+      input:
+        busy_entities:
+          name: Busy entities (optional)
+          description: >
+            Entities such as the restart pre/post scripts. While any is `on`, the run does not write. It waits
+            until all are off, settles, then re-reads the select. Leave empty for none.
+          default: []
+          selector:
+            entity:
+              multiple: true
+        busy_wait_timeout_s:
+          name: Busy wait timeout
+          description: Longest wait for the busy entities to all be off. Still busy at the timeout, the run stops quietly.
+          default: 900
+          selector:
+            number:
+              min: 0
+              max: 7200
+              step: 10
+              unit_of_measurement: s
+              mode: box
+        busy_settle_s:
+          name: Busy settle time
+          description: Wait after the busy entities turn off, before the select is read again.
+          default: 30
+          selector:
+            number:
+              min: 0
+              max: 600
+              step: 1
+              unit_of_measurement: s
+              mode: box
+    timing_section:
+      name: Timing
+      icon: mdi:timer-cog
+      collapsed: true
+      description: When the run starts and how long it waits. The defaults suit a VZW31-SN or ZEN71.
+      input:
+        out_of_sbm_for_s:
+          name: Out of SBM for
+          description: How long the select must stay out of SBM before the run starts.
+          default: 120
+          selector:
+            number:
+              min: 5
+              max: 3600
+              step: 5
+              unit_of_measurement: s
+              mode: box
+        start_delay_s:
+          name: Start delay
+          description: >
+            Wait after a Home Assistant start before the first check, so restart hooks and Z-Wave can settle.
+            Applies to the start trigger only.
+          default: 480
+          selector:
+            number:
+              min: 0
+              max: 1800
+              step: 10
+              unit_of_measurement: s
+              mode: box
+        write_attempts:
+          name: Write attempts
+          description: Times the SBM option is written before giving up.
+          default: 3
+          selector:
+            number:
+              min: 1
+              max: 10
+              step: 1
+              mode: box
+        write_retry_s:
+          name: Write retry delay
+          description: Wait between a failed write and the next one.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        write_verify_timeout_s:
+          name: Write verify timeout
+          description: How long to wait for the select to read the SBM option after a write. Also the wait for bulb checks.
+          default: 10
+          selector:
+            number:
+              min: 1
+              max: 120
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        ping_attempts:
+          name: Ping attempts
+          description: Times the ping button is pressed when the switch is unreachable. 0 turns the ping off.
+          default: 2
+          selector:
+            number:
+              min: 0
+              max: 10
+              step: 1
+              mode: box
+        ping_timeout_s:
+          name: Ping wait
+          description: Wait after each ping for the switch and select to answer and the node to leave `dead`.
+          default: 8
+          selector:
+            number:
+              min: 1
+              max: 60
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        ping_retry_delay_s:
+          name: Ping retry delay
+          description: Wait between pings.
+          default: 1
+          selector:
+            number:
+              min: 0
+              max: 60
+              step: 1
+              unit_of_measurement: s
+              mode: box
+        bulb_wait_s:
+          name: Bulb wait
+          description: Longest wait for each bulb to come back after SBM is restored.
+          default: 120
+          selector:
+            number:
+              min: 0
+              max: 900
+              step: 5
+              unit_of_measurement: s
+              mode: box
+    notify_section:
+      name: Notifications
+      icon: mdi:bell
+      collapsed: true
+      description: A persistent notification is always created on a failure; this adds a push message.
+      input:
+        notify_service:
+          name: Notify action (optional)
+          description: >
+            Notify action to call on a failure, for example `notify.mobile_app_example_phone`. Leave empty
+            for the persistent notification only.
+          default: ''
+          selector:
+            text: {}
+
+# One run per switch, never overlapping: a trigger that arrives mid-run is
+# dropped and the run re-reads the state at its end.
+mode: single
+max_exceeded: silent
+
+# Limited templates only (inputs and constants). Prefixed so they cannot
+# clash with the run variables below.
+trigger_variables:
+  _tv_select: !input sbm_select
+  _tv_out_for_s: !input out_of_sbm_for_s
+  _tv_node_set: !input node_status
+
+triggers:
+  - trigger: template
+    id: out_of_sbm
+    value_template: >-
+      {% set opts = state_attr(_tv_select, 'options') or [] %}
+      {% if 'Enable' in opts %}
+        {% set sbm = 'Enable' %}
+      {% elif 'Local and Z-Wave control disabled' in opts %}
+        {% set sbm = 'Local and Z-Wave control disabled' %}
+      {% else %}
+        {% set sbm = '' %}
+      {% endif %}
+      {{ sbm != '' and states(_tv_select) not in ['unavailable', 'unknown', sbm] }}
+    for:
+      seconds: "{{ _tv_out_for_s }}"
+  - trigger: state
+    id: node_alive
+    entity_id: !input node_status
+    from: dead
+    to: alive
+    for:
+      seconds: 10
+    enabled: "{{ _tv_node_set | length > 0 }}"
+  - trigger: homeassistant
+    id: ha_start
+    event: start
+
+variables:
+  cfg_switch: !input switch_entity
+  cfg_select: !input sbm_select
+  cfg_node_raw: !input node_status
+  cfg_ping: !input ping_button
+  cfg_bulbs: !input bulbs
+  cfg_groups: !input bulb_groups
+  cfg_busy: !input busy_entities
+  cfg_busy_timeout_s: !input busy_wait_timeout_s
+  cfg_busy_settle_s: !input busy_settle_s
+  cfg_start_delay_s: !input start_delay_s
+  cfg_write_attempts: !input write_attempts
+  cfg_write_retry_s: !input write_retry_s
+  cfg_verify_s: !input write_verify_timeout_s
+  cfg_ping_attempts: !input ping_attempts
+  cfg_ping_timeout_s: !input ping_timeout_s
+  cfg_ping_retry_delay_s: !input ping_retry_delay_s
+  cfg_bulb_wait_s: !input bulb_wait_s
+  cfg_notify: !input notify_service
+  trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
+  node_id: >-
+    {% set v = cfg_node_raw %}
+    {{ (v if v is string else (v | first | default('', true))) | string }}
+  bulb_list: "{{ ([cfg_bulbs] if cfg_bulbs is string else cfg_bulbs) | list }}"
+  group_list: "{{ ([cfg_groups] if cfg_groups is string else cfg_groups) | list }}"
+  busy_list: "{{ ([cfg_busy] if cfg_busy is string else cfg_busy) | list }}"
+  n_id: "smart_bulb_mode_keeper_{{ cfg_switch | replace('.', '_') }}"
+  n_title: "Smart Bulb Mode Keeper: {{ cfg_switch }}"
+
+actions:
+  # 0. After a Home Assistant start, give the restart hooks and Z-Wave time.
+  - if:
+      - condition: template
+        value_template: "{{ trig_id == 'ha_start' and (cfg_start_delay_s | float(0)) > 0 }}"
+    then:
+      - delay:
+          seconds: "{{ cfg_start_delay_s | float(0) }}"
+
+  # 1. Busy gate: wait for the restart scripts (or any busy entity), settle,
+  # and stop quietly when it never clears. The same gate runs before each write.
+  - sequence: &busy_gate
+      - if:
+          - condition: template
+            value_template: "{{ busy_list | select('is_state', 'on') | list | length > 0 }}"
+        then:
+          - variables:
+              busy_deadline: "{{ now().timestamp() + (cfg_busy_timeout_s | float(0)) }}"
+          - repeat:
+              while:
+                - condition: template
+                  value_template: >-
+                    {{ (busy_list | select('is_state', 'on') | list | length > 0)
+                       and now().timestamp() < busy_deadline }}
+              sequence:
+                - wait_template: "{{ busy_list | select('is_state', 'on') | list | length == 0 }}"
+                  timeout:
+                    seconds: "{{ [busy_deadline - now().timestamp(), 0.1] | max }}"
+                  continue_on_timeout: true
+                - if:
+                    - condition: template
+                      value_template: "{{ busy_list | select('is_state', 'on') | list | length == 0 }}"
+                  then:
+                    - delay:
+                        seconds: "{{ cfg_busy_settle_s | float(0) }}"
+          - if:
+              - condition: template
+                value_template: "{{ busy_list | select('is_state', 'on') | list | length > 0 }}"
+            then:
+              - stop: Busy entities still on at the timeout; nothing written.
+
+  # 2. Model from the select's options. Unknown while the select is unavailable.
+  - variables:
+      sbm_option: >-
+        {% set opts = state_attr(cfg_select, 'options') or [] %}
+        {% if 'Enable' in opts %}Enable
+        {% elif 'Local and Z-Wave control disabled' in opts %}Local and Z-Wave control disabled
+        {% endif %}
+
+  # 3. Already in SBM: nothing to write; clear any old failure notification.
+  - if:
+      - condition: template
+        value_template: "{{ sbm_option | trim != '' and states(cfg_select) == (sbm_option | trim) }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ n_id }}"
+      - stop: Already in smart bulb mode.
+
+  # 4. Reachability: ping only when the node is dead or the entities are down.
+  - variables:
+      node_dead: "{{ node_id | trim != '' and states(node_id) == 'dead' }}"
+      ents_down: >-
+        {{ states(cfg_switch) in ['unavailable', 'unknown', '']
+           or states(cfg_select) in ['unavailable', 'unknown', ''] }}
+  - if:
+      - condition: template
+        value_template: >-
+          {{ (node_dead or ents_down)
+             and (cfg_ping | string | trim) != ''
+             and (cfg_ping_attempts | int(0)) > 0 }}
+    then:
+      - repeat:
+          count: "{{ cfg_ping_attempts | int(0) }}"
+          sequence:
+            # Stop pinging as soon as the switch answers.
+            - if:
+                - condition: template
+                  value_template: >-
+                    {% set ents_ok = states(cfg_switch) not in ['unavailable', 'unknown', '']
+                       and states(cfg_select) not in ['unavailable', 'unknown', ''] %}
+                    {% set node_ok = (node_id | trim == '') or states(node_id) != 'dead' %}
+                    {{ not (ents_ok and node_ok) }}
+              then:
+                # A failed press is acceptable: the wait below decides if the node answered.
+                - action: button.press
+                  target:
+                    entity_id: "{{ cfg_ping }}"
+                  continue_on_error: true
+                - wait_template: >-
+                    {% set ents_ok = states(cfg_switch) not in ['unavailable', 'unknown', '']
+                       and states(cfg_select) not in ['unavailable', 'unknown', ''] %}
+                    {% set node_ok = (node_id | trim == '') or states(node_id) != 'dead' %}
+                    {{ ents_ok and node_ok }}
+                  timeout:
+                    seconds: "{{ cfg_ping_timeout_s | float(8) }}"
+                  continue_on_timeout: true
+                - if:
+                    - condition: template
+                      value_template: "{{ (cfg_ping_retry_delay_s | float(0)) > 0 }}"
+                  then:
+                    - delay:
+                        seconds: "{{ cfg_ping_retry_delay_s | float(0) }}"
+      - variables:
+          node_dead: "{{ node_id | trim != '' and states(node_id) == 'dead' }}"
+          ents_down: >-
+            {{ states(cfg_switch) in ['unavailable', 'unknown', '']
+               or states(cfg_select) in ['unavailable', 'unknown', ''] }}
+  - if:
+      - condition: template
+        value_template: "{{ node_dead or ents_down }}"
+    then:
+      - variables:
+          n_msg: >-
+            Smart bulb mode was not restored: the switch is not reachable
+            (node status {{ states(node_id) if node_id | trim != '' else 'n/a' }},
+            switch {{ states(cfg_switch) }}, select {{ states(cfg_select) }}).
+            Will retry when the node comes back.
+      - sequence: &notify_steps
+          - action: persistent_notification.create
+            data:
+              notification_id: "{{ n_id }}"
+              title: "{{ n_title }}"
+              message: "{{ n_msg }}"
+          - if:
+              - condition: template
+                value_template: "{{ cfg_notify | string | trim != '' }}"
+            then:
+              # A missing notify action must not hide the failure above.
+              - action: "{{ cfg_notify | trim }}"
+                data:
+                  title: "{{ n_title }}"
+                  message: "{{ n_msg }}"
+                continue_on_error: true
+      - stop: Switch not reachable; nothing written.
+
+  # 5. Model again (the select may have come back during the ping), then
+  # re-check that it is still out of SBM.
+  - variables:
+      sbm_option: >-
+        {% set opts = state_attr(cfg_select, 'options') or [] %}
+        {% if 'Enable' in opts %}Enable
+        {% elif 'Local and Z-Wave control disabled' in opts %}Local and Z-Wave control disabled
+        {% endif %}
+  - if:
+      - condition: template
+        value_template: "{{ sbm_option | trim == '' }}"
+    then:
+      - variables:
+          n_msg: >-
+            Smart bulb mode was not restored: unsupported model (select options
+            {{ state_attr(cfg_select, 'options') }}). Nothing was written.
+      - sequence: *notify_steps
+      - stop: Unsupported model; nothing written.
+  - if:
+      - condition: template
+        value_template: "{{ states(cfg_select) == (sbm_option | trim) }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ n_id }}"
+      - stop: Already in smart bulb mode.
+
+  # 6. Record the bulbs before any write (on stays on; everything else is off).
+  - variables:
+      sbm_option: "{{ sbm_option | trim }}"
+      bulb_snap: >-
+        {% set ns = namespace(items=[]) %}
+        {% for b in bulb_list %}
+          {% set ns.items = ns.items + [dict(entity=b, was_on=is_state(b, 'on'))] %}
+        {% endfor %}
+        {{ (ns.items | to_json) | from_json }}
+
+  # 7. Write the SBM option. Each attempt re-runs the busy gate and re-reads
+  # the select first, so a restart script's own write is never doubled.
+  - repeat:
+      sequence:
+        - sequence: *busy_gate
+        - if:
+            - condition: template
+              value_template: >-
+                {{ states(cfg_select) not in ['unavailable', 'unknown', '', sbm_option]
+                   and states(cfg_switch) not in ['unavailable', 'unknown', ''] }}
+          then:
+            # A failed write is acceptable: the read-back below decides and the next attempt retries.
+            - action: select.select_option
+              target:
+                entity_id: "{{ cfg_select }}"
+              data:
+                option: "{{ sbm_option }}"
+              continue_on_error: true
+            - wait_template: "{{ states(cfg_select) == sbm_option }}"
+              timeout:
+                seconds: "{{ cfg_verify_s | float(10) }}"
+              continue_on_timeout: true
+        - if:
+            - condition: template
+              value_template: >-
+                {{ states(cfg_select) != sbm_option
+                   and repeat.index < (cfg_write_attempts | int(1))
+                   and (cfg_write_retry_s | float(0)) > 0 }}
+          then:
+            - delay:
+                seconds: "{{ cfg_write_retry_s | float(0) }}"
+      until:
+        - condition: template
+          value_template: "{{ states(cfg_select) == sbm_option or repeat.index >= (cfg_write_attempts | int(1)) }}"
+  - if:
+      - condition: template
+        value_template: "{{ states(cfg_select) != sbm_option }}"
+    then:
+      - variables:
+          n_msg: >-
+            Smart bulb mode was not restored: the select still reads
+            {{ states(cfg_select) }} after {{ cfg_write_attempts | int(1) }} write attempts.
+      - sequence: *notify_steps
+      - stop: Still out of smart bulb mode after the write attempts.
+
+  # 8. Bulbs. Nothing to restore without a list.
+  - if:
+      - condition: template
+        value_template: "{{ bulb_list | length == 0 }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ n_id }}"
+      - stop: Smart bulb mode restored; no bulbs listed.
+
+  # 8a. Wait for the bulbs to come back, listening for deliberate light calls.
+  - variables:
+      deliberate: []
+      bulb_deadline: "{{ now().timestamp() + (cfg_bulb_wait_s | float(0)) }}"
+  - repeat:
+      while:
+        - condition: template
+          value_template: >-
+            {% set ns = namespace(wait=false) %}
+            {% for b in bulb_list %}
+              {% if b not in deliberate and states(b) in ['unavailable', 'unknown', ''] %}
+                {% set ns.wait = true %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.wait and now().timestamp() < bulb_deadline }}
+      sequence:
+        - wait_for_trigger:
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: light
+                service: turn_on
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: light
+                service: turn_off
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: light
+                service: toggle
+            - trigger: state
+              entity_id: !input bulbs
+          timeout:
+            seconds: "{{ [[bulb_deadline - now().timestamp(), 5] | min, 0.1] | max }}"
+          continue_on_timeout: true
+        - variables:
+            deliberate: >-
+              {% set ns = namespace(found=(deliberate | list)) %}
+              {% set trig = wait.trigger | default(none, true) %}
+              {% if trig is not none and trig.event is defined and trig.event is not none %}
+                {% set ectx = trig.event.context %}
+                {# Our own calls never count. #}
+                {% if ectx is none or (ectx.id != context.id and ectx.parent_id != context.id) %}
+                  {% set sd = trig.event.data.service_data | default({}, true) %}
+                  {% set tgt = sd.get('target') or {} %}
+                  {% set named = namespace(ids=[]) %}
+                  {% for src in [sd.get('entity_id'), tgt.get('entity_id') if tgt is mapping else none] %}
+                    {% if src is string %}
+                      {% set named.ids = named.ids + [src] %}
+                    {% elif src is iterable and src is not none %}
+                      {% set named.ids = named.ids + (src | list) %}
+                    {% endif %}
+                  {% endfor %}
+                  {% if named.ids | select('in', group_list) | list | length > 0 %}
+                    {% set ns.found = ns.found + bulb_list %}
+                  {% else %}
+                    {% set ns.found = ns.found + (bulb_list | select('in', named.ids) | list) %}
+                  {% endif %}
+                {% endif %}
+              {% endif %}
+              {{ ns.found | unique | list }}
+
+  # 8b. Restore: only bulbs that are available, not deliberate and different.
+  - variables:
+      want_on: >-
+        {{ bulb_snap | selectattr('was_on') | map(attribute='entity') | list }}
+      want_off: >-
+        {{ bulb_snap | rejectattr('was_on') | map(attribute='entity') | list }}
+      fix_on: >-
+        {{ want_on | reject('in', deliberate) | reject('is_state', 'on')
+           | reject('is_state', 'unavailable') | reject('is_state', 'unknown') | list }}
+      fix_off: >-
+        {{ want_off | reject('in', deliberate) | reject('is_state', 'off')
+           | reject('is_state', 'unavailable') | reject('is_state', 'unknown') | list }}
+  - if:
+      - condition: template
+        value_template: "{{ fix_on | length > 0 }}"
+    then:
+      # A failed call is acceptable: the check below catches the bulb and retries once.
+      - action: light.turn_on
+        target:
+          entity_id: "{{ fix_on }}"
+        continue_on_error: true
+  - if:
+      - condition: template
+        value_template: "{{ fix_off | length > 0 }}"
+    then:
+      - action: light.turn_off
+        target:
+          entity_id: "{{ fix_off }}"
+        continue_on_error: true
+
+  # 8c. Check once, retry once, then report what is still wrong.
+  - variables:
+      bulb_check: >-
+        {% set ns = namespace(bad=[]) %}
+        {% for b in bulb_list if b not in deliberate %}
+          {% set want = 'on' if b in want_on else 'off' %}
+          {% if not is_state(b, want) %}{% set ns.bad = ns.bad + [b] %}{% endif %}
+        {% endfor %}
+        {{ ns.bad }}
+  - if:
+      - condition: template
+        value_template: "{{ bulb_check | length > 0 }}"
+    then:
+      - wait_template: >-
+          {% set ns = namespace(bad=0) %}
+          {% for b in bulb_list if b not in deliberate %}
+            {% if not is_state(b, 'on' if b in want_on else 'off') %}{% set ns.bad = ns.bad + 1 %}{% endif %}
+          {% endfor %}
+          {{ ns.bad == 0 }}
+        timeout:
+          seconds: "{{ cfg_verify_s | float(10) }}"
+        continue_on_timeout: true
+      - variables:
+          retry_on: >-
+            {{ want_on | reject('in', deliberate) | reject('is_state', 'on')
+               | reject('is_state', 'unavailable') | reject('is_state', 'unknown') | list }}
+          retry_off: >-
+            {{ want_off | reject('in', deliberate) | reject('is_state', 'off')
+               | reject('is_state', 'unavailable') | reject('is_state', 'unknown') | list }}
+      - if:
+          - condition: template
+            value_template: "{{ retry_on | length > 0 }}"
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: "{{ retry_on }}"
+            continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ retry_off | length > 0 }}"
+        then:
+          - action: light.turn_off
+            target:
+              entity_id: "{{ retry_off }}"
+            continue_on_error: true
+      - if:
+          - condition: template
+            value_template: "{{ (retry_on | length) + (retry_off | length) > 0 }}"
+        then:
+          - wait_template: >-
+              {% set ns = namespace(bad=0) %}
+              {% for b in bulb_list if b not in deliberate %}
+                {% if not is_state(b, 'on' if b in want_on else 'off') %}{% set ns.bad = ns.bad + 1 %}{% endif %}
+              {% endfor %}
+              {{ ns.bad == 0 }}
+            timeout:
+              seconds: "{{ cfg_verify_s | float(10) }}"
+            continue_on_timeout: true
+      - variables:
+          bulb_check: >-
+            {% set ns = namespace(bad=[]) %}
+            {% for b in bulb_list if b not in deliberate %}
+              {% if not is_state(b, 'on' if b in want_on else 'off') %}
+                {% set ns.bad = ns.bad + [b ~ ' (' ~ states(b) ~ ', wanted ' ~ ('on' if b in want_on else 'off') ~ ')'] %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.bad }}
+  - if:
+      - condition: template
+        value_template: "{{ bulb_check | length > 0 }}"
+    then:
+      - variables:
+          n_msg: >-
+            Smart bulb mode is back on, but not every bulb was restored:
+            {{ bulb_check | join(', ') }}.
+      - sequence: *notify_steps
+      - stop: Smart bulb mode restored; some bulbs were not restored.
+  - action: persistent_notification.dismiss
+    data:
+      notification_id: "{{ n_id }}"
