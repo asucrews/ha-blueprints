@@ -57,6 +57,7 @@ This folder contains implementation-focused documentation for the active bluepri
 | `away_arm_check.yaml` | script | `v1.0.0` | `2026.12.1` | [`away_arm_check.md`](./away_arm_check.md) |
 | `restart_hook_test.yaml` | script | `v1.1.0` | `2026.12.1` | [`restart_hook_test.md`](./restart_hook_test.md) |
 | `restart_smart_bulb_mode.yaml` | script | `v1.0.3` | `2026.12.1` | [`restart_smart_bulb_mode.md`](./restart_smart_bulb_mode.md) |
+| `smart_bulb_mode_keeper.yaml` | automation | `v1.0.0` | `2026.12.1` | [`smart_bulb_mode_keeper.md`](./smart_bulb_mode_keeper.md) |
 
 ## Automation Blueprints
 
@@ -211,6 +212,10 @@ This folder contains implementation-focused documentation for the active bluepri
 37. [Scheduled Device Restart](./scheduled_device_restart.md)
     - Source: `blueprints/automation/scheduled_device_restart/v1/scheduled_device_restart.yaml`
     - Example: `examples/scheduled_device_restart/example_scheduled_device_restart_automation.yaml`
+
+38. [Smart Bulb Mode Keeper](./smart_bulb_mode_keeper.md)
+    - Source: `blueprints/automation/smart_bulb_mode_keeper/v1/smart_bulb_mode_keeper.yaml`
+    - Example: `examples/smart_bulb_mode_keeper/example_smart_bulb_mode_keeper_automation.yaml`
 
 ## Script Blueprints
 

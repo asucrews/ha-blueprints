@@ -66,6 +66,8 @@ Every example targets the current blueprint except the ones marked legacy; their
   - Zooz switch button-mapping example for the deprecated Zooz All Light Switch (Modified) blueprint; use `zwave_scene_switch/` for new setups.
 - `zooz_zen37_remote/`
   - Zooz ZEN37 wall remote example (Zooz ZEN37 Wall Remote v1 blueprint).
+- `smart_bulb_mode_keeper/`
+  - Keep a Z-Wave switch in smart bulb mode and restore its bulbs (Smart Bulb Mode Keeper v1 blueprint).
 
 ### Garage, locks and notifications
 

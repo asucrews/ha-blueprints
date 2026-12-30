@@ -1,0 +1,22 @@
+- id: example_smart_bulb_mode_keeper_front_door
+  alias: Example Front Door - Smart Bulb Mode Keeper
+  description: >-
+    Keep the example front door switch in smart bulb mode; restore the example
+    bulb's on/off state afterwards.
+  use_blueprint:
+    # Replace the WHOLE path with the installed path of this blueprint (for a standard
+    # GitHub import: <owner>/<filename>.yaml, e.g. asucrews/<filename>.yaml).
+    path: YOUR_NAMESPACE/smart_bulb_mode_keeper.yaml
+    input:
+      switch_entity: light.example_switch
+      sbm_select: select.example_switch_smart_bulb_mode
+      node_status: sensor.example_switch_node_status
+      ping_button: button.example_switch_ping
+      bulbs:
+        - light.example_bulb
+      bulb_groups:
+        - light.example_bulb_group
+      # Restart pre/post scripts that change the switch's SBM; the keeper waits for them.
+      busy_entities:
+        - script.example_restart_pre
+        - script.example_restart_post
