@@ -21,7 +21,8 @@ blueprint:
         `alive` for 10 s; (3) Home Assistant starts (the run first waits
         `start_delay_s`, default 480 s, so the restart hooks can finish);
         (4) automations are reloaded (a reload drops the pending `for:`
-        timer, so the run checks the switch again).
+        timer, so the run checks the switch again; if the select left SBM
+        less than `out_of_sbm_for_s` ago, it first waits out the rest).
         Every path runs the same checks, so a trigger that finds the switch
         already in SBM does nothing. A manual Run does the same.
       • Model: read from the select's options. `Enable` means VZW31-SN (SBM
@@ -41,8 +42,10 @@ blueprint:
         Still unreachable: no write, a notification, stop. The next `alive`
         trigger tries again. Without a node status sensor the node counts as
         not dead, but the switch and select still must be available.
-      • Write: bulb states are recorded first (`on` stays on; `off`,
-        `unavailable` and `unknown` count as off). Then `select.select_option`
+      • Write: bulb states are recorded right before the first write, after
+        the busy wait (`on` stays on; `off`, `unavailable` and `unknown`
+        count as off). If nothing needs writing (the select reads SBM again
+        after the busy wait), no bulb is touched. `select.select_option`
         sets the SBM option, up to `write_attempts` times (default 3), waiting
         `write_verify_timeout_s` for the select to read it back and
         `write_retry_s` between attempts. A bulb that the select cut power to
@@ -385,6 +388,7 @@ variables:
   cfg_busy_timeout_s: !input busy_wait_timeout_s
   cfg_busy_settle_s: !input busy_settle_s
   cfg_start_delay_s: !input start_delay_s
+  cfg_out_for_s: !input out_of_sbm_for_s
   cfg_write_attempts: !input write_attempts
   cfg_write_retry_s: !input write_retry_s
   cfg_verify_s: !input write_verify_timeout_s
@@ -412,6 +416,31 @@ actions:
     then:
       - delay:
           seconds: "{{ cfg_start_delay_s | float(0) }}"
+
+  # 0b. A reload starts the run at once, but the 2-minute rule still holds: when
+  # the select left SBM less than out_of_sbm_for_s ago, wait out the rest (the
+  # template trigger will not fire for a state that was already true), then
+  # make sure it is still out of SBM.
+  - if:
+      - condition: template
+        value_template: >-
+          {% set opts = state_attr(cfg_select, 'options') or [] %}
+          {% set sbm = 'Enable' if 'Enable' in opts else ('Local and Z-Wave control disabled' if 'Local and Z-Wave control disabled' in opts else '') %}
+          {{ trig_id == 'reloaded' and sbm != ''
+             and states(cfg_select) not in ['unavailable', 'unknown', '', sbm]
+             and (now() - states[cfg_select].last_changed).total_seconds() < (cfg_out_for_s | float(0)) }}
+    then:
+      - delay:
+          seconds: >-
+            {{ [(cfg_out_for_s | float(0)) - (now() - states[cfg_select].last_changed).total_seconds(), 0.1] | max }}
+      - if:
+          - condition: template
+            value_template: >-
+              {% set opts = state_attr(cfg_select, 'options') or [] %}
+              {% set sbm = 'Enable' if 'Enable' in opts else ('Local and Z-Wave control disabled' if 'Local and Z-Wave control disabled' in opts else '') %}
+              {{ sbm == '' or states(cfg_select) in ['unavailable', 'unknown', '', sbm] }}
+        then:
+          - stop: Back in smart bulb mode (or unreachable) during the wait; the other triggers cover it.
 
   # 1. Busy gate: wait for the restart scripts (or any busy entity), settle,
   # and stop quietly when it never clears. The same gate runs before each write.
@@ -528,9 +557,11 @@ actions:
               notification_id: "{{ n_id }}"
               title: "{{ n_title }}"
               message: "{{ n_msg }}"
+          # No push on a reload: each reload would repeat it. The persistent
+          # notification (same id) is replaced, not stacked.
           - if:
               - condition: template
-                value_template: "{{ cfg_notify | string | trim != '' }}"
+                value_template: "{{ cfg_notify | string | trim != '' and trig_id != 'reloaded' }}"
             then:
               # A missing notify action must not hide the failure above.
               - action: "{{ cfg_notify | trim }}"
@@ -567,18 +598,17 @@ actions:
           notification_id: "{{ n_id }}"
       - stop: Already in smart bulb mode.
 
-  # 6. Record the bulbs before any write (on stays on; everything else is off).
+  # 6. No write yet, so no snapshot yet.
   - variables:
       sbm_option: "{{ sbm_option | trim }}"
-      bulb_snap: >-
-        {% set ns = namespace(items=[]) %}
-        {% for b in bulb_list %}
-          {% set ns.items = ns.items + [dict(entity=b, was_on=is_state(b, 'on'))] %}
-        {% endfor %}
-        {{ (ns.items | to_json) | from_json }}
+      wrote: false
+      bulb_snap: []
 
   # 7. Write the SBM option. Each attempt re-runs the busy gate and re-reads
-  # the select first, so a restart script's own write is never doubled.
+  # the select first, so a restart script's own write is never doubled. The
+  # bulbs are recorded right before the first real write (on stays on;
+  # everything else is off), after the busy wait, so a state change during a
+  # long wait is not undone.
   - repeat:
       sequence:
         - sequence: *busy_gate
@@ -588,6 +618,17 @@ actions:
                 {{ states(cfg_select) not in ['unavailable', 'unknown', '', sbm_option]
                    and states(cfg_switch) not in ['unavailable', 'unknown', ''] }}
           then:
+            - if:
+                - condition: template
+                  value_template: "{{ not wrote }}"
+              then:
+                - variables:
+                    bulb_snap: >-
+                      {% set ns = namespace(items=[]) %}
+                      {% for b in bulb_list %}
+                        {% set ns.items = ns.items + [dict(entity=b, was_on=is_state(b, 'on'))] %}
+                      {% endfor %}
+                      {{ (ns.items | to_json) | from_json }}
             # A failed write is acceptable: the read-back below decides and the next attempt retries.
             - action: select.select_option
               target:
@@ -595,6 +636,8 @@ actions:
               data:
                 option: "{{ sbm_option }}"
               continue_on_error: true
+            - variables:
+                wrote: true
             - wait_template: "{{ states(cfg_select) == sbm_option }}"
               timeout:
                 seconds: "{{ cfg_verify_s | float(10) }}"
@@ -611,6 +654,16 @@ actions:
       until:
         - condition: template
           value_template: "{{ states(cfg_select) == sbm_option or repeat.index >= (cfg_write_attempts | int(1)) }}"
+  # 7a. Nothing written (the select read SBM again after the busy gate): no
+  # bulb was touched, so there is nothing to restore.
+  - if:
+      - condition: template
+        value_template: "{{ not wrote and states(cfg_select) == sbm_option }}"
+    then:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "{{ n_id }}"
+      - stop: Already in smart bulb mode; nothing written.
   - if:
       - condition: template
         value_template: "{{ states(cfg_select) != sbm_option }}"

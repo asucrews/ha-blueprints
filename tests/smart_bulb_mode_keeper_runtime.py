@@ -109,9 +109,13 @@ class World:
         self.scheduled = []
         self.on_ping = None
 
-    def set(self, entity_id, state, attrs=None):
+    def set(self, entity_id, state, attrs=None, age=0):
+        """Set a state; `age` backdates last_changed (seconds) for a state that changes."""
         old = self.hass.states.get(entity_id)
-        self.hass.states.async_set(entity_id, state, attrs if attrs is not None else (dict(old.attributes) if old else {}))
+        self.hass.states.async_set(
+            entity_id, state, attrs if attrs is not None else (dict(old.attributes) if old else {}),
+            timestamp=(time.time() - age) if age else None,
+        )
 
     def log(self, svc, call):
         self.calls.append({
@@ -273,12 +277,13 @@ def initial_states(world, **over):
         w.set(eid, *(state if isinstance(state, tuple) else (state,)))
 
 
-async def start(text, extra=None, setup=None, remove=(), trig=True):
+async def start(text, extra=None, setup=None, remove=(), trig=True, out_age=0):
     """Attach the blueprint's triggers on a fresh bare core; return an Env.
 
     A template trigger only fires on a false -> true change, so a select that `setup` leaves out of SBM
     is put back first and flipped out after the triggers are attached (trig=False: it stays as set and
-    the scenario starts the run itself, with a manual run or the start event).
+    the scenario starts the run itself, with a manual run or the start event). `out_age` backdates the
+    select's last_changed when it is flipped out again (the reload trigger checks how long it has been out).
     """
     config_dir = tempfile.TemporaryDirectory(prefix="sbm-keeper-runtime-")
     hass = core.HomeAssistant(config_dir.name)
@@ -335,7 +340,7 @@ async def start(text, extra=None, setup=None, remove=(), trig=True):
     env = Env(hass, config_dir, world, [script], unsubs, tasks, errors, [run_actions])
     await hass.async_block_till_done()
     if flip:
-        world.set(SEL, flip[0], flip[1])
+        world.set(SEL, flip[0], flip[1], age=out_age)
     return env
 
 
@@ -798,7 +803,7 @@ async def main():
     def out_setup(w):
         w.set(SEL, "Disable")
         w.boot.update({BULB: "off"})
-    env = await start(text, {"out_of_sbm_for_s": 3600}, out_setup)
+    env = await start(text, {"out_of_sbm_for_s": 3600}, out_setup, out_age=4000)
     await asyncio.sleep(0.4)
     check("reload: nothing happens before the event (out-of-SBM timer is long)", env.world.calls == [], str(env.world.calls))
     env.hass.bus.async_fire("automation_reloaded")
@@ -810,7 +815,7 @@ async def main():
           and w.where("persistent_notification.create") == [] and env.errors == [], str(w.calls))
     await env.finish()
 
-    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on")))
+    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on")), out_age=4000)
     env.hass.bus.async_fire("automation_reloaded")
     await asyncio.sleep(0.9)
     check("reload while busy: waits, no write", env.world.where("select.select_option") == [], str(env.world.calls))
@@ -833,13 +838,95 @@ async def main():
           and w.where("persistent_notification.create") == [] and len(dismiss) == 1 and env.errors == [], str(w.calls))
     await env.finish()
 
-    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")))
+    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")), out_age=4000)
     env.hass.bus.async_fire("automation_reloaded")
     await env.idle(10)
     check("reload with a dead node: pinged, no write, notification (same gates as the other triggers)",
           len(env.world.where("button.press")) == 2 and env.world.where("select.select_option") == []
           and len(env.world.where("persistent_notification.create")) == 1)
     await env.finish()
+
+    # A reload does not push the optional notify action (the persistent notification is replaced, not stacked);
+    # the same failure from a manual run does push it.
+    env = await start(text, {"out_of_sbm_for_s": 3600, "notify_service": "notify.test_notify"},
+                      lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")), out_age=4000)
+    env.hass.bus.async_fire("automation_reloaded")
+    await env.idle(10)
+    check("reload with a dead node: persistent notification yes, notify push no",
+          len(env.world.where("persistent_notification.create")) == 1 and env.world.where("notify.test_notify") == [], str(env.world.calls))
+    await env.finish()
+    env = await start(text, {"out_of_sbm_for_s": 3600, "notify_service": "notify.test_notify"},
+                      lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")), out_age=4000, trig=False)
+    env.manual()
+    await env.idle(10)
+    check("manual run with a dead node: notify push is sent (only a reload skips it)",
+          len(env.world.where("persistent_notification.create")) == 1 and len(env.world.where("notify.test_notify")) == 1, str(env.world.calls))
+    await env.finish()
+
+    # The reload honours the out_of_sbm_for_s rule: a select that left SBM only just now is not written until
+    # it has been out that long (the template trigger will not fire for a state that was already true).
+    t_before = time.monotonic()
+    env = await start(text, {"out_of_sbm_for_s": 1.5}, out_setup, trig=False)
+    env.hass.bus.async_fire("automation_reloaded")
+    await asyncio.sleep(0.9)
+    check("reload 0.9 s after the select left SBM (rule 1.5 s): no write yet", env.world.where("select.select_option") == [], str(env.world.calls))
+    await env.until(lambda: env.world.where("select.select_option"), 3)
+    gap = env.world.where("select.select_option")[0]["t"] - t_before if env.world.where("select.select_option") else 0
+    await env.idle(8)
+    w = env.world
+    check("reload honours the rule: written once the select has been out for 1.5 s", gap >= 1.5, f"{gap:.2f}")
+    check("reload honours the rule: select reads Enable, bulb restored, no notification, no errors",
+          len(w.where("select.select_option")) == 1 and w.hass.states.get(SEL).state == "Enable" and w.targets("light.turn_on") == [BULB]
+          and w.targets("light.turn_off") == [] and w.where("persistent_notification.create") == [] and env.errors == [], str(w.calls))
+    await env.finish()
+
+    # Back in SBM during that wait: the run stops quietly (no write, no light call, no notification).
+    env = await start(text, {"out_of_sbm_for_s": 1.5}, out_setup, trig=False)
+    env.hass.bus.async_fire("automation_reloaded")
+    await asyncio.sleep(0.4)
+    env.world.set(SEL, "Enable")
+    await env.idle(8)
+    w = env.world
+    check("reload, select back in SBM during the 2-minute wait: no write, no light call, no notification",
+          w.calls == [] and env.errors == [], str(w.calls))
+    await env.finish()
+
+    # ---- 7d. The bulb snapshot is taken at the first write, not before the busy gate ---------------
+    # A restart script turns busy on after the first busy gate (during the ping wait); the run waits at the
+    # per-write gate. What happens to the switch and the bulb while it waits must decide what is restored.
+    def late_busy(w):
+        w.set(SEL, "Disable")
+        w.set(NODE, "dead")
+        w.set(BULB, "on")
+
+        def ping():
+            w.set(NODE, "alive")
+            w.set(BUSY1, "on")
+        w.on_ping = ping
+
+    async def late_busy_run(src, back_in_sbm):
+        env = await start(src, {"ping_retry_delay_s": 0.5}, late_busy)
+        w = env.world
+        await env.until(lambda: w.where("button.press"), 3)
+        await asyncio.sleep(0.9)  # past the ping block: the run is waiting at the per-write busy gate
+        w.set(BULB, "off")  # someone turns the bulb off during the wait
+        if back_in_sbm:
+            w.set(SEL, "Enable")  # the restart script put the switch back itself
+        w.set(BUSY1, "off")
+        ok = await env.idle(10)
+        out = {"writes": w.where("select.select_option"), "on": w.targets("light.turn_on"), "off": w.targets("light.turn_off"),
+               "dismiss": w.where("persistent_notification.dismiss"), "create": w.where("persistent_notification.create"),
+               "ok": ok, "errors": env.errors, "calls": w.calls}
+        await env.finish()
+        return out
+
+    r = await late_busy_run(text, True)
+    check("busy after step 1, select back in SBM during the wait: zero select writes, zero light calls",
+          r["writes"] == [] and r["on"] == [] and r["off"] == [] and r["create"] == [] and r["ok"] and r["errors"] == [], str(r["calls"]))
+    check("busy after step 1, select back in SBM during the wait: old notification dismissed", len(r["dismiss"]) >= 1, str(r["dismiss"]))
+    r = await late_busy_run(text, False)
+    check("bulb changes during the busy wait, then a write: the bulb is recorded after the wait (off), so it is turned off again",
+          len(r["writes"]) == 1 and r["off"] == [BULB] and r["on"] == [] and r["create"] == [] and r["errors"] == [], str(r["calls"]))
 
     # ---- 8. mode single and trigger loss ---------------------------------------------------------
     env = await start(text, setup=lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on"), w.boot.update({BULB: "off"})), trig=False)
@@ -905,7 +992,7 @@ async def main():
     check("mutant without the deliberate-call match turns the bulb on again", on == [BULB], f"{on} {off}")
 
     async def reload_scenario(src):
-        env = await start(src, {"out_of_sbm_for_s": 3600}, out_setup)
+        env = await start(src, {"out_of_sbm_for_s": 3600}, out_setup, out_age=4000)
         env.hass.bus.async_fire("automation_reloaded")
         await asyncio.sleep(1.0)
         writes = env.world.where("select.select_option")
@@ -928,6 +1015,46 @@ async def main():
     broken = mutant(text, "      sequence: *listen_step", "      sequence:\n        - delay:\n            seconds: 0.1", 1)
     r = await stale(broken, 1.2, start_state="on", boot="on", then=("on", 0.1), user_call=("light.turn_off", BULB))
     check("mutant whose grace does not listen turns the bulb on again after a deliberate call", r["on"] == [BULB], str(r))
+
+    early = mutant(text, "      wrote: false\n      bulb_snap: []\n", """      wrote: false
+      bulb_snap: >-
+        {% set ns = namespace(items=[]) %}
+        {% for b in bulb_list %}
+          {% set ns.items = ns.items + [dict(entity=b, was_on=is_state(b, 'on'))] %}
+        {% endfor %}
+        {{ (ns.items | to_json) | from_json }}
+""", 1)
+    broken = mutant(early, '"{{ not wrote }}"', '"{{ false }}"', 1)
+    r = await late_busy_run(broken, False)
+    check("mutant with the snapshot before the busy gate misses the change made during the wait", r["off"] == [], str(r["calls"]))
+    broken = mutant(early, '"{{ not wrote and states(cfg_select) == sbm_option }}"', '"{{ false }}"', 1)
+    r = await late_busy_run(broken, True)
+    check("mutant with the early snapshot and no no-write stop (the old behaviour) runs the bulb phase although nothing was written", r["on"] != [] or r["off"] != [], str(r["calls"]))
+
+    async def reload_rule_scenario(src):
+        env = await start(src, {"out_of_sbm_for_s": 1.5}, out_setup, trig=False)
+        env.hass.bus.async_fire("automation_reloaded")
+        await asyncio.sleep(0.9)
+        writes = env.world.where("select.select_option")
+        await env.finish()
+        return writes
+
+    check("mutant baseline: a reload 0.9 s after Disable waits for the 1.5 s rule", await reload_rule_scenario(text) == [])
+    broken = mutant(text, "{{ trig_id == 'reloaded' and sbm != ''", "{{ false and sbm != ''", 1)
+    check("mutant without the reload wait writes at once", await reload_rule_scenario(broken) != [], "mutant was not caught")
+
+    async def reload_notify_scenario(src):
+        env = await start(src, {"out_of_sbm_for_s": 3600, "notify_service": "notify.test_notify"},
+                          lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")), out_age=4000)
+        env.hass.bus.async_fire("automation_reloaded")
+        await env.idle(10)
+        pushes = env.world.where("notify.test_notify")
+        await env.finish()
+        return pushes
+
+    check("mutant baseline: a reload sends no notify push", await reload_notify_scenario(text) == [])
+    broken = mutant(text, " and trig_id != 'reloaded' }}", " }}", 1)
+    check("mutant that pushes on a reload is caught", await reload_notify_scenario(broken) != [], "mutant was not caught")
 
     print()
     if failures:
