@@ -1,7 +1,8 @@
 """Offline HA automation-runtime checks for smart_bulb_mode_keeper; needs Home Assistant installed.
 
 No live connection, physical services, pytest plugin, or HA startup is needed. The blueprint's real
-triggers (template with `for:`, state `dead` -> `alive` with `for:`, `homeassistant` start) are attached
+triggers (template with `for:`, state `dead` -> `alive` with `for:`, `homeassistant` start,
+`automation_reloaded` event) are attached
 to a bare Home Assistant core, so trigger wiring, the busy gate, the ping block, the write loop, the
 bulb wait and the notifications all run. Fake services (`select`, `light`, `button`,
 `persistent_notification`, one notify action) record every call and change fake device state the way a
@@ -67,6 +68,7 @@ BASE = {
     "ping_timeout_s": 0.4,
     "ping_retry_delay_s": 0.05,
     "bulb_wait_s": 2,
+    "bulb_boot_grace_s": 0.2,
     "notify_service": "",
 }
 
@@ -102,6 +104,7 @@ class World:
         self.deaf = set()  # bulbs that ignore light commands
         self.cycle = [BULB]  # bulbs that lose power on a select write
         self.boot = {}  # bulb -> state it comes back in
+        self.boot_then = {}  # bulb -> (state, delay): changes again this long after it came back
         self.boot_delay = 0.3
         self.scheduled = []
         self.on_ping = None
@@ -147,9 +150,9 @@ class World:
         async def _noop(call):
             self.log(f"{call.domain}.{call.service}", call)
 
-        def light(state):
+        def light(state, name=None):
             async def handler(call):
-                self.log(f"light.turn_{state}", call)
+                self.log(name or f"light.turn_{state}", call)
                 for eid in as_list(call.data.get("entity_id")):
                     st = self.hass.states.get(eid)
                     if eid not in self.deaf and st is not None and st.state != "unavailable":
@@ -165,6 +168,10 @@ class World:
         self.hass.services.async_register("light", "turn_on", light("on"))
         self.hass.services.async_register("light", "turn_off", light("off"))
         self.hass.services.async_register("light", "toggle", _noop)
+        # homeassistant.* forwards to the light the way the real service does (same context).
+        for svc, state in (("turn_on", "on"), ("turn_off", "off")):
+            self.hass.services.async_register("homeassistant", svc, light(state, f"homeassistant.{svc}"))
+        self.hass.services.async_register("homeassistant", "toggle", _noop)
         self.hass.services.async_register("button", "press", press)
         self.hass.services.async_register("persistent_notification", "create", _noop)
         self.hass.services.async_register("persistent_notification", "dismiss", _noop)
@@ -173,6 +180,10 @@ class World:
     async def _boot(self, bulb):
         await asyncio.sleep(self.boot_delay)
         self.set(bulb, self.boot.get(bulb, "on"))
+        if bulb in self.boot_then:
+            state, delay = self.boot_then[bulb]
+            await asyncio.sleep(delay)
+            self.set(bulb, state)
 
     async def user(self, svc, entity_id, state=None):
         """A deliberate light command from someone else (own context, recorded as user)."""
@@ -728,6 +739,108 @@ async def main():
     # toggle is deliberate too (it is heard; toggle service is a recorder only).
     await deliberate("toggle", "light.toggle", BULB, True)
 
+    # Homeassistant.* calls count as deliberate too (same as light.*).
+    await deliberate("homeassistant.turn_off, string entity_id", "homeassistant.turn_off", BULB, True)
+    await deliberate("homeassistant.turn_on, list entity_id", "homeassistant.turn_on", [OTHER, BULB], True, start_state="off", boot="on")
+    await deliberate("homeassistant.turn_off on a listed group", "homeassistant.turn_off", GROUP, True)
+    await deliberate("homeassistant.turn_off to an unrelated light", "homeassistant.turn_off", OTHER, False)
+    await deliberate("homeassistant.toggle", "homeassistant.toggle", BULB, True)
+
+    # ---- 7b. Bulb boot grace --------------------------------------------------------------------
+    # The bulb comes back reporting its old (stale) state, then reboots into its power-on state.
+    async def stale(src, grace, user_call=None, start_state="off", boot="off", then=("on", 0.4)):
+        def prep(w):
+            w.set(SEL, "Disable")
+            w.set(BULB, start_state)
+            w.boot.update({BULB: boot})
+            w.boot_then.update({BULB: then})
+        env = await start(src, {"bulb_boot_grace_s": grace}, prep)
+        w = env.world
+        await env.until(lambda: w.where("select.select_option"), 3)
+        t_write = w.where("select.select_option")[0]["t"] if w.where("select.select_option") else time.monotonic()
+        if user_call:
+            await env.until(lambda: w.hass.states.get(BULB).state == "unavailable", 2)
+            await env.until(lambda: w.hass.states.get(BULB).state != "unavailable", 2)
+            await asyncio.sleep(0.2)
+            await w.user(*user_call)
+        ok = await env.idle(10)
+        await asyncio.sleep(0.7)  # let a late reboot of the fake bulb finish
+        out = {"on": w.targets("light.turn_on"), "off": w.targets("light.turn_off"), "state": w.hass.states.get(BULB).state,
+               "late": [c["t"] - t_write for c in w.where("light.turn_off") + w.where("light.turn_on")],
+               "notified": w.where("persistent_notification.create"), "ok": ok, "errors": env.errors}
+        await env.finish()
+        return out
+
+    r = await stale(text, 1.2)
+    check("grace: stale off, then reboots on, snapshot off -> turned off after the grace",
+          r["off"] == [BULB] and r["on"] == [] and r["state"] == "off" and r["notified"] == [] and r["errors"] == [], str(r))
+    check("grace: the bulb is compared only after bulb_boot_grace_s (first call >= 1.3 s after the write)", r["late"] and min(r["late"]) >= 1.3, str(r["late"]))
+    r = await stale(text, 0)
+    check("grace 0: compares at once, so the later reboot to on is not caught (documents the input)", r["off"] == [] and r["state"] == "on", str(r))
+    r = await stale(text, 1.2, start_state="on", boot="on", then=("on", 0.1), user_call=("light.turn_off", BULB))
+    check("grace: deliberate light.turn_off during the grace -> bulb left alone", r["on"] == [] and r["off"] == [] and r["state"] == "off" and r["errors"] == [], str(r))
+    r = await stale(text, 1.2, start_state="on", boot="on", then=("on", 0.1), user_call=("homeassistant.turn_off", BULB))
+    check("grace: deliberate homeassistant.turn_off during the grace -> bulb left alone", r["on"] == [] and r["off"] == [] and r["state"] == "off", str(r))
+    r = await stale(text, 1.2, start_state="on", boot="on", then=("on", 0.1), user_call=("light.turn_off", OTHER))
+    check("grace: a call to an unrelated light during the grace is not deliberate (bulb still restored)", r["on"] == [BULB] or r["state"] == "on", str(r))
+
+    # The bulb phase stays bounded by bulb_wait_s + bulb_boot_grace_s + the check waits (bulb never returns).
+    env = await start(text, {"bulb_wait_s": 0.6, "bulb_boot_grace_s": 0.5}, lambda w: (w.set(SEL, "Disable"), w.boot.update({BULB: "unavailable"})))
+    await env.until(lambda: env.world.where("select.select_option"), 3)
+    t_write = env.world.where("select.select_option")[0]["t"]
+    await env.idle(10)
+    t_end = time.monotonic()
+    created = env.world.where("persistent_notification.create")
+    check("grace: total bulb phase bounded by bulb_wait_s + grace + check wait (1.7 s + slack)", (t_end - t_write) <= 3.0 and len(created) == 1 and env.errors == [], f"{t_end - t_write:.2f} {created} {env.errors}")
+    await env.finish()
+
+    # ---- 7c. automation_reloaded trigger -------------------------------------------------------
+    def out_setup(w):
+        w.set(SEL, "Disable")
+        w.boot.update({BULB: "off"})
+    env = await start(text, {"out_of_sbm_for_s": 3600}, out_setup)
+    await asyncio.sleep(0.4)
+    check("reload: nothing happens before the event (out-of-SBM timer is long)", env.world.calls == [], str(env.world.calls))
+    env.hass.bus.async_fire("automation_reloaded")
+    await env.until(lambda: env.world.where("select.select_option"), 3)
+    await env.idle(8)
+    w = env.world
+    check("reload while out of SBM: written, select reads Enable, bulb restored, no notification, no errors",
+          len(w.where("select.select_option")) == 1 and w.hass.states.get(SEL).state == "Enable" and w.targets("light.turn_on") == [BULB]
+          and w.where("persistent_notification.create") == [] and env.errors == [], str(w.calls))
+    await env.finish()
+
+    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on")))
+    env.hass.bus.async_fire("automation_reloaded")
+    await asyncio.sleep(0.9)
+    check("reload while busy: waits, no write", env.world.where("select.select_option") == [], str(env.world.calls))
+    t_off = time.monotonic()
+    env.world.set(BUSY1, "off")
+    await env.until(lambda: env.world.where("select.select_option"), 3)
+    gap = env.world.where("select.select_option")[0]["t"] - t_off if env.world.where("select.select_option") else 99
+    check("reload while busy: writes only after the settle time", 0.18 <= gap <= 0.9, f"{gap:.2f}")
+    await env.idle(8)
+    check("reload while busy: ends in SBM", env.world.hass.states.get(SEL).state == "Enable")
+    await env.finish()
+
+    env = await start(text, {"out_of_sbm_for_s": 3600})
+    env.hass.bus.async_fire("automation_reloaded")
+    await env.idle(5)
+    w = env.world
+    dismiss = w.where("persistent_notification.dismiss")
+    check("reload while already in SBM: no write, no light call, no failure notification, dismisses the old one",
+          w.where("select.select_option") == [] and w.targets("light.turn_on") + w.targets("light.turn_off") == []
+          and w.where("persistent_notification.create") == [] and len(dismiss) == 1 and env.errors == [], str(w.calls))
+    await env.finish()
+
+    env = await start(text, {"out_of_sbm_for_s": 3600}, lambda w: (w.set(SEL, "Disable"), w.set(NODE, "dead")))
+    env.hass.bus.async_fire("automation_reloaded")
+    await env.idle(10)
+    check("reload with a dead node: pinged, no write, notification (same gates as the other triggers)",
+          len(env.world.where("button.press")) == 2 and env.world.where("select.select_option") == []
+          and len(env.world.where("persistent_notification.create")) == 1)
+    await env.finish()
+
     # ---- 8. mode single and trigger loss ---------------------------------------------------------
     env = await start(text, setup=lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on"), w.boot.update({BULB: "off"})), trig=False)
     env.manual()
@@ -771,7 +884,7 @@ async def main():
     broken = mutant(text, '"{{ node_dead or ents_down }}"', '"{{ false }}"', 1)
     check("mutant without the dead-node stop writes to a dead node", await dead_scenario(broken) != [], "mutant was not caught")
 
-    async def deliberate_scenario(src):
+    async def deliberate_scenario(src, svc="light.turn_off"):
         def prep(w):
             w.set(SEL, "Disable")
             w.set(BULB, "on")
@@ -780,7 +893,7 @@ async def main():
         env = await start(src, {"bulb_wait_s": 3}, prep)
         await env.until(lambda: env.world.where("select.select_option"), 3)
         await asyncio.sleep(0.4)
-        await env.world.user("light.turn_off", BULB)
+        await env.world.user(svc, BULB)
         await env.idle(10)
         on, off = keeper_lights(env.world)
         await env.finish()
@@ -790,6 +903,31 @@ async def main():
     broken = mutant(text, "{% set ns.found = ns.found + (bulb_list | select('in', named.ids) | list) %}", "{% set ns.found = ns.found %}", 1)
     on, off = await deliberate_scenario(broken)
     check("mutant without the deliberate-call match turns the bulb on again", on == [BULB], f"{on} {off}")
+
+    async def reload_scenario(src):
+        env = await start(src, {"out_of_sbm_for_s": 3600}, out_setup)
+        env.hass.bus.async_fire("automation_reloaded")
+        await asyncio.sleep(1.0)
+        writes = env.world.where("select.select_option")
+        await env.finish()
+        return writes
+
+    check("mutant baseline: a reload fixes a switch that is out of SBM", await reload_scenario(text) != [])
+    broken = mutant(text, "event_type: automation_reloaded", "event_type: automation_reloaded_x", 1)
+    check("mutant without the reload trigger does nothing at a reload", await reload_scenario(broken) == [], "mutant was not caught")
+
+    broken = mutant(text, "domain: homeassistant\n", "domain: homeassistant_x\n", 3)
+    on, off = await deliberate_scenario(broken, "homeassistant.turn_off")
+    check("mutant without the homeassistant triggers turns the bulb on again after homeassistant.turn_off", on == [BULB], f"{on} {off}")
+    check("mutant baseline: deliberate homeassistant.turn_off leaves the bulb alone", await deliberate_scenario(text, "homeassistant.turn_off") == ([], []))
+
+    broken = mutant(text, "listen_until: \"{{ now().timestamp() + (cfg_grace_s | float(0)) }}\"", "listen_until: \"{{ now().timestamp() }}\"", 1)
+    r = await stale(broken, 1.2)
+    check("mutant without the boot grace misses the stale-off bulb that reboots on", r["off"] == [] and r["state"] == "on", str(r))
+
+    broken = mutant(text, "      sequence: *listen_step", "      sequence:\n        - delay:\n            seconds: 0.1", 1)
+    r = await stale(broken, 1.2, start_state="on", boot="on", then=("on", 0.1), user_call=("light.turn_off", BULB))
+    check("mutant whose grace does not listen turns the bulb on again after a deliberate call", r["on"] == [BULB], str(r))
 
     print()
     if failures:

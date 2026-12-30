@@ -41,16 +41,17 @@ Keeps one Z-Wave wall switch (Inovelli VZW31-SN or Zooz ZEN71) in smart bulb mod
 | `write_verify_timeout_s` | `number` | `10` | Read-back wait after a write and after bulb commands |
 | `ping_attempts` / `ping_timeout_s` / `ping_retry_delay_s` | `number` | `2` / `8` / `1` | Ping block (same shape as the WITB VZW31-SN on-hook) |
 | `bulb_wait_s` | `number` | `120` | Longest wait for each bulb to come back |
+| `bulb_boot_grace_s` | `number` | `10` | Grace after the bulbs are back: keep listening for deliberate calls before comparing with the recorded state (0 = none) |
 | `notify_service` | `text` | empty | Notify action called on a failure |
 
 ## Behavior
 
 - **Mode:** `single`, `max_exceeded: silent`. A trigger during a run is dropped; the run re-reads the state at its end and `out_of_sbm` fires again if the switch is still out later.
-- **Triggers:** `out_of_sbm` (template, `for: out_of_sbm_for_s`, inputs through `trigger_variables`), `node_alive` (state `dead` → `alive`, `for: 10 s`, enabled only when a node sensor is set), `ha_start` (`homeassistant` start; the run waits `start_delay_s` first).
-- **Flow:** start delay (start trigger only) → busy gate → model from the select options → already in SBM? (dismiss, stop) → ping block when the node is dead or the entities are down → still unreachable? (notify, stop) → unsupported model? (notify, stop) → record bulbs → write loop (busy gate and select re-read before every write) → still out? (notify, stop) → bulb wait with deliberate-call listening → turn on / turn off the bulbs that differ → check, one retry → notify the leftovers, or dismiss.
+- **Triggers:** `out_of_sbm` (template, `for: out_of_sbm_for_s`, inputs through `trigger_variables`), `node_alive` (state `dead` → `alive`, `for: 10 s`, enabled only when a node sensor is set), `ha_start` (`homeassistant` start; the run waits `start_delay_s` first), `reloaded` (`automation_reloaded` event; same gates as every other trigger).
+- **Flow:** start delay (start trigger only) → busy gate → model from the select options → already in SBM? (dismiss, stop) → ping block when the node is dead or the entities are down → still unreachable? (notify, stop) → unsupported model? (notify, stop) → record bulbs → write loop (busy gate and select re-read before every write) → still out? (notify, stop) → bulb wait and boot grace with deliberate-call listening → turn on / turn off the bulbs that differ → check, one retry → notify the leftovers, or dismiss.
 - **Busy gate:** waits for every `busy_entities` entity to be off (timeout `busy_wait_timeout_s`), waits `busy_settle_s`, and loops if one came back on. Still busy at the timeout: stops quietly (no notification).
-- **Deliberate calls:** `wait_for_trigger` on `call_service` events for `light` `turn_on` / `turn_off` / `toggle`, with a state trigger on the bulbs so the wait wakes when one returns. `service_data.entity_id` (or `target.entity_id`) as a string or list; a listed group in the call makes every listed bulb deliberate.
-- **Restarts:** the `for:` timer and a run in progress are lost on a Home Assistant restart or an automation reload; the start trigger covers a restart.
+- **Deliberate calls:** `wait_for_trigger` on `call_service` events for `light` and `homeassistant` `turn_on` / `turn_off` / `toggle`, with a state trigger on the bulbs so the wait wakes when one returns. `service_data.entity_id` (or `target.entity_id`) as a string or list; a listed group in the call makes every listed bulb deliberate.
+- **Restarts:** the `for:` timer and a run in progress are lost on a Home Assistant restart or an automation reload; the start trigger covers a restart and the reload trigger covers a reload (a run cut off by a reload starts again from the current state; bulbs the select write already cut power to count as off).
 
 ## Setup Order
 

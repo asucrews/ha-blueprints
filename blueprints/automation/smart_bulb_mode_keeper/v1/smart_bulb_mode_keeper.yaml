@@ -19,7 +19,9 @@ blueprint:
         `unavailable`/`unknown`) for `out_of_sbm_for_s` (default 120 s);
         (2) the switch's Z-Wave node status goes `dead` → `alive` and stays
         `alive` for 10 s; (3) Home Assistant starts (the run first waits
-        `start_delay_s`, default 480 s, so the restart hooks can finish).
+        `start_delay_s`, default 480 s, so the restart hooks can finish);
+        (4) automations are reloaded (a reload drops the pending `for:`
+        timer, so the run checks the switch again).
         Every path runs the same checks, so a trigger that finds the switch
         already in SBM does nothing. A manual Run does the same.
       • Model: read from the select's options. `Enable` means VZW31-SN (SBM
@@ -46,11 +48,16 @@ blueprint:
         `write_retry_s` between attempts. A bulb that the select cut power to
         is not touched until SBM is back.
       • Bulbs: after SBM reads back, the run waits up to `bulb_wait_s` for
-        each bulb to come back from `unavailable`/`unknown`, then turns on the
-        bulbs that were on and turns off the bulbs that were off (only those
-        that differ), checks, and retries once. While waiting it listens for
-        `light.turn_on`/`turn_off`/`toggle` calls: a bulb named in such a
-        call, or any bulb when a listed group light is named, is left alone.
+        each bulb to come back from `unavailable`/`unknown`, then keeps
+        listening for `bulb_boot_grace_s` more (default 10 s) so a bulb that
+        first reports its old state and then reboots into its power-on state
+        is caught. Then it turns on the bulbs that were on and turns off the
+        bulbs that were off (only those that differ), checks, and retries
+        once. While waiting and during the grace it listens for
+        `light` or `homeassistant` `turn_on`/`turn_off`/`toggle` calls: a bulb
+        named in such a call, or any bulb when a listed group light is named,
+        is left alone. The whole bulb phase is bounded by `bulb_wait_s` +
+        `bulb_boot_grace_s` + two `write_verify_timeout_s` checks.
       • Notifications: a persistent notification with an id per switch says
         what failed (unsupported model, still unreachable, still out of SBM,
         bulb not restored). A successful run, or one that finds the switch
@@ -62,24 +69,27 @@ blueprint:
     CONTROLS
       1. Busy entities (any `on`) → no write; the run waits, then settles.
       2. Node `dead` after the pings → no write.
-      3. A deliberate light command during the bulb wait → that bulb is left
-         alone.
+      3. A deliberate light command during the bulb wait or grace → that bulb
+         is left alone.
       To keep a switch out of SBM on purpose, turn this automation off.
 
     KNOWN LIMITS (v1.0.0)
       • A manual change that leaves SBM for `out_of_sbm_for_s` seconds is
         undone; there is no separate manual-change skip.
       • The `for:` timer and a run in progress are lost on a restart or an
-        automation reload. The start trigger covers a restart; a switch that
-        is already out of SBM at a reload is fixed by the next trigger.
+        automation reload. The start trigger covers a restart and the reload
+        trigger covers a reload (the new run starts at once, with no
+        `out_of_sbm_for_s` wait). A run cut off after the select write has
+        cut power to the bulbs records them as off in the new run.
       • A bulb that is still unavailable after `bulb_wait_s`, or that does not
         reach its recorded state after one retry, is reported and left as is.
         Bulbs that reboot into their own power-on state after the select
-        write are corrected only if they reach `on`/`off` before the checks.
+        write are corrected only if they do so within `bulb_boot_grace_s`
+        (or the check wait) of coming back.
       • Two light calls in the same event-loop tick: only the last is heard
         (Home Assistant `wait_for_trigger` behaviour).
-      • Light calls heard are `light` `turn_on`, `turn_off` and `toggle`;
-        scenes and other services are not.
+      • Calls heard are `light` and `homeassistant` `turn_on`, `turn_off` and
+        `toggle`; scenes and other services are not.
   input:
     switch_section:
       name: Switch
@@ -292,6 +302,20 @@ blueprint:
               step: 5
               unit_of_measurement: s
               mode: box
+        bulb_boot_grace_s:
+          name: Bulb boot grace
+          description: >
+            After the bulbs are back, keep listening for deliberate light calls this long before comparing
+            them with the recorded state. Catches a bulb that first reports its old state and then reboots
+            into its power-on state. 0 compares at once.
+          default: 10
+          selector:
+            number:
+              min: 0
+              max: 120
+              step: 1
+              unit_of_measurement: s
+              mode: box
     notify_section:
       name: Notifications
       icon: mdi:bell
@@ -345,6 +369,10 @@ triggers:
   - trigger: homeassistant
     id: ha_start
     event: start
+  # A reload drops the pending `for:` timer of the template trigger above.
+  - trigger: event
+    id: reloaded
+    event_type: automation_reloaded
 
 variables:
   cfg_switch: !input switch_entity
@@ -364,6 +392,7 @@ variables:
   cfg_ping_timeout_s: !input ping_timeout_s
   cfg_ping_retry_delay_s: !input ping_retry_delay_s
   cfg_bulb_wait_s: !input bulb_wait_s
+  cfg_grace_s: !input bulb_boot_grace_s
   cfg_notify: !input notify_service
   trig_id: "{{ trigger.id if trigger is defined and trigger.id is defined else 'manual' }}"
   node_id: >-
@@ -607,6 +636,7 @@ actions:
   - variables:
       deliberate: []
       bulb_deadline: "{{ now().timestamp() + (cfg_bulb_wait_s | float(0)) }}"
+      listen_until: "{{ now().timestamp() + (cfg_bulb_wait_s | float(0)) }}"
   - repeat:
       while:
         - condition: template
@@ -618,7 +648,7 @@ actions:
               {% endif %}
             {% endfor %}
             {{ ns.wait and now().timestamp() < bulb_deadline }}
-      sequence:
+      sequence: &listen_step
         - wait_for_trigger:
             - trigger: event
               event_type: call_service
@@ -635,10 +665,25 @@ actions:
               event_data:
                 domain: light
                 service: toggle
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: homeassistant
+                service: turn_on
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: homeassistant
+                service: turn_off
+            - trigger: event
+              event_type: call_service
+              event_data:
+                domain: homeassistant
+                service: toggle
             - trigger: state
               entity_id: !input bulbs
           timeout:
-            seconds: "{{ [[bulb_deadline - now().timestamp(), 5] | min, 0.1] | max }}"
+            seconds: "{{ [[listen_until - now().timestamp(), 5] | min, 0.1] | max }}"
           continue_on_timeout: true
         - variables:
             deliberate: >-
@@ -666,6 +711,19 @@ actions:
                 {% endif %}
               {% endif %}
               {{ ns.found | unique | list }}
+
+  # 8a2. Boot grace: the bulbs are back, but one may still report its old state
+  # and then reboot into its power-on state. Keep listening for deliberate
+  # calls before comparing. Skipped when every bulb is already deliberate.
+  - variables:
+      listen_until: "{{ now().timestamp() + (cfg_grace_s | float(0)) }}"
+  - repeat:
+      while:
+        - condition: template
+          value_template: >-
+            {{ now().timestamp() < listen_until
+               and (bulb_list | reject('in', deliberate) | list | length > 0) }}
+      sequence: *listen_step
 
   # 8b. Restore: only bulbs that are available, not deliberate and different.
   - variables:
