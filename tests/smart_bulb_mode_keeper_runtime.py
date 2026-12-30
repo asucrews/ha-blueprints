@@ -537,6 +537,28 @@ async def main():
           ok and w.calls == [] and env.errors == [], f"{ok} {w.calls} {env.errors}")
     await env.finish()
 
+    # A ping brings the node back, a restart script starts right after it, and the select goes
+    # unavailable during that wait and stays: the loop never writes, the message says so.
+    def late_busy(w):
+        w.set(SEL, "Disable")
+        w.set(NODE, "dead")
+
+        def ping():
+            w.set(NODE, "alive")
+            w.set(BUSY1, "on")
+        w.on_ping = ping
+    env = await start(text, {"write_attempts": 2, "write_retry_s": 0.1}, late_busy)
+    await asyncio.sleep(0.8)
+    env.world.set(SEL, "unavailable")
+    env.world.set(BUSY1, "off")
+    await env.idle(8)
+    w = env.world
+    created = w.where("persistent_notification.create")
+    msg = " ".join(created[0]["data"]["message"].split()) if created else ""
+    check("select unavailable in the write loop: no write, message says nothing was written",
+          w.where("select.select_option") == [] and len(created) == 1 and "stayed unavailable for 2 checks and nothing was written" in msg and "write attempts" not in msg, f"{msg} {w.calls}")
+    await env.finish()
+
     # The restart script puts the switch back itself while we wait: the keeper does not write.
     env = await start(text, setup=lambda w: (w.set(SEL, "Disable"), w.set(BUSY1, "on")))
     await asyncio.sleep(0.6)
@@ -672,6 +694,7 @@ async def main():
           len(w.where("select.select_option")) == 3 and len(created) == 1 and "Disable" in created[0]["data"]["message"]
           and w.targets("light.turn_on") + w.targets("light.turn_off") == [] and env.errors == [], f"{len(w.where('select.select_option'))} {created} {env.errors}")
     check("all writes fail: notify action called once", len(w.where("notify.test_notify")) == 1)
+    check("all writes fail: message says write attempts", "after 3 write attempts" in created[0]["data"]["message"] and "nothing was written" not in created[0]["data"]["message"], created[0]["data"]["message"])
     await env.finish()
     env = await start(text, {"write_attempts": 1}, lambda w: (w.set(SEL, "Disable"), w.stuck.add(SEL)))
     await env.idle(10)

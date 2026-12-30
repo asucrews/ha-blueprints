@@ -670,8 +670,14 @@ actions:
     then:
       - variables:
           n_msg: >-
-            Smart bulb mode was not restored: the select still reads
-            {{ states(cfg_select) }} after {{ cfg_write_attempts | int(1) }} write attempts.
+            {% if wrote %}
+              Smart bulb mode was not restored: the select still reads
+              {{ states(cfg_select) }} after {{ cfg_write_attempts | int(1) }} write attempts.
+            {% else %}
+              Smart bulb mode was not restored: the select stayed
+              {{ states(cfg_select) }} for {{ cfg_write_attempts | int(1) }} checks
+              and nothing was written.
+            {% endif %}
       - sequence: *notify_steps
       - stop: Still out of smart bulb mode after the write attempts.
 
